@@ -64,6 +64,16 @@ class Settings(BaseSettings):
     socket_timeout: float = 0.5
     demo_mode: bool = False
 
+    # Read-Only Infrastructure Connectors (optional; return not_configured when unset)
+    prometheus_url: str = ""
+    prometheus_token: str = Field(default="", repr=False)
+    loki_url: str = ""
+    loki_token: str = Field(default="", repr=False)
+    k8s_api_url: str = ""
+    k8s_bearer_token: str = Field(default="", repr=False)
+    k8s_ca_cert: str = ""
+    connector_timeout_seconds: float = 5.0
+
     # Security, Webhooks, Persistence & Upload Limits (secrets masked in logs)
     api_key: str = Field(default="", repr=False)
     telegram_bot_token: str = Field(default="", repr=False)

@@ -12,6 +12,7 @@ from src.agent.tools import (
     parse_log_stacktrace,
     search_knowledge_base,
 )
+from src.connectors import k8s_inspect_pod, query_loki_logs, query_prometheus
 from src.core.config import settings
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -30,6 +31,9 @@ class IncidentMCPServer:
             "check_service_health": check_service_health,
             "parse_log_stacktrace": parse_log_stacktrace,
             "discover_process_trace": discover_process_trace,
+            "query_prometheus": query_prometheus,
+            "query_loki_logs": query_loki_logs,
+            "k8s_inspect_pod": k8s_inspect_pod,
         }
 
     @staticmethod
@@ -48,6 +52,45 @@ class IncidentMCPServer:
                     "inputSchema": func_spec.get("parameters", {"type": "object", "properties": {}}),
                 }
             )
+        mcp_tools.extend(
+            [
+                {
+                    "name": "query_prometheus",
+                    "description": "Execute a read-only instant PromQL query against configured PROMETHEUS_URL.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"promql": {"type": "string", "description": "PromQL expression"}},
+                        "required": ["promql"],
+                    },
+                },
+                {
+                    "name": "query_loki_logs",
+                    "description": "Query recent read-only LogQL logs from configured LOKI_URL (secret-redacted).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "logql": {"type": "string", "description": "LogQL selector/query"},
+                            "limit": {"type": "integer", "default": 20},
+                            "lookback_minutes": {"type": "integer", "default": 15},
+                        },
+                        "required": ["logql"],
+                    },
+                },
+                {
+                    "name": "k8s_inspect_pod",
+                    "description": "Inspect Kubernetes pod status, warning events, and sanitized tail logs (read-only).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "namespace": {"type": "string"},
+                            "pod_name": {"type": "string"},
+                            "tail_lines": {"type": "integer", "default": 30},
+                        },
+                        "required": ["namespace", "pod_name"],
+                    },
+                },
+            ]
+        )
         return mcp_tools
 
     @staticmethod

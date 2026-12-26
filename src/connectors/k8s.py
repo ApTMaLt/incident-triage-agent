@@ -1,0 +1,127 @@
+"""Read-only Kubernetes REST API connector for pod status, warning events, and tail logs."""
+
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from src.core.config import settings
+from src.core.sanitizer import sanitize_log
+
+_IN_CLUSTER_TOKEN_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
+_IN_CLUSTER_CA_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
+_MAX_LOG_LINES = 50
+_MAX_EVENTS = 10
+
+
+class K8sReadOnlyClient:
+    """Thin httpx read-only client calling GET endpoints on the Kubernetes API."""
+
+    def __init__(
+        self,
+        api_url: str | None = None,
+        bearer_token: str | None = None,
+        ca_cert: str | None = None,
+        timeout: float | None = None,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._api_url = api_url
+        self._bearer_token = bearer_token
+        self._ca_cert = ca_cert
+        self._timeout = timeout
+        self._transport = transport
+
+    def _effective_config(self) -> tuple[str, str, bool | str]:
+        api_url = (self._api_url if self._api_url is not None else settings.k8s_api_url).strip().rstrip("/")
+        token = (self._bearer_token if self._bearer_token is not None else settings.k8s_bearer_token).strip()
+        ca_cert = (self._ca_cert if self._ca_cert is not None else settings.k8s_ca_cert).strip()
+        if not token and _IN_CLUSTER_TOKEN_PATH.exists():
+            token = _IN_CLUSTER_TOKEN_PATH.read_text(encoding="utf-8").strip()
+        verify: bool | str = ca_cert if ca_cert else (str(_IN_CLUSTER_CA_PATH) if _IN_CLUSTER_CA_PATH.exists() else True)
+        return api_url, token, verify
+
+    def inspect_pod(
+        self,
+        namespace: str,
+        pod_name: str,
+        tail_lines: int = 30,
+    ) -> dict[str, Any]:
+        """Inspect pod phase, waiting reasons, warning events, and sanitized tail logs."""
+        api_url, token, verify = self._effective_config()
+        if not api_url:
+            return {"status": "not_configured", "connector": "kubernetes"}
+
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        timeout = self._timeout if self._timeout is not None else settings.connector_timeout_seconds
+        bounded_tail = max(1, min(int(tail_lines), _MAX_LOG_LINES))
+
+        try:
+            with httpx.Client(timeout=timeout, verify=verify, transport=self._transport) as client:
+                pod_resp = client.get(
+                    f"{api_url}/api/v1/namespaces/{namespace}/pods/{pod_name}",
+                    headers=headers,
+                )
+                pod_resp.raise_for_status()
+                pod_data = pod_resp.json()
+
+                events_resp = client.get(
+                    f"{api_url}/api/v1/namespaces/{namespace}/events",
+                    params={"fieldSelector": f"involvedObject.name={pod_name}"},
+                    headers=headers,
+                )
+                events_data = events_resp.json() if events_resp.status_code == 200 else {}
+
+                logs_resp = client.get(
+                    f"{api_url}/api/v1/namespaces/{namespace}/pods/{pod_name}/log",
+                    params={"tailLines": str(bounded_tail)},
+                    headers=headers,
+                )
+                raw_logs = logs_resp.text if logs_resp.status_code == 200 else ""
+        except (httpx.HTTPError, ValueError, OSError) as exc:
+            return {
+                "status": "error",
+                "connector": "kubernetes",
+                "error": exc.__class__.__name__,
+            }
+
+        pod_status = pod_data.get("status") or {}
+        containers: list[dict[str, Any]] = []
+        for c_stat in pod_status.get("containerStatuses") or []:
+            if not isinstance(c_stat, dict):
+                continue
+            waiting = ((c_stat.get("state") or {}).get("waiting") or {})
+            containers.append(
+                {
+                    "name": c_stat.get("name"),
+                    "ready": bool(c_stat.get("ready")),
+                    "restart_count": int(c_stat.get("restartCount") or 0),
+                    "waiting_reason": waiting.get("reason"),
+                }
+            )
+
+        events: list[dict[str, Any]] = []
+        for event in (events_data.get("items") or [])[:_MAX_EVENTS]:
+            if not isinstance(event, dict):
+                continue
+            events.append(
+                {
+                    "type": event.get("type"),
+                    "reason": event.get("reason"),
+                    "message": sanitize_log(str(event.get("message") or ""))[:240],
+                }
+            )
+
+        return {
+            "status": "ok",
+            "connector": "kubernetes",
+            "namespace": namespace,
+            "pod_name": pod_name,
+            "phase": pod_status.get("phase"),
+            "containers": containers,
+            "events": events,
+            "logs_tail": sanitize_log(raw_logs)[-4000:],
+        }
+
+
+k8s_client = K8sReadOnlyClient()
+k8s_inspect_pod = k8s_client.inspect_pod

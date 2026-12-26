@@ -174,6 +174,9 @@ def test_mcp_server_initialize_list_call_and_unknown_tool():
         "check_service_health",
         "parse_log_stacktrace",
         "discover_process_trace",
+        "query_prometheus",
+        "query_loki_logs",
+        "k8s_inspect_pod",
     }
 
     call_reply = server.handle_request(
