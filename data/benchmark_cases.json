@@ -1,0 +1,226 @@
+[
+  {
+    "id": 1,
+    "name": "PostgreSQL Connection Pool Exhaustion (EN)",
+    "service": "postgresql",
+    "log": "FATAL: remaining connection slots are reserved for non-replication superuser connections",
+    "expected_source": "postgresql_pool_exhaustion.md"
+  },
+  {
+    "id": 2,
+    "name": "Kafka Consumer Group Rebalance Timeout (EN)",
+    "service": "kafka",
+    "log": "org.apache.kafka.clients.consumer.CommitFailedException: Commit cannot be completed since the group has already rebalanced and assigned the partitions to another member. max.poll.interval.ms exceeded",
+    "expected_source": "kafka_rebalance_timeout.md"
+  },
+  {
+    "id": 3,
+    "name": "JVM OutOfMemoryError Java Heap Space (EN)",
+    "service": "jvm",
+    "log": "java.lang.OutOfMemoryError: Java heap space at java.util.Arrays.copyOf(Arrays.java:3210)",
+    "expected_source": "jvm_oom_heap_space.md"
+  },
+  {
+    "id": 4,
+    "name": "Nginx Upstream Connection Refused (EN)",
+    "service": "nginx",
+    "log": "connect() failed (111: Connection refused) while connecting to upstream, 502 Bad Gateway",
+    "expected_source": "nginx_502_bad_gateway.md"
+  },
+  {
+    "id": 5,
+    "name": "Docker Storage No Space Left On Device (EN)",
+    "service": "docker",
+    "log": "ERROR: failed to solve: write /var/lib/docker/overlay2/layer.tar: no space left on device",
+    "expected_source": "docker_disk_space_out.md"
+  },
+  {
+    "id": 6,
+    "name": "Airflow Scheduler Heartbeat Timeout (EN)",
+    "service": "airflow",
+    "log": "Airflow scheduler heartbeat timeout: tasks stuck in queued state, scheduler not updating heartbeat",
+    "expected_source": "airflow_scheduler_heartbeat_timeout.md"
+  },
+  {
+    "id": 7,
+    "name": "ClickHouse Readonly Replica (EN)",
+    "service": "clickhouse",
+    "log": "DB::Exception: Table is in readonly mode (Replica lost ZooKeeper session)",
+    "expected_source": "clickhouse_readonly_replica.md"
+  },
+  {
+    "id": 8,
+    "name": "Consul Raft Leader Election Failed (EN)",
+    "service": "consul",
+    "log": "consul.raft: failed to make requestVote RPC: No cluster leader, Raft quorum lost",
+    "expected_source": "consul_raft_leader_election_failed.md"
+  },
+  {
+    "id": 9,
+    "name": "CoreDNS SERVFAIL Resolution Failure (EN)",
+    "service": "coredns",
+    "log": "CoreDNS returning SERVFAIL for cluster.local DNS lookup timeouts inside Kubernetes",
+    "expected_source": "dns_resolution_servfail.md"
+  },
+  {
+    "id": 10,
+    "name": "Elasticsearch Circuit Breaker (EN)",
+    "service": "elasticsearch",
+    "log": "circuit_breaking_exception: [parent] Data too large, data for [<http_request>] would be larger than limit",
+    "expected_source": "elasticsearch_circuit_breaker.md"
+  },
+  {
+    "id": 11,
+    "name": "etcd Database Space Exceeded (EN)",
+    "service": "etcd",
+    "log": "etcdserver: mvcc: database space exceeded, quota alarm NOSPACE active",
+    "expected_source": "etcd_cluster_database_space_exceeded.md"
+  },
+  {
+    "id": 12,
+    "name": "HAProxy 503 All Backends Down (EN)",
+    "service": "haproxy",
+    "log": "HAProxy 503 Service Unavailable: no server is available to handle this request, all backend servers down",
+    "expected_source": "haproxy_backend_servers_down.md"
+  },
+  {
+    "id": 13,
+    "name": "Kubernetes CrashLoopBackOff OOMKilled (EN)",
+    "service": "kubernetes",
+    "log": "Pod stuck in CrashLoopBackOff, last state Terminated Reason: OOMKilled Exit Code 137",
+    "expected_source": "kubernetes_crashloop_oomkilled.md"
+  },
+  {
+    "id": 14,
+    "name": "Kubernetes Node NotReady (EN)",
+    "service": "kubernetes",
+    "log": "kubectl get nodes shows status NotReady, kubelet stopped posting node status",
+    "expected_source": "kubernetes_node_not_ready.md"
+  },
+  {
+    "id": 15,
+    "name": "MongoDB Connection Spike (EN)",
+    "service": "mongodb",
+    "log": "MongoDB connection pool exhausted, cursor starvation and maxIncomingConnections spike",
+    "expected_source": "mongodb_connection_spike.md"
+  },
+  {
+    "id": 16,
+    "name": "MySQL Lock Wait Timeout (EN)",
+    "service": "mysql",
+    "log": "ERROR 1205 (HY000): Lock wait timeout exceeded; try restarting transaction deadlock",
+    "expected_source": "mysql_lock_wait_timeout.md"
+  },
+  {
+    "id": 17,
+    "name": "Prometheus TSDB WAL Corruption (EN)",
+    "service": "prometheus",
+    "log": "Prometheus CrashLoop: TSDB WAL corruption detected, failed to replay write-ahead log segment",
+    "expected_source": "prometheus_tsdb_wal_corruption.md"
+  },
+  {
+    "id": 18,
+    "name": "RabbitMQ Memory Alarm (EN)",
+    "service": "rabbitmq",
+    "log": "RabbitMQ vm_memory_high_watermark alarm set, blocking publisher connections",
+    "expected_source": "rabbitmq_memory_alarm.md"
+  },
+  {
+    "id": 19,
+    "name": "Redis OOM Maxmemory (EN)",
+    "service": "redis",
+    "log": "OOM command not allowed when used memory > 'maxmemory'",
+    "expected_source": "redis_oom_maxmemory.md"
+  },
+  {
+    "id": 20,
+    "name": "TLS SSL Certificate Expired (EN)",
+    "service": "nginx",
+    "log": "x509: certificate has expired or is not yet valid during TLS handshake",
+    "expected_source": "ssl_certificate_expired.md"
+  },
+  {
+    "id": 21,
+    "name": "HashiCorp Vault Sealed Error (EN)",
+    "service": "vault",
+    "log": "Error making API request: Code: 503. Errors: Vault is sealed",
+    "expected_source": "vault_sealed_error.md"
+  },
+  {
+    "id": 22,
+    "name": "ZooKeeper Session Expired (EN)",
+    "service": "zookeeper",
+    "log": "org.apache.zookeeper.KeeperException$SessionExpiredException: Session expired",
+    "expected_source": "zookeeper_session_expired.md"
+  },
+  {
+    "id": 23,
+    "name": "PostgreSQL Connection Pool Exhaustion (RU)",
+    "service": "postgresql",
+    "log": "У нас закончились свободные подключения в базе данных постгрес, исчерпан пул коннектов",
+    "expected_source": "postgresql_pool_exhaustion.md"
+  },
+  {
+    "id": 24,
+    "name": "Docker Disk Full (RU)",
+    "service": "docker",
+    "log": "Закончилось место на диске в контейнерах докер, не удаётся записать новый слой",
+    "expected_source": "docker_disk_space_out.md"
+  },
+  {
+    "id": 25,
+    "name": "SSL Certificate Expired (RU)",
+    "service": "nginx",
+    "log": "Истёк срок действия сертификата безопасности на сайте, браузеры выдают ошибку рукопожатия",
+    "expected_source": "ssl_certificate_expired.md"
+  },
+  {
+    "id": 26,
+    "name": "Redis Out Of Memory (RU paraphrase)",
+    "service": "redis",
+    "log": "Кэш редис переполнен по памяти и отклоняет новые записи из-за лимита",
+    "expected_source": "redis_oom_maxmemory.md"
+  },
+  {
+    "id": 27,
+    "name": "PostgreSQL typo query (EN typo)",
+    "service": "postgresql",
+    "log": "postgersql remaining conecton slots reserved",
+    "expected_source": "postgresql_pool_exhaustion.md"
+  },
+  {
+    "id": 28,
+    "name": "Out-of-domain Office Printer (EN)",
+    "service": null,
+    "log": "Office printer paper jam on 3rd floor near reception",
+    "expected_source": null
+  },
+  {
+    "id": 29,
+    "name": "Out-of-domain Cooking Query (RU)",
+    "service": null,
+    "log": "как приготовить борщ со сметаной и чесноком",
+    "expected_source": null
+  },
+  {
+    "id": 30,
+    "name": "Near-miss PostgreSQL Slow SELECT (EN)",
+    "service": "postgresql",
+    "log": "PostgreSQL slow SELECT query missing composite index on orders table taking 4 seconds",
+    "expected_source": null
+  },
+  {
+    "id": 31,
+    "name": "Near-miss Redis TTL Expiration Policy (EN)",
+    "service": "redis",
+    "log": "How do I configure key TTL expiration policy for user session keys in Redis?",
+    "expected_source": null
+  },
+  {
+    "id": 32,
+    "name": "Out-of-domain HR Vacation Request (RU)",
+    "service": null,
+    "log": "Как оформить заявление на ежегодный оплачиваемый отпуск через корпоративный портал",
+    "expected_source": null
+  }
+]

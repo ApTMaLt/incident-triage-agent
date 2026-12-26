@@ -1,102 +1,217 @@
-"""Vector store module using ChromaDB and FastEmbed (BGE model running on CPU)."""
+"""Vector store module using ChromaDB and FastEmbed (ONNX runtime on CPU)."""
 
-import os
+import logging
+import threading
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import Any, cast
+
 import chromadb
 from fastembed import TextEmbedding
 
+from src.core.config import settings
+
+logger = logging.getLogger(__name__)
+
 
 class VectorStoreManager:
-    """Manages embeddings and ChromaDB vector collection for incident runbooks."""
-
-    # FastEmbed uses BAAI/bge-small-en-v1.5 or BAAI/bge-base-en-v1.5
-    DEFAULT_FASTEMBED_MODEL = "BAAI/bge-small-en-v1.5"
+    """Manages embeddings and a single persistent ChromaDB client for incident runbooks."""
 
     def __init__(
         self,
-        db_path: str = "./data/chroma_db",
-        collection_name: str = "incident_runbooks",
-        model_name: str = "BAAI/bge-m3",
+        db_path: str | None = None,
+        collection_name: str | None = None,
+        model_name: str | None = None,
+        cache_dir: Path | str | None = None,
     ):
-        self.db_path = db_path
-        self.collection_name = collection_name
-        self.requested_model = model_name
+        self.db_path = db_path or settings.chroma_db_path
+        self.collection_name = collection_name or settings.chroma_collection_name
+        self.model_name = model_name or settings.embedding_model
+        self.cache_dir = Path(cache_dir or settings.fastembed_cache_dir)
+        self._uses_e5_prefix = "e5" in self.model_name.lower()
+        self._lock = threading.Lock()
+        self._version: int = 0
 
-        # If BAAI/bge-m3 is requested, resolve to FastEmbed's supported BGE ONNX model
-        if model_name in ["BAAI/bge-m3", "bge-m3"]:
-            self.model_name = self.DEFAULT_FASTEMBED_MODEL
-        else:
-            self.model_name = model_name
-
-        # Ensure directory exists
         Path(self.db_path).mkdir(parents=True, exist_ok=True)
-
-        # Initialize ChromaDB persistent client
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.client = chromadb.PersistentClient(path=self.db_path)
         self.collection = self.client.get_or_create_collection(
-            name=self.collection_name,
-            metadata={"hnsw:space": "cosine"},
+            name=self.collection_name, metadata={"hnsw:space": "cosine"}
         )
-
-        # FastEmbed runs strictly on CPU using ONNX Runtime
         self.embedder = TextEmbedding(
             model_name=self.model_name,
+            cache_dir=str(self.cache_dir),
             providers=["CPUExecutionProvider"],
         )
 
-    def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
+    @property
+    def version(self) -> int:
+        """Monotonically increasing counter bumped on every collection mutation."""
+        return self._version
+
+    def _prepare_texts(self, texts: list[str], is_query: bool) -> list[str]:
+        """Apply E5-style instruction prefixes when using E5 embedding models."""
+        if not self._uses_e5_prefix:
+            return texts
+        prefix = "query: " if is_query else "passage: "
+        return [text if text.startswith(prefix) else f"{prefix}{text}" for text in texts]
+
+    def reset_collection(self) -> None:
+        """Delete and recreate the ChromaDB collection to purge all documents."""
+        with self._lock:
+            try:
+                self.client.delete_collection(self.collection_name)
+            except (ValueError, KeyError, OSError, RuntimeError) as exc:
+                logger.debug("Collection deletion skipped or non-existent: %s", exc)
+            self.collection = self.client.get_or_create_collection(
+                name=self.collection_name, metadata={"hnsw:space": "cosine"}
+            )
+            self._version += 1
+
+    def generate_embeddings(self, texts: list[str], is_query: bool = False) -> list[list[float]]:
         """Generate vector embeddings for a list of text strings."""
-        embeddings_generator = self.embedder.embed(texts)
-        return [embedding.tolist() for embedding in embeddings_generator]
+        prepared = self._prepare_texts(texts, is_query=is_query)
+        return [embedding.tolist() for embedding in self.embedder.embed(prepared)]
 
     def add_documents(
         self,
-        ids: List[str],
-        documents: List[str],
-        metadatas: List[Dict[str, Any]],
+        ids: list[str],
+        documents: list[str],
+        metadatas: list[dict[str, Any]] | None = None,
     ) -> None:
-        """Embed and upsert documents into the ChromaDB collection."""
-        embeddings = self.generate_embeddings(documents)
-        self.collection.upsert(
-            ids=ids,
-            documents=documents,
-            embeddings=embeddings,
-            metadatas=metadatas,
-        )
+        """Embed and insert documents into the ChromaDB vector collection."""
+        embeddings = self.generate_embeddings(documents, is_query=False)
+        with self._lock:
+            self.collection.upsert(
+                ids=ids,
+                embeddings=cast(Any, embeddings),
+                documents=documents,
+                metadatas=metadatas,
+            )
+            self._version += 1
 
-    def search(
+    def delete_by_source(self, source_file: str) -> None:
+        """Remove all previously indexed chunks belonging to source_file."""
+        with self._lock:
+            self.collection.delete(where={"source_file": source_file})
+            self._version += 1
+
+    def replace_source_documents(
         self,
-        query: str,
-        n_results: int = 3,
-        filter_metadata: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
-        """Query vector database for most semantically similar runbooks."""
-        query_embedding = self.generate_embeddings([query])[0]
+        source_file: str,
+        ids: list[str],
+        documents: list[str],
+        metadatas: list[dict[str, Any]],
+    ) -> None:
+        """Compute embeddings first, then cleanly replace all chunks for source_file."""
+        embeddings = self.generate_embeddings(documents, is_query=False)
+        with self._lock:
+            self.collection.delete(where={"source_file": source_file})
+            self.collection.upsert(
+                ids=ids,
+                embeddings=cast(Any, embeddings),
+                documents=documents,
+                metadatas=metadatas,
+            )
+            self._version += 1
 
-        query_params = {
-            "query_embeddings": [query_embedding],
-            "n_results": n_results,
-            "include": ["documents", "metadatas", "distances"],
-        }
-        if filter_metadata:
-            query_params["where"] = filter_metadata
+    def get_by_source(self, source_file: str, only_remediation: bool = False) -> list[dict[str, Any]]:
+        """Fetch stored chunks for a given source_file ordered by chunk_index."""
+        where_filter: dict[str, Any] = {"source_file": source_file}
+        if only_remediation:
+            where_filter = {"$and": [{"source_file": source_file}, {"is_remediation": True}]}
+        with self._lock:
+            results = self.collection.get(where=where_filter, include=["documents", "metadatas"])
+        ids = results.get("ids") or []
+        docs = results.get("documents") or []
+        metas = results.get("metadatas") or []
+        items = [
+            {"id": doc_id, "document": doc, "metadata": meta or {}}
+            for doc_id, doc, meta in zip(ids, docs, metas, strict=False)
+        ]
+        items.sort(key=lambda entry: int(entry["metadata"].get("chunk_index", 0)))
+        return items
 
-        results = self.collection.query(**query_params)
+    def get_all_chunks(self) -> list[dict[str, Any]]:
+        """Return all stored chunks with metadata for lexical BM25 ranking."""
+        with self._lock:
+            results = self.collection.get(include=["documents", "metadatas"])
+        ids = results.get("ids") or []
+        docs = results.get("documents") or []
+        metas = results.get("metadatas") or []
+        return [
+            {"id": doc_id, "document": doc, "metadata": meta or {}}
+            for doc_id, doc, meta in zip(ids, docs, metas, strict=False)
+        ]
 
-        formatted_results = []
-        if results and results.get("ids") and results["ids"][0]:
-            count = len(results["ids"][0])
-            for i in range(count):
-                formatted_results.append({
-                    "id": results["ids"][0][i],
-                    "document": results["documents"][0][i],
-                    "metadata": results["metadatas"][0][i] if results["metadatas"] else {},
-                    "distance": results["distances"][0][i] if results["distances"] else 0.0,
-                })
+    def search(self, query: str, n_results: int = 3) -> list[dict[str, Any]]:
+        """Search ChromaDB collection for nearest neighbors to the query string."""
+        query_embeddings = self.generate_embeddings([query], is_query=True)
+        with self._lock:
+            results = self.collection.query(
+                query_embeddings=query_embeddings,
+                n_results=n_results,
+                include=["documents", "metadatas", "distances"],
+            )
+        docs_list = results.get("documents") if results else None
+        if not docs_list:
+            return []
+        docs = docs_list[0]
 
-        return formatted_results
+        metas_list = results.get("metadatas")
+        metas = metas_list[0] if metas_list else [{}] * len(docs)
+
+        dists_list = results.get("distances")
+        dists = dists_list[0] if dists_list else [0.0] * len(docs)
+
+        ids_list = results.get("ids")
+        doc_ids = ids_list[0] if ids_list else [""] * len(docs)
+
+        return [
+            {"id": doc_ids[idx], "document": docs[idx], "metadata": metas[idx], "distance": dists[idx]}
+            for idx in range(len(docs))
+        ]
 
     def count(self) -> int:
-        """Return total number of documents in collection."""
-        return self.collection.count()
+        """Return total count of chunks stored in the ChromaDB collection."""
+        with self._lock:
+            return self.collection.count()
+
+    def count_unique_runbooks(self) -> int:
+        """Return number of unique runbooks grouped by source_file metadata."""
+        with self._lock:
+            results = self.collection.get(include=["metadatas"])
+        metas = results.get("metadatas") or []
+        ids = results.get("ids") or []
+        unique_keys = {
+            str((meta or {}).get("source_file") or doc_id)
+            for doc_id, meta in zip(ids, metas, strict=False)
+        }
+        return len(unique_keys)
+
+    def list_documents(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Retrieve unique indexed runbook metadata deduplicated by source_file."""
+        with self._lock:
+            results = self.collection.get(include=["metadatas"])
+        ids = results.get("ids") or []
+        metas = results.get("metadatas") or []
+        seen: set[str] = set()
+        items: list[dict[str, Any]] = []
+        for doc_id, meta in zip(ids, metas, strict=False):
+            meta_dict = meta or {}
+            source_file = str(meta_dict.get("source_file") or "")
+            dedup_key = source_file or doc_id
+            if dedup_key in seen:
+                continue
+            seen.add(dedup_key)
+            error_type = str(meta_dict.get("error_type", ""))
+            items.append(
+                {
+                    "id": f"runbook_{error_type}" if error_type else doc_id,
+                    "title": str(meta_dict.get("title", doc_id)),
+                    "error_type": error_type,
+                    "source_file": source_file or None,
+                }
+            )
+            if len(items) >= limit:
+                break
+        return items
