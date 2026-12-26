@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 
 from src.agent.orchestrator import AgentOrchestrator
 from src.api.dependencies import get_agent_orchestrator, get_state_store, verify_api_key
@@ -82,19 +82,65 @@ def _format_alert_as_log(alert: AlertmanagerAlert) -> tuple[str, str | None]:
     return "\n".join(lines), service
 
 
+def _triage_alert_sync(
+    fingerprint: str,
+    alertname: str,
+    raw_log: str,
+    service_hint: str | None,
+    orchestrator: AgentOrchestrator,
+    store: SQLiteStateStore,
+) -> AlertTriageOutcome:
+    """Execute triage for a single firing alert, persist incident history, and record metrics."""
+    try:
+        report = orchestrator.analyze_incident(raw_log=raw_log, service=service_hint)
+        try:
+            store.record_incident(report, source="webhook")
+        except OSError as storage_exc:
+            logger.warning("Failed to persist webhook incident history: %s", storage_exc)
+        metrics_registry.record_alertmanager_alert("analyzed")
+        return AlertTriageOutcome(
+            fingerprint=fingerprint,
+            alertname=alertname,
+            status="analyzed",
+            report=report,
+        )
+    except ModelBusyError:
+        metrics_registry.record_inference_error("busy_429")
+        metrics_registry.record_alertmanager_alert("error")
+        return AlertTriageOutcome(
+            fingerprint=fingerprint,
+            alertname=alertname,
+            status="busy",
+            message="LLM inference queue is busy; retry later.",
+        )
+    except (ModelInferenceError, RuntimeError, ValueError, KeyError) as exc:
+        logger.error("Alertmanager triage failed for %s (%s): %s", alertname, fingerprint, exc)
+        metrics_registry.record_alertmanager_alert("error")
+        return AlertTriageOutcome(
+            fingerprint=fingerprint,
+            alertname=alertname,
+            status="error",
+            message="Failed to triage alert.",
+        )
+
+
 @router.post(
     "/api/v1/webhooks/alertmanager",
     response_model=AlertmanagerResponse,
     summary="Ingest Prometheus Alertmanager webhook with TTL deduplication",
-    status_code=status.HTTP_200_OK,
+    status_code=status.HTTP_202_ACCEPTED,
     dependencies=[Depends(verify_api_key)],
 )
 def ingest_alertmanager_webhook(
     payload: AlertmanagerPayload,
+    response: Response,
+    background_tasks: BackgroundTasks,
     orchestrator: Annotated[AgentOrchestrator, Depends(get_agent_orchestrator)],
     store: Annotated[SQLiteStateStore, Depends(get_state_store)],
+    sync: bool = Query(default=False, description="Run triage inline and return HTTP 200 instead of async 202"),
 ) -> AlertmanagerResponse:
-    """Accept Alertmanager alerts, skip resolved/duplicate ones, and triage new firing alerts."""
+    """Accept Alertmanager alerts, deduplicate, and triage firing alerts asynchronously (or inline if sync=true)."""
+    response.status_code = status.HTTP_200_OK if sync else status.HTTP_202_ACCEPTED
     outcomes: list[AlertTriageOutcome] = []
     analyzed_count = 0
     deduplicated_count = 0
@@ -131,42 +177,27 @@ def ingest_alertmanager_webhook(
             continue
 
         raw_log, service_hint = _format_alert_as_log(alert)
-        try:
-            report = orchestrator.analyze_incident(raw_log=raw_log, service=service_hint)
-            try:
-                store.record_incident(report, source="webhook")
-            except OSError as storage_exc:
-                logger.warning("Failed to persist webhook incident history: %s", storage_exc)
-            analyzed_count += 1
-            metrics_registry.record_alertmanager_alert("analyzed")
-            outcomes.append(
-                AlertTriageOutcome(
-                    fingerprint=fingerprint,
-                    alertname=alertname,
-                    status="analyzed",
-                    report=report,
-                )
+        if sync:
+            outcome = _triage_alert_sync(fingerprint, alertname, raw_log, service_hint, orchestrator, store)
+            if outcome.status == "analyzed":
+                analyzed_count += 1
+            outcomes.append(outcome)
+        else:
+            background_tasks.add_task(
+                _triage_alert_sync,
+                fingerprint,
+                alertname,
+                raw_log,
+                service_hint,
+                orchestrator,
+                store,
             )
-        except ModelBusyError:
-            metrics_registry.record_inference_error("busy_429")
-            metrics_registry.record_alertmanager_alert("error")
             outcomes.append(
                 AlertTriageOutcome(
                     fingerprint=fingerprint,
                     alertname=alertname,
-                    status="busy",
-                    message="LLM inference queue is busy; retry later.",
-                )
-            )
-        except (ModelInferenceError, RuntimeError, ValueError, KeyError) as exc:
-            logger.error("Alertmanager triage failed for %s (%s): %s", alertname, fingerprint, exc)
-            metrics_registry.record_alertmanager_alert("error")
-            outcomes.append(
-                AlertTriageOutcome(
-                    fingerprint=fingerprint,
-                    alertname=alertname,
-                    status="error",
-                    message="Failed to triage alert.",
+                    status="queued",
+                    message="Queued for background triage.",
                 )
             )
 

@@ -228,7 +228,7 @@ class AgentOrchestrator:
         sanitized_log = sanitize_log(raw_log)
         fast_report, jev_confidence, initial_matches = self._try_fast_path(sanitized_log, service, started_at)
         if fast_report is not None:
-            metrics_registry.record_inference_duration(time.perf_counter() - started_at)
+            metrics_registry.record_inference_duration(time.perf_counter() - started_at, route="FAST_JEV")
             return fast_report
 
         messages = prepare_initial_messages(sanitized_log, service, get_system_prompt())
@@ -307,5 +307,5 @@ class AgentOrchestrator:
                 details={"model": self.model_name},
             ) from exc
         finally:
-            metrics_registry.record_inference_duration(time.perf_counter() - started_at)
+            metrics_registry.record_inference_duration(time.perf_counter() - started_at, route="SLOW_REACT_PM")
             _inference_semaphore.release()

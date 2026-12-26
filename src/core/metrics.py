@@ -3,9 +3,11 @@
 import threading
 from collections import defaultdict
 
+_DURATION_BUCKETS: tuple[float, ...] = (0.5, 2.0, 10.0, 30.0, 60.0, 120.0)
+
 
 class MetricsRegistry:
-    """In-memory thread-safe counters and duration totals exported in Prometheus format."""
+    """In-memory thread-safe counters and duration histograms exported in Prometheus format."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -13,6 +15,9 @@ class MetricsRegistry:
         self._inference_errors: dict[str, int] = defaultdict(int)
         self._inference_duration_sum: float = 0.0
         self._inference_duration_count: int = 0
+        self._route_duration_sum: dict[str, float] = defaultdict(float)
+        self._route_duration_count: dict[str, int] = defaultdict(int)
+        self._route_duration_buckets: dict[tuple[str, float], int] = defaultdict(int)
         self._runbook_abstentions: int = 0
         self._dangerous_commands_flagged: int = 0
         self._alertmanager_alerts: dict[str, int] = defaultdict(int)
@@ -28,11 +33,18 @@ class MetricsRegistry:
         with self._lock:
             self._inference_errors[kind] += 1
 
-    def record_inference_duration(self, duration_seconds: float) -> None:
-        """Accumulate LLM triage duration sum and count."""
+    def record_inference_duration(self, duration_seconds: float, route: str = "UNKNOWN") -> None:
+        """Accumulate triage duration totals and per-route histogram buckets."""
+        safe_duration = max(0.0, duration_seconds)
+        route_label = route.strip() or "UNKNOWN"
         with self._lock:
-            self._inference_duration_sum += max(0.0, duration_seconds)
+            self._inference_duration_sum += safe_duration
             self._inference_duration_count += 1
+            self._route_duration_sum[route_label] += safe_duration
+            self._route_duration_count[route_label] += 1
+            for bound in _DURATION_BUCKETS:
+                if safe_duration <= bound:
+                    self._route_duration_buckets[(route_label, bound)] += 1
 
     def record_runbook_abstention(self) -> None:
         """Increment counter when LLM rejects candidate runbook as irrelevant."""
@@ -58,6 +70,9 @@ class MetricsRegistry:
             self._inference_errors.clear()
             self._inference_duration_sum = 0.0
             self._inference_duration_count = 0
+            self._route_duration_sum.clear()
+            self._route_duration_count.clear()
+            self._route_duration_buckets.clear()
             self._runbook_abstentions = 0
             self._dangerous_commands_flagged = 0
             self._alertmanager_alerts.clear()
@@ -74,6 +89,9 @@ class MetricsRegistry:
             error_snapshot = sorted(self._inference_errors.items())
             duration_sum = self._inference_duration_sum
             duration_count = self._inference_duration_count
+            route_sums = dict(self._route_duration_sum)
+            route_counts = dict(self._route_duration_count)
+            route_buckets = dict(self._route_duration_buckets)
             abstentions = self._runbook_abstentions
             dangerous = self._dangerous_commands_flagged
             alerts_snapshot = sorted(self._alertmanager_alerts.items())
@@ -103,6 +121,30 @@ class MetricsRegistry:
                 "# TYPE inference_duration_seconds summary",
                 f"inference_duration_seconds_sum {duration_sum:.6f}",
                 f"inference_duration_seconds_count {duration_count}",
+                "# HELP inference_duration_by_route_seconds Triage duration histogram by execution route.",
+                "# TYPE inference_duration_by_route_seconds histogram",
+            ]
+        )
+        for route_name in sorted(route_counts):
+            escaped_route = self._escape_label(route_name)
+            for bound in _DURATION_BUCKETS:
+                bucket_count = route_buckets.get((route_name, bound), 0)
+                lines.append(
+                    f'inference_duration_by_route_seconds_bucket{{route="{escaped_route}",le="{bound}"}} {bucket_count}'
+                )
+            lines.append(
+                f'inference_duration_by_route_seconds_bucket{{route="{escaped_route}",le="+Inf"}} '
+                f"{route_counts[route_name]}"
+            )
+            lines.append(
+                f'inference_duration_by_route_seconds_sum{{route="{escaped_route}"}} {route_sums[route_name]:.6f}'
+            )
+            lines.append(
+                f'inference_duration_by_route_seconds_count{{route="{escaped_route}"}} {route_counts[route_name]}'
+            )
+
+        lines.extend(
+            [
                 "# HELP runbook_abstentions_total Total number of reports where LLM rejected the candidate runbook.",
                 "# TYPE runbook_abstentions_total counter",
                 f"runbook_abstentions_total {abstentions}",

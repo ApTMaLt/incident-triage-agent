@@ -114,7 +114,7 @@ def test_alertmanager_webhook_deduplicates_and_ignores_resolved(monkeypatch):
             ],
         }
 
-        first_resp = client.post("/api/v1/webhooks/alertmanager", json=payload)
+        first_resp = client.post("/api/v1/webhooks/alertmanager?sync=true", json=payload)
         assert first_resp.status_code == 200
         first_data = first_resp.json()
         assert first_data["total"] == 2
@@ -126,7 +126,7 @@ def test_alertmanager_webhook_deduplicates_and_ignores_resolved(monkeypatch):
         assert first_data["outcomes"][1]["status"] == "ignored"
         assert len(fake_orch.calls) == 1
 
-        second_resp = client.post("/api/v1/webhooks/alertmanager", json=payload)
+        second_resp = client.post("/api/v1/webhooks/alertmanager?sync=true", json=payload)
         assert second_resp.status_code == 200
         second_data = second_resp.json()
         assert second_data["analyzed"] == 0
@@ -155,7 +155,7 @@ def test_alertmanager_webhook_requires_api_key_when_configured(monkeypatch):
         json={"alerts": []},
         headers={"X-API-Key": "secret-webhook-key"},
     )
-    assert ok_resp.status_code == 200
+    assert ok_resp.status_code == 202
 
 
 def test_mcp_server_initialize_list_call_and_unknown_tool():

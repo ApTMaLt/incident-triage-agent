@@ -45,12 +45,15 @@ TAGS_METADATA = [
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    """Warm up singleton components on application startup."""
+    """Warm up singleton components on startup and close pooled LLM HTTP client on shutdown."""
     logger.info("Initializing SRE Agent Orchestrator and Vector Store...")
     get_shared_vector_store()
-    get_agent_orchestrator()
+    orchestrator = get_agent_orchestrator()
     logger.info("AIOps Triage API is ready to accept requests.")
     yield
+    close_fn = getattr(orchestrator.ollama_client, "close", None)
+    if callable(close_fn):
+        close_fn()
     logger.info("Shutting down AIOps Triage API.")
 
 
@@ -89,7 +92,9 @@ async def request_context_middleware(request: Request, call_next):
         response.headers["X-Request-ID"] = req_id
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         if request.url.path != "/metrics":
-            metrics_registry.record_http_request(request.method, request.url.path, response.status_code)
+            route_obj = request.scope.get("route")
+            path_label = getattr(route_obj, "path", None) or "unmatched"
+            metrics_registry.record_http_request(request.method, path_label, response.status_code)
         logger.info("%s %s -> %s (%.1f ms)", request.method, request.url.path, response.status_code, elapsed_ms)
         return response
     finally:

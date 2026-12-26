@@ -80,7 +80,7 @@ def test_closed_loop_alertmanager_to_incidents_and_approvals(tmp_path: Path, mon
     try:
         client = TestClient(app)
         hook_resp = client.post(
-            "/api/v1/webhooks/alertmanager",
+            "/api/v1/webhooks/alertmanager?sync=true",
             json={
                 "alerts": [
                     {

@@ -29,7 +29,7 @@ class AlertTriageOutcome(BaseModel):
 
     fingerprint: str = Field(..., description="Computed or provided alert fingerprint")
     alertname: str = Field(default="unknown", description="Name of the alert")
-    status: Literal["analyzed", "deduplicated", "ignored", "busy", "error"] = Field(
+    status: Literal["analyzed", "queued", "deduplicated", "ignored", "busy", "error"] = Field(
         ...,
         description="Processing outcome for this alert",
     )

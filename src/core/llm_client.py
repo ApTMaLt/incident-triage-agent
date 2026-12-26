@@ -1,6 +1,7 @@
 """Vendor-neutral OpenAI-compatible HTTP client supporting Ollama, llama.cpp, vLLM, and SGLang."""
 
 import logging
+import threading
 from typing import Any
 
 import httpx
@@ -11,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 class OpenAICompatibleLLMClient:
-    """Thin httpx client speaking /v1/chat/completions and /v1/models."""
+    """Thin httpx client speaking /v1/chat/completions and /v1/models with connection pooling."""
 
     def __init__(
         self,
@@ -26,6 +27,8 @@ class OpenAICompatibleLLMClient:
         self.timeout = timeout if timeout is not None else settings.ollama_timeout_seconds
         self.temperature = temperature if temperature is not None else settings.llm_temperature
         self._transport = transport
+        self._client_lock = threading.Lock()
+        self._client: httpx.Client | None = None
 
     def _headers(self) -> dict[str, str]:
         headers: dict[str, str] = {"Content-Type": "application/json"}
@@ -33,8 +36,18 @@ class OpenAICompatibleLLMClient:
             headers["Authorization"] = f"Bearer {self.api_key.strip()}"
         return headers
 
-    def _build_client(self) -> httpx.Client:
-        return httpx.Client(timeout=self.timeout, transport=self._transport)
+    def _get_client(self) -> httpx.Client:
+        with self._client_lock:
+            if self._client is None or self._client.is_closed:
+                self._client = httpx.Client(timeout=self.timeout, transport=self._transport)
+            return self._client
+
+    def close(self) -> None:
+        """Close the pooled httpx.Client instance if open."""
+        with self._client_lock:
+            if self._client is not None and not self._client.is_closed:
+                self._client.close()
+            self._client = None
 
     def chat(
         self,
@@ -63,10 +76,10 @@ class OpenAICompatibleLLMClient:
 
         url = f"{self.base_url}/chat/completions"
         try:
-            with self._build_client() as client:
-                response = client.post(url, json=payload, headers=self._headers())
-                response.raise_for_status()
-                data = response.json()
+            client = self._get_client()
+            response = client.post(url, json=payload, headers=self._headers())
+            response.raise_for_status()
+            data = response.json()
         except httpx.TimeoutException as exc:
             raise TimeoutError(f"LLM request timed out after {self.timeout}s") from exc
         except httpx.HTTPError as exc:
@@ -83,10 +96,10 @@ class OpenAICompatibleLLMClient:
         target_base = target.split(":")[0].lower()
         url = f"{self.base_url}/models"
         try:
-            with self._build_client() as client:
-                response = client.get(url, headers=self._headers())
-                response.raise_for_status()
-                data = response.json()
+            client = self._get_client()
+            response = client.get(url, headers=self._headers())
+            response.raise_for_status()
+            data = response.json()
             entries = data.get("data") or []
             model_ids = [
                 str(entry.get("id") or entry.get("name") or "")
