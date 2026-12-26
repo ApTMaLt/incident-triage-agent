@@ -202,17 +202,17 @@ flowchart TD
 ### 1. Детерминированный и герметичный контур (CI, 0 LLM)
 Запускается на каждом push/PR в `.github/workflows/ci.yml`:
 - `ruff check .` — статический анализ (0 ошибок).
-- `pytest -v` — автотесты (API, бот, чанкинг, BM25/RRF, `LogSanitizer`, `CommandRiskGuardrail`, `429`/`503`, `X-API-Key`, `OpenAICompatibleLLMClient`, `/metrics`, Alertmanager webhook, MCP-сервер, SQLite state store и HITL). Все тесты **герметичны** — используют `tmp_path` и моки и не загрязняют рабочую `data/chroma_db/` и `data/state.db`.
-- `docker-smoke` — собирает Docker-образ и проверяет, что `/live` и `/metrics` (`text/plain`) отвечают HTTP `200`.
+- `python scripts/index_runbooks.py --clean` + `pytest -v` — **95** автотестов (API, бот, чанкинг, BM25/RRF, `LogSanitizer`, `CommandRiskGuardrail`, `429`/`503`, `X-API-Key`, `OpenAICompatibleLLMClient`, `/metrics`, async Alertmanager webhook + Telegram push, MCP-сервер, SQLite state store, HITL, `SLOW_PATH` guardrails, Wave 1–3 регрессии).
+- `docker-smoke` — проверяет `monitoring/alerts.yml` через `promtool check rules`, собирает Docker-образ и проверяет `/live` и `/metrics` (`text/plain`).
 
 ### Интеграционный слой: `/metrics`, Alertmanager, SQLite, HITL и MCP
-- **Prometheus `/metrics` (`src/core/metrics.py`):** потокобезопасный `MetricsRegistry` без новых зависимостей (`http_requests_total`, `inference_errors_total`, `inference_duration_seconds_*`, `runbook_abstentions_total`, `dangerous_commands_flagged_total`, `alertmanager_alerts_total`).
-- **Alertmanager Webhook (`src/api/routes/webhooks.py`):** `POST /api/v1/webhooks/alertmanager` пропускает `resolved`, дедуплицирует повторные `firing`-алерты через `SQLiteStateStore` (`src/core/storage.py`, TTL `ALERT_DEDUP_TTL_SECONDS`).
-- **История и HITL-аудит (`src/core/storage.py`):** `GET /api/v1/incidents` отдаёт последние инциденты, `POST /api/v1/approvals` и инлайн-кнопки **«Подтвердить / Отклонить»** в Telegram-боте фиксируют решения оператора для `dangerous_commands` (без автовыполнения команд).
+- **Prometheus `/metrics` (`src/core/metrics.py`):** потокобезопасный `MetricsRegistry` без новых зависимостей (`http_requests_total` по шаблону `route.path` / `unmatched`, `inference_errors_total`, гистограмма `inference_duration_by_route_seconds` по `FAST_JEV` / `SLOW_REACT_PM`, `runbook_abstentions_total`, `dangerous_commands_flagged_total`, `alertmanager_alerts_total`).
+- **Alertmanager Webhook (`src/api/routes/webhooks.py`):** `POST /api/v1/webhooks/alertmanager` по умолчанию отвечает `202 Accepted` (`BackgroundTasks`, есть `?sync=true`), пропускает `resolved`, дедуплицирует `firing` через `SQLiteStateStore` (TTL `ALERT_DEDUP_TTL_SECONDS`) и при заданных `TELEGRAM_BOT_TOKEN` + `ALLOWED_TELEGRAM_CHAT_IDS` отправляет best-effort HTML-уведомление в Telegram.
+- **История и HITL-аудит (`src/core/storage.py`):** `GET /api/v1/incidents` отдаёт последние инциденты, `POST /api/v1/approvals` и `GET /api/v1/approvals` вместе с инлайн-кнопками **«Подтвердить / Отклонить»** в Telegram-боте фиксируют решения оператора (без автовыполнения команд).
 - **MCP-сервер (`src/mcp_server.py`):** stdio JSON-RPC 2.0 интерфейс (`initialize`, `tools/list`, `tools/call`) для подключения `search_knowledge_base`, `check_service_health`, `parse_log_stacktrace` и `discover_process_trace` в Cursor / Claude Desktop.
 - **3-уровневый Safety Net (`src/agent/command_guardrail.py`):** разделяет команды на `SAFE_READONLY`, `NEEDS_APPROVAL` и `DESTRUCTIVE_BLOCKED` (неизвестные → fail-safe `NEEDS_APPROVAL`).
-- **Process Mining и топология — *experimental / prototype* (`src/mining/process_miner.py`):** строит граф зависимостей `depends_on` из `config/services.json` и DFG-выжимку из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий) на `networkx.DiGraph` (ранний выход в ReAct при наличии `process_trace` + `service_health`).
-- **Каскадный роутер `SRE-Jev` и самообучение (`src/jev/`, `src/mining/runbook_synthesizer.py`):** CPU-классификатор (`scikit-learn` `LogisticRegression` + out-of-fold Platt scaling, безопасные JSON-веса в `data/jev_models/router_model.json`, без `pickle`). В `v1.2.0` артефакт переведён на компактные **8 скалярных признаков** RRF/BM25/dense/service (`v-exp-8-scalar-oof`, `feature_dim=8` при сохранении поддержки 392-dim): **`accuracy=0.936`**, **`brier=0.0728`**, **`fast_path_rate=0.618 (68/110)`**, **`fast_path_error_rate=0.000`** (`threshold=0.90`). Подтверждённые решения через `POST /api/v1/feedback` синтезируются в новые `.md`-ранбуки и переобучают модель с **Atomic Shadow Swap** (гейт по `fast_path_error_rate` и `accuracy`). Результаты экспериментов: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
+- **Process Mining и топология — *experimental / prototype* (`src/mining/process_miner.py`):** строит граф зависимостей `depends_on` из `config/services.json` и DFG-выжимку из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий, кэш по `st_mtime_ns`) на `networkx.DiGraph` (ранний выход в ReAct при наличии `process_trace` + `service_health`).
+- **Каскадный роутер `SRE-Jev` и самообучение (`src/jev/`, `src/mining/runbook_synthesizer.py`):** CPU-классификатор (`scikit-learn` `LogisticRegression` + out-of-fold Platt scaling, безопасные JSON-веса в `data/jev_models/router_model.json`, без `pickle`). Артефакт `v-exp-8-scalar-oof` (`feature_dim=8` при сохранении поддержки `392`): **`accuracy=0.936`**, **`brier=0.0728`**, **`fast_path_rate=0.618 (68/110)`**, **`fast_path_error_rate=0.000`** (`threshold=0.90`). `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и атомарно индексирует новые `.md`-ранбуки; переобучение с фидбеком запускается через `python -m scripts.run_jev_ablation --with-feedback` (`sample_weight=2.0`). Результаты экспериментов: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
 - **Профиль мониторинга (`monitoring/`):** `docker compose --profile monitoring up` поднимает Prometheus, Alertmanager и Grafana с готовым дашбордом и правилами [`monitoring/alerts.yml`](monitoring/alerts.yml) (проверяются `promtool check rules` в CI).
 - **Веб-дашборд (`GET /ui`):** zero-build HTML/JS панель (`src/api/static/ui.html`) со статусом `SRE-Jev`, формой триажа (опциональный `X-API-Key`), кнопками **`👍 Helpful / 👎 Not Helpful`** (`POST /api/v1/feedback`), историей инцидентов (`GET /api/v1/incidents`), таблицей `HITL Approval Audit` (`GET /api/v1/approvals`), панелью топологии и DFG (`GET /api/v1/topology`) и поиском по каталогу из **100** проверенных ранбуков.
 - **Опциональный Cross-Encoder Reranker (`src/rag/reranker.py`):** при `RERANKER_ENABLED=true` переранжирует top-K кандидатов RRF через CPU ONNX `TextCrossEncoder`. Замер `scripts/eval_reranker.py` показал, что англоцентричный `Xenova/ms-marco-MiniLM-L-6-v2` добавляет ~132× задержки (`19.8 ms → 2618.1 ms`) и снижает `Recall@3` (`0.990 → 0.971`) и `MRR` (`0.981 → 0.971`), поэтому по умолчанию `RERANKER_ENABLED=false`.
@@ -224,10 +224,12 @@ flowchart TD
 - **`MRR`: `0.981`** (средняя задержка CPU: `19.8 ms`)
 
 ### 3. End-to-End evaluation с живой LLM (`scripts/eval_e2e.py`)
-Запускается против живого LLM-сервера (`--limit N` для быстрых проверок) и считает:
-- **`runbook_hit_rate`** — доля позитивных кейсов, где LLM подтвердила правильный ранбук;
-- **`abstention_rate`** — доля негативных / near-miss кейсов, где LLM честно выставила `runbook_relevant = false`;
-- **`mean_latency_seconds`** — средняя задержка полного пайплайна.
+Поддерживает `--limit N`, `--ids 2,18` и стратифицированный пресет `--subset core20`:
+- **`runbook_hit_rate`** — доля позитивных кейсов, где выбран правильный ранбук;
+- **`abstention_rate`** — доля негативных / near-miss кейсов, где честно выставлено `runbook_relevant = false`;
+- **`latency`** в разрезе `FAST_JEV` vs `SLOW_REACT_PM`.
+
+Фактический живой прогон `--subset core20` на локальной Ollama (`16/20` завершено до `120.0s` таймаута на `#17`): **`FAST_JEV` — `9/9` HIT (`0.56 s`)**, **`SLOW_REACT_PM` — `5/6` HIT + `1/1` OOD abstain (`86.5 s`)**. Полная таблица: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
 
 ---
 

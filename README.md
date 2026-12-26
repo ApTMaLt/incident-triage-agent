@@ -102,7 +102,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `CHUNK_MAX_CHARS` | Макс. размер чанка при индексации ранбука (символов) | `1200` |
 | `CHUNK_OVERLAP_CHARS` | Перекрытие между соседними чанками (символов) | `150` |
 | `MAX_CONTEXT_RUNBOOK_CHARS` | Жёсткий бюджет текста ранбука в промпте LLM (приоритет `Remediation`) | `5000` |
-| `API_KEY` | Опциональный ключ `X-API-Key` для `POST /api/v1/runbooks`, `/upload`, `/webhooks/alertmanager` | *(пусто)* |
+| `API_KEY` | Опциональный ключ `X-API-Key` для `/analyze`, `/incidents`, `/approvals`, `/topology`, `/runbooks`, `/upload`, `/feedback`, `/webhooks/alertmanager` | *(пусто)* |
 | `ALERT_DEDUP_TTL_SECONDS` | TTL-окно дедупликации повторяющихся алертов Alertmanager (сек.) | `300` |
 | `STATE_DB_PATH` | Путь к SQLite БД для дедупликации, истории инцидентов и аудита HITL | `./data/state.db` |
 | `EVENT_LOGS_PATH` | Путь к CSV-журналу событий для Process Mining (DFG) | `./data/event_logs/historical_traces.csv` |
@@ -118,19 +118,21 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 
 ### Prometheus `/metrics`
 Эндпоинт `GET /metrics` отдаёт операционные метрики в стандартном формате `text/plain; version=0.0.4` (без дополнительных зависимостей):
-- `http_requests_total{method,path,status}` — счётчик HTTP-запросов API
+- `http_requests_total{method,path,status}` — счётчик HTTP-запросов по шаблону `route.path` (`unmatched` для 404, защита от cardinality explosion)
 - `inference_errors_total{kind="busy_429"|"unavailable_503"}` — перегрузка очереди GPU и таймауты LLM
-- `inference_duration_seconds_sum` / `_count` — суммарное время и число триажей
+- `inference_duration_by_route_seconds_{bucket,sum,count}{route="FAST_JEV"|"SLOW_REACT_PM"}` — гистограмма задержек по маршруту (плюс общие `inference_duration_seconds_sum` / `_count`)
 - `runbook_abstentions_total` — отказы LLM от нерелевантных кандидатов RAG (`runbook_relevant=False`)
 - `dangerous_commands_flagged_total` — срабатывания `CommandRiskGuardrail`
 - `alertmanager_alerts_total{outcome="analyzed"|"deduplicated"|"ignored"|"error"}` — статистика входящих алертов
 
 ### Alertmanager Webhook и персистентное состояние (`SQLiteStateStore`)
 `POST /api/v1/webhooks/alertmanager` принимает стандартный JSON-payload Prometheus Alertmanager v4:
+- по умолчанию отвечает **`202 Accepted`** и обрабатывает `firing`-алерты в фоне (`BackgroundTasks`); флаг `?sync=true` включает синхронный режим `200 OK`;
+- после фонового триажа при заданных `TELEGRAM_BOT_TOKEN` и `ALLOWED_TELEGRAM_CHAT_IDS` отправляет best-effort HTML-уведомление в Telegram;
 - алерты со статусом `resolved` игнорируются (`status: "ignored"`);
 - повторяющиеся `firing`-алерты с тем же `fingerprint` в пределах `ALERT_DEDUP_TTL_SECONDS` пропускаются (`status: "deduplicated"`);
-- дедупликация, история инцидентов (`GET /api/v1/incidents`) и аудит подтверждений (`POST /api/v1/approvals`) сохраняются в SQLite (`STATE_DB_PATH`, WAL-режим, stdlib `sqlite3`);
-- защищается тем же `X-API-Key` (`API_KEY`), что и остальные изменяющие маршруты.
+- дедупликация, история инцидентов (`GET /api/v1/incidents`) и аудит подтверждений (`POST /api/v1/approvals`, `GET /api/v1/approvals`) сохраняются в SQLite (`STATE_DB_PATH`, WAL-режим, stdlib `sqlite3`);
+- защищается тем же `X-API-Key` (`API_KEY`), что и остальные маршруты.
 
 ### Готовый стек мониторинга (Docker Compose profile `monitoring`)
 ```bash
@@ -142,9 +144,9 @@ docker compose --profile monitoring up --build -d
 `CommandRiskGuardrail` классифицирует каждую команду на 3 уровня (`SAFE_READONLY` / `NEEDS_APPROVAL` / `DESTRUCTIVE_BLOCKED`; неизвестные команды по fail-safe попадают в `NEEDS_APPROVAL`). Для `NEEDS_APPROVAL` и `DESTRUCTIVE_BLOCKED` Telegram-бот показывает инлайн-кнопки **«✅ Подтвердить» / «❌ Отклонить»** и кнопку **`👍 Помогло`**. Решение оператора записывается в аудит-лог (`approval_audit` / `POST /api/v1/approvals`) — команды **никогда не выполняются автоматически**.
 
 ### Каскадный роутер `SRE-Jev`, Process Mining и самообучение
-- **`SRE-Jev` (`src/jev/`):** калиброванный CPU-классификатор (`scikit-learn` `LogisticRegression` + Platt scaling, безопасные JSON-веса в `data/jev_models/router_model.json`, 0 MB VRAM). При высокой уверенности и согласии BM25/RRF отправляет типовые сбои в **`FAST_PATH`** (`<1s`, без вызова GPU LLM); на неизвестных и near-miss кейсах уходит в **`SLOW_PATH`**. Результаты абляции на Loghub + StackOverflow: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
-- **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий) на `networkx.DiGraph` (4-й инструмент агента и MCP: `discover_process_trace`).
-- **Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` собирает новые `.md`-ранбуки из подтверждённых `SLOW_PATH`-кейсов, а `SREJevTrainer` обновляет веса с out-of-fold Platt scaling и **Atomic Shadow Swap** (только без превышения `fast_path_error_rate` и без регрессии `accuracy`).
+- **`SRE-Jev` (`src/jev/`):** калиброванный CPU-классификатор (`scikit-learn` `LogisticRegression` + out-of-fold Platt scaling `StratifiedKFold(5)`, безопасные JSON-веса `v-exp-8-scalar-oof` в `data/jev_models/router_model.json`, `feature_dim=8` с обратной совместимостью под `392`, 0 MB VRAM). `accuracy=0.936`, `brier=0.0728`, `fast_path_rate=0.618`, `fast_path_error_rate=0.000` (`threshold=0.90`). На живом `core20` прогоне: `FAST_JEV` **`9/9` HIT (`0.56 s`)** против `SLOW_REACT_PM` (`86.5 s`, ~154× ускорение). Результаты абляции: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
+- **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий, кэш по `st_mtime_ns`) на `networkx.DiGraph` (4-й инструмент агента и MCP: `discover_process_trace`).
+- **Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и атомарно индексирует новые `.md`-ранбуки; переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap** по `fast_path_error_rate` и `accuracy`).
 
 ### MCP-сервер (Model Context Protocol)
 Файл `src/mcp_server.py` реализует stdio JSON-RPC 2.0 сервер (`initialize`, `tools/list`, `tools/call`) поверх тех же инструментов (`search_knowledge_base`, `check_service_health`, `parse_log_stacktrace`) без внешних зависимостей.
@@ -162,7 +164,7 @@ docker compose --profile monitoring up --build -d
 ```
 
 ### Встроенный Web Ops Dashboard (`GET /ui`)
-После запуска API откройте `http://localhost:8000/ui` — лёгкая панель без Node/npm-сборки со статусом `SRE-Jev`, формой живого триажа (`POST /api/v1/analyze`, с опциональным заголовком `X-API-Key`), кнопкой **Refresh**, историей инцидентов (`GET /api/v1/incidents`), таблицей аудита HITL-подтверждений (`GET /api/v1/approvals`) и поиском по каталогу из **100** проверенных ранбуков.
+После запуска API откройте `http://localhost:8000/ui` — лёгкая панель без Node/npm-сборки со статусом `SRE-Jev`, формой живого триажа (`POST /api/v1/analyze`, с опциональным заголовком `X-API-Key`, пробрасываемым на все защищённые запросы), кнопками **`👍 Helpful / 👎 Not Helpful`** (`POST /api/v1/feedback`), кнопкой **Refresh**, историей инцидентов (`GET /api/v1/incidents`), таблицей аудита HITL-подтверждений (`GET /api/v1/approvals`), панелью топологии и DFG (`GET /api/v1/topology`) и поиском по каталогу из **100** проверенных ранбуков.
 
 ### Замкнутый контур алертинга (Closed-Loop Demo)
 Файл [`monitoring/alerts.yml`](monitoring/alerts.yml) подключён к Prometheus и Docker Compose (`--profile monitoring`) и определяет 3 правила:
@@ -192,4 +194,4 @@ ruff check .
 pytest -v
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .` и `pytest -v` на каждый push и pull request.
+GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**95** тестов), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
