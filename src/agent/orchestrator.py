@@ -3,6 +3,7 @@
 import json
 import logging
 import threading
+import time
 from typing import Any
 
 from src.agent.context_builder import (
@@ -26,6 +27,7 @@ from src.agent.tools import (
 )
 from src.core.config import settings
 from src.core.exceptions import ModelBusyError, ModelInferenceError
+from src.core.metrics import metrics_registry
 from src.core.observability import log_stage_duration
 from src.core.ollama_client import get_llm_client
 from src.core.sanitizer import sanitize_log
@@ -160,6 +162,7 @@ class AgentOrchestrator:
                 message="LLM inference queue is busy. Please retry shortly.",
                 details={"queue_timeout_seconds": settings.inference_queue_timeout_seconds},
             )
+        started_at = time.perf_counter()
         try:
             with log_stage_duration(logger, "react_loop"):
                 matched_runbook, service_health = self._run_tool_calling_loop(messages, turns_limit, agent_steps)
@@ -177,4 +180,5 @@ class AgentOrchestrator:
                 details={"model": self.model_name},
             ) from exc
         finally:
+            metrics_registry.record_inference_duration(time.perf_counter() - started_at)
             _inference_semaphore.release()

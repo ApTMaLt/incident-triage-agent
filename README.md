@@ -96,10 +96,45 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `CHUNK_MAX_CHARS` | Макс. размер чанка при индексации ранбука (символов) | `1200` |
 | `CHUNK_OVERLAP_CHARS` | Перекрытие между соседними чанками (символов) | `150` |
 | `MAX_CONTEXT_RUNBOOK_CHARS` | Жёсткий бюджет текста ранбука в промпте LLM (приоритет `Remediation`) | `5000` |
-| `API_KEY` | Опциональный ключ `X-API-Key` для `POST /api/v1/runbooks` и `/upload` | *(пусто)* |
+| `API_KEY` | Опциональный ключ `X-API-Key` для `POST /api/v1/runbooks`, `/upload`, `/webhooks/alertmanager` | *(пусто)* |
+| `ALERT_DEDUP_TTL_SECONDS` | TTL-окно дедупликации повторяющихся алертов Alertmanager (сек.) | `300` |
 | `TELEGRAM_BOT_TOKEN` | Токен Telegram-бота (маскируется в логах) | *(пусто)* |
 | `ALLOWED_TELEGRAM_CHAT_IDS` | Опциональный allowlist chat ID через запятую | *(пусто)* |
 | `MAX_UPLOAD_BYTES` | Максимальный размер файла в боте (байт) | `1048576` (1 МБ) |
+
+---
+
+## Телеметрия, Alertmanager Webhook и MCP-сервер
+
+### Prometheus `/metrics`
+Эндпоинт `GET /metrics` отдаёт операционные метрики в стандартном формате `text/plain; version=0.0.4` (без дополнительных зависимостей):
+- `http_requests_total{method,path,status}` — счётчик HTTP-запросов API
+- `inference_errors_total{kind="busy_429"|"unavailable_503"}` — перегрузка очереди GPU и таймауты LLM
+- `inference_duration_seconds_sum` / `_count` — суммарное время и число триажей
+- `runbook_abstentions_total` — отказы LLM от нерелевантных кандидатов RAG (`runbook_relevant=False`)
+- `dangerous_commands_flagged_total` — срабатывания `CommandRiskGuardrail`
+- `alertmanager_alerts_total{outcome="analyzed"|"deduplicated"|"ignored"|"error"}` — статистика входящих алертов
+
+### Alertmanager Webhook
+`POST /api/v1/webhooks/alertmanager` принимает стандартный JSON-payload Prometheus Alertmanager v4:
+- алерты со статусом `resolved` игнорируются (`status: "ignored"`);
+- повторяющиеся `firing`-алерты с тем же `fingerprint` в пределах `ALERT_DEDUP_TTL_SECONDS` пропускаются (`status: "deduplicated"`);
+- защищается тем же `X-API-Key` (`API_KEY`), что и остальные изменяющие маршруты.
+
+### MCP-сервер (Model Context Protocol)
+Файл `src/mcp_server.py` реализует stdio JSON-RPC 2.0 сервер (`initialize`, `tools/list`, `tools/call`) поверх тех же инструментов (`search_knowledge_base`, `check_service_health`, `parse_log_stacktrace`) без внешних зависимостей.
+
+Пример подключения в Cursor / Claude Desktop (`mcp.json`):
+```json
+{
+  "mcpServers": {
+    "incident-triage-agent": {
+      "command": "python",
+      "args": ["-m", "src.mcp_server"]
+    }
+  }
+}
+```
 
 ---
 

@@ -3,10 +3,12 @@
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Path, Response, status
+from fastapi.responses import PlainTextResponse
 
 from src.agent.tools import check_service_health
 from src.core.enums import SystemStatus
 from src.core.health_service import health_service
+from src.core.metrics import metrics_registry
 from src.core.service_registry import service_registry
 from src.schemas.errors import ErrorResponse
 from src.schemas.health import SystemHealthResponse
@@ -22,6 +24,19 @@ router = APIRouter(tags=["Health & Diagnostics"])
 def liveness_probe() -> dict[str, str]:
     """Return immediate 200 OK confirming the API process is running."""
     return {"status": "alive"}
+
+
+@router.get(
+    "/metrics",
+    summary="Expose operational metrics in Prometheus 0.0.4 text format",
+    response_class=PlainTextResponse,
+)
+def prometheus_metrics() -> PlainTextResponse:
+    """Return thread-safe API, backpressure, RAG, guardrail, and webhook metrics."""
+    return PlainTextResponse(
+        content=metrics_registry.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
 
 
 @router.get(

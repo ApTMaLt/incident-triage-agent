@@ -11,9 +11,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from src.api.dependencies import get_agent_orchestrator, get_shared_vector_store
-from src.api.routes import health_router, incident_router, runbooks_router
+from src.api.routes import health_router, incident_router, runbooks_router, webhooks_router
 from src.core.config import settings
 from src.core.exceptions import IncidentTriageError, ModelBusyError, ModelInferenceError
+from src.core.metrics import metrics_registry
 from src.core.observability import configure_logging, generate_request_id, request_id_var
 
 configure_logging(settings.log_level)
@@ -80,6 +81,8 @@ async def request_context_middleware(request: Request, call_next):
         response = await call_next(request)
         response.headers["X-Request-ID"] = req_id
         elapsed_ms = (time.perf_counter() - started) * 1000.0
+        if request.url.path != "/metrics":
+            metrics_registry.record_http_request(request.method, request.url.path, response.status_code)
         logger.info("%s %s -> %s (%.1f ms)", request.method, request.url.path, response.status_code, elapsed_ms)
         return response
     finally:
@@ -89,6 +92,7 @@ async def request_context_middleware(request: Request, call_next):
 @app.exception_handler(ModelBusyError)
 async def model_busy_exception_handler(request: Request, exc: ModelBusyError):
     """Map saturated GPU inference queue timeouts to HTTP 429 Too Many Requests."""
+    metrics_registry.record_inference_error("busy_429")
     logger.warning("LLM inference queue busy on %s: %s", request.url.path, exc.message)
     retry_after = str(max(1, int(settings.inference_queue_timeout_seconds)))
     return JSONResponse(
@@ -105,6 +109,7 @@ async def model_busy_exception_handler(request: Request, exc: ModelBusyError):
 @app.exception_handler(ModelInferenceError)
 async def model_inference_exception_handler(request: Request, exc: ModelInferenceError):
     """Map upstream LLM inference failures to HTTP 503 with sanitized message."""
+    metrics_registry.record_inference_error("unavailable_503")
     logger.error("Model inference error on %s: %s (details=%s)", request.url.path, exc.message, exc.details)
     return JSONResponse(
         status_code=HTTPStatus.SERVICE_UNAVAILABLE,
@@ -133,6 +138,7 @@ async def incident_triage_exception_handler(request: Request, exc: IncidentTriag
 app.include_router(health_router)
 app.include_router(incident_router)
 app.include_router(runbooks_router)
+app.include_router(webhooks_router)
 
 
 @app.get("/", include_in_schema=False)

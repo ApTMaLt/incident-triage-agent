@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from src.agent.command_guardrail import command_guardrail
+from src.core.metrics import metrics_registry
 from src.schemas.incident import IncidentReport, SeverityLevel
 
 
@@ -64,6 +65,7 @@ class ReportBuilder:
         elif llm_relevant is False:
             report_data["runbook_source"] = "Не найден в базе знаний (эвристический анализ)"
             report_data["runbook_relevant"] = False
+            metrics_registry.record_runbook_abstention()
             steps.append("Верификация (LLM): кандидат отклонён как нерелевантный")
         else:
             report_data["runbook_source"] = matched_runbook_source
@@ -77,6 +79,7 @@ class ReportBuilder:
         report_data["fix_commands"] = cleaned_commands
         report_data["dangerous_commands"] = dangerous
         if dangerous:
+            metrics_registry.record_dangerous_commands(len(dangerous))
             steps.append(f"Guardrail: обнаружены потенциально опасные команды ({len(dangerous)})")
         report_data["remediation_steps"] = self._clean_code_artifacts(self.resolve_remediation_steps(report_data))
         report_data["agent_steps"] = steps
