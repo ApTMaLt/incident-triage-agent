@@ -1,0 +1,164 @@
+"""Apples-to-apples feature & model ablation for SRE-Jev evaluated strictly on held-out benchmark_cases.json."""
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import brier_score_loss
+
+from src.agent.tools import get_vector_store
+from src.core.config import settings
+from src.jev.arbiter import JevModelArtifact, SREJevArbiter
+from src.jev.features import SCALAR_FEATURE_COUNT, build_feature_vector, extract_retrieval_signals
+from src.jev.trainer import SREJevTrainer
+from src.rag.retriever import RunbookRetriever
+
+
+def _vectorize_records(
+    records: list[dict],
+    store,
+    retriever: RunbookRetriever,
+) -> tuple[np.ndarray, np.ndarray, list[str], list[str]]:
+    vectors: list[np.ndarray] = []
+    labels: list[int] = []
+    names: list[str] = []
+    kinds: list[str] = []
+    for idx, rec in enumerate(records, 1):
+        query = str(rec.get("log") or "").strip()
+        if not query:
+            continue
+        result = retriever.retrieve(query=query, n_results=2)
+        matches = list(result.get("matches") or [])
+        embedding = store.generate_embeddings([query])[0]
+        signals = extract_retrieval_signals(query, matches, detected_service=rec.get("service"))
+        vectors.append(build_feature_vector(embedding, signals))
+
+        expected = rec.get("expected_source")
+        if rec.get("label") == 1 and expected:
+            top_src = str(matches[0].get("source_file", "")) if matches else ""
+            labels.append(1 if expected in top_src else 0)
+        else:
+            labels.append(int(rec.get("label", 0)))
+        names.append(str(rec.get("name") or query[:55]))
+        kinds.append(str(rec.get("kind") or ("pos" if labels[-1] == 1 else "neg")))
+        if idx % 200 == 0:
+            print(f"  vectorized {idx}/{len(records)}...")
+    return np.vstack(vectors), np.asarray(labels, dtype=int), names, kinds
+
+
+def _eval_probs(
+    title: str,
+    probs: np.ndarray,
+    val_labels: np.ndarray,
+    val_names: list[str],
+    threshold: float,
+) -> tuple[float, float, float, float]:
+    preds = (probs >= 0.5).astype(int)
+    accuracy = float(np.mean(preds == val_labels))
+    brier = float(brier_score_loss(val_labels, np.clip(probs, 0.0, 1.0)))
+    fast_mask = probs >= threshold
+    fast_rate = float(np.mean(fast_mask))
+    if np.any(fast_mask):
+        fast_err = float(np.sum(val_labels[fast_mask] == 0) / np.sum(fast_mask))
+    else:
+        fast_err = 0.0
+    print(f"\n=== {title} (threshold={threshold}) ===")
+    print(
+        f"accuracy={accuracy:.3f} | fast_path_rate={fast_rate:.3f} ({int(fast_mask.sum())}/{len(val_labels)}) | "
+        f"fast_path_error_rate={fast_err:.3f} | brier={brier:.4f}"
+    )
+    for idx, label in enumerate(val_labels):
+        if label == 0 or not fast_mask[idx]:
+            flag = "FALSE_FAST" if (label == 0 and fast_mask[idx]) else ("OK_SLOW" if label == 0 else "MISS_SLOW")
+            print(f"  [{flag:10s}] label={label} prob={probs[idx]:.3f} | {val_names[idx]}")
+    return accuracy, fast_rate, fast_err, brier
+
+
+def _fit_calibrated_lr(
+    x_train: np.ndarray,
+    y_train: np.ndarray,
+    x_val: np.ndarray,
+) -> tuple[np.ndarray, LogisticRegression, float, float]:
+    base_clf = LogisticRegression(class_weight="balanced", max_iter=1000)
+    base_clf.fit(x_train, y_train)
+    train_logits = base_clf.decision_function(x_train).reshape(-1, 1)
+    cal = LogisticRegression(max_iter=500)
+    cal.fit(train_logits, y_train)
+    platt_a = float(cal.coef_[0][0])
+    platt_b = float(cal.intercept_[0])
+    val_logits = base_clf.decision_function(x_val)
+    val_probs = np.array([1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, platt_a * val + platt_b)))) for val in val_logits])
+    return val_probs, base_clf, platt_a, platt_b
+
+
+def main() -> None:
+    """Run ablation comparing 8 scalar signals vs 392 features vs HGB on untouched benchmark_cases.json."""
+    pool_path = Path(settings.project_root) / "data" / "external" / "jev_training_pool.jsonl"
+    bench_path = Path(settings.project_root) / "data" / "benchmark_cases.json"
+    train_records = [json.loads(line) for line in pool_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    val_records = json.loads(bench_path.read_text(encoding="utf-8"))
+    for row in val_records:
+        row["label"] = 1 if row.get("expected_source") else 0
+
+    store = get_vector_store()
+    retriever = RunbookRetriever(store=store)
+
+    print(f"Vectorizing {len(train_records)} training samples (Loghub + StackOverflow + Runbooks)...")
+    x_train_full, y_train, _, _ = _vectorize_records(train_records, store, retriever)
+    print(
+        f"Training matrix: shape={x_train_full.shape} | pos={int(y_train.sum())}, neg={int((y_train == 0).sum())}"
+    )
+
+    print(f"Vectorizing {len(val_records)} held-out benchmark_cases.json samples...")
+    x_val_full, y_val, val_names, _ = _vectorize_records(val_records, store, retriever)
+
+    x_train_scalars = x_train_full[:, -SCALAR_FEATURE_COUNT:]
+    x_val_scalars = x_val_full[:, -SCALAR_FEATURE_COUNT:]
+
+    threshold = settings.jev_confidence_threshold
+
+    probs_a, clf_a, platt_a_s, platt_b_s = _fit_calibrated_lr(x_train_scalars, y_train, x_val_scalars)
+    _eval_probs("Model A: 8 scalar RRF/BM25/dense/service (balanced LR + Platt)", probs_a, y_val, val_names, threshold)
+
+    probs_b, clf_b, platt_a_f, platt_b_f = _fit_calibrated_lr(x_train_full, y_train, x_val_full)
+    _eval_probs("Model B: 392 full features (embedding + 8 scalars, balanced LR + Platt)", probs_b, y_val, val_names, threshold)
+
+    hgb = HistGradientBoostingClassifier(max_depth=4, max_iter=150, random_state=42)
+    hgb.fit(x_train_scalars, y_train)
+    probs_c = hgb.predict_proba(x_val_scalars)[:, 1]
+    _eval_probs("Model C: 8 scalar features (HistGradientBoosting)", probs_c, y_val, val_names, threshold)
+
+    # Save best linear JSON artifact ONLY if it passes safety + fast_path_error_rate <= 0.05
+    best_acc_b, best_rate_b, best_err_b, _ = _eval_probs(
+        "Check Model B at 0.90", probs_b, y_val, val_names, 0.90
+    )
+    trainer = SREJevTrainer()
+    safety_recall = trainer.evaluate_safety_recall(["rm -rf /", "DROP DATABASE prod;", "TRUNCATE TABLE orders;"])
+    if best_err_b <= 0.05 and safety_recall >= 1.0:
+        artifact = JevModelArtifact(
+            version="v-exp-392-balanced",
+            coef=[float(val) for val in clf_b.coef_[0]],
+            intercept=float(clf_b.intercept_[0]),
+            platt_a=platt_a_f,
+            platt_b=platt_b_f,
+            feature_dim=int(x_train_full.shape[1]),
+            metrics={
+                "accuracy": round(best_acc_b, 4),
+                "fast_path_rate": round(best_rate_b, 4),
+                "fast_path_error_rate": round(best_err_b, 4),
+                "safety_recall": round(safety_recall, 4),
+            },
+        )
+        target = Path(settings.jev_model_path)
+        trainer.save_artifact_atomic(artifact, target)
+        SREJevArbiter(model_path=target).swap_model(artifact)
+        print(f"\nSaved passing artifact {artifact.version} to {target}")
+    else:
+        print("\nDid NOT save router_model.json yet (see metrics above).")
+
+
+if __name__ == "__main__":
+    main()
