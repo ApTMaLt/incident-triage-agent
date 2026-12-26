@@ -1,10 +1,12 @@
 """Prometheus Alertmanager webhook ingestion route with TTL fingerprint deduplication."""
 
 import hashlib
+import html
 import json
 import logging
 from typing import Annotated
 
+import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 
 from src.agent.orchestrator import AgentOrchestrator
@@ -82,6 +84,34 @@ def _format_alert_as_log(alert: AlertmanagerAlert) -> tuple[str, str | None]:
     return "\n".join(lines), service
 
 
+def _notify_telegram_alert(alertname: str, report) -> None:
+    """Best-effort Telegram push for completed async Alertmanager triage (no-op unless configured)."""
+    token = settings.telegram_bot_token.strip()
+    chat_ids = settings.parsed_allowed_chat_ids
+    if not token or not chat_ids:
+        return
+    text = (
+        f"<b>Alertmanager Triage:</b> {html.escape(alertname)}\n"
+        f"<b>Service:</b> <code>{html.escape(report.service_name)}</code> | "
+        f"<b>Route:</b> <code>{html.escape(report.execution_route.value)}</code>\n"
+        f"<b>Severity:</b> {html.escape(report.severity.value)}\n"
+        f"<b>Runbook:</b> <code>{html.escape(report.runbook_source)}</code>\n"
+        f"<b>Root Cause:</b> {html.escape(report.root_cause[:300])}"
+    )
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    for chat_id in sorted(chat_ids):
+        try:
+            resp = httpx.post(
+                url,
+                json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
+                timeout=5.0,
+            )
+            if resp.status_code >= 400:
+                logger.warning("Telegram alert push failed for chat_id=%s: HTTP %s", chat_id, resp.status_code)
+        except httpx.HTTPError as exc:
+            logger.warning("Telegram alert push error for chat_id=%s: %s", chat_id, exc.__class__.__name__)
+
+
 def _triage_alert_sync(
     fingerprint: str,
     alertname: str,
@@ -90,13 +120,14 @@ def _triage_alert_sync(
     orchestrator: AgentOrchestrator,
     store: SQLiteStateStore,
 ) -> AlertTriageOutcome:
-    """Execute triage for a single firing alert, persist incident history, and record metrics."""
+    """Execute triage for a single firing alert, persist incident history, notify Telegram, and record metrics."""
     try:
         report = orchestrator.analyze_incident(raw_log=raw_log, service=service_hint)
         try:
             store.record_incident(report, source="webhook")
         except OSError as storage_exc:
             logger.warning("Failed to persist webhook incident history: %s", storage_exc)
+        _notify_telegram_alert(alertname, report)
         metrics_registry.record_alertmanager_alert("analyzed")
         return AlertTriageOutcome(
             fingerprint=fingerprint,

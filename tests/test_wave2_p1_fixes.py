@@ -119,3 +119,31 @@ def test_p1_7_llm_client_reuses_pooled_httpx_client() -> None:
     assert first_http is second_http
     client.close()
     assert client._client is None
+
+
+def test_webhook_telegram_notification_best_effort(monkeypatch) -> None:
+    """_notify_telegram_alert must post HTML message when token and chat IDs are configured."""
+    from unittest.mock import patch
+
+    from src.api.routes.webhooks import _notify_telegram_alert
+
+    monkeypatch.setattr(settings, "telegram_bot_token", "123456:TESTTOKEN")
+    monkeypatch.setattr(settings, "allowed_telegram_chat_ids", "42,99")
+    report = IncidentReport(
+        service_name="nginx",
+        severity=SeverityLevel.HIGH,
+        error_signature="502 Bad Gateway",
+        root_cause="Upstream down <timeout>.",
+        remediation_steps=["Restart upstream"],
+        fix_commands=["systemctl status nginx"],
+        runbook_source="nginx_502_bad_gateway.md",
+        runbook_relevant=True,
+    )
+    fake_resp = MagicMock(status_code=200)
+    with patch("src.api.routes.webhooks.httpx.post", return_value=fake_resp) as mock_post:
+        _notify_telegram_alert("Nginx502", report)
+    assert mock_post.call_count == 2
+    sent_payload = mock_post.call_args_list[0].kwargs["json"]
+    assert sent_payload["chat_id"] == 42
+    assert "&lt;timeout&gt;" in sent_payload["text"]
+    assert sent_payload["parse_mode"] == "HTML"
