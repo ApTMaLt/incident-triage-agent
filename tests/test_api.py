@@ -151,8 +151,10 @@ def test_orchestrator_raises_on_llm_failure(monkeypatch):
     import pytest
 
     from src.agent.orchestrator import AgentOrchestrator
+    from src.core.config import settings
     from src.core.exceptions import ModelInferenceError
 
+    monkeypatch.setattr(settings, "jev_enabled", False)
     orch = AgentOrchestrator()
 
     class _FailingOllamaClient:

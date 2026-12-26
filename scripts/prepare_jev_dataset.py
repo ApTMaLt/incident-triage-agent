@@ -229,6 +229,41 @@ def build_runbook_positives(runbooks_dir: Path) -> list[dict]:
                     "kind": "runbook_positive",
                 }
             )
+
+        # Generic RU wrapper and single-character typo perturbations (strictly from runbook title/service)
+        if title:
+            ru_variants = [
+                f"Ошибка в сервисе {service}: {title}",
+                f"Сбой {service}, проблема: {title}",
+            ]
+            for ru_text in ru_variants:
+                records.append(
+                    {
+                        "log": ru_text,
+                        "service": service,
+                        "expected_source": path.name,
+                        "label": 1,
+                        "source": f"runbook_ru:{path.name}",
+                        "kind": "runbook_positive_ru",
+                    }
+                )
+            # Single transposition typo on the first long word
+            words = title.split()
+            for word_idx, word in enumerate(words):
+                if len(word) >= 6 and word.isalpha():
+                    typo_word = word[:2] + word[3] + word[2] + word[4:]
+                    words[word_idx] = typo_word
+                    records.append(
+                        {
+                            "log": f"{service} {' '.join(words)}",
+                            "service": service,
+                            "expected_source": path.name,
+                            "label": 1,
+                            "source": f"runbook_typo:{path.name}",
+                            "kind": "runbook_positive_typo",
+                        }
+                    )
+                    break
     return records
 
 

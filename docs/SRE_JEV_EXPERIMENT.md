@@ -6,8 +6,8 @@ Evaluate whether a lightweight CPU System-1 decision router (`SRE-Jev`) can rout
 
 ## Training Dataset (`scripts/prepare_jev_dataset.py`)
 
-Total collected: **1,215** samples (all benchmark cases excluded from training):
-- **Positives (`pos=152` after retriever alignment):** symptom/title/root-cause phrases derived from the 22 Markdown runbooks in `data/runbooks/` with realistic log prefixes.
+Total collected (v2 with generic RU/typo runbook perturbations): **1,281** samples (all benchmark cases excluded from training):
+- **Positives (`pos=218` after retriever alignment):** symptom/title/root-cause phrases derived from the 22 Markdown runbooks in `data/runbooks/` plus generic RU wrappers and single-transposition typo perturbations.
 - **OOD System Logs (`loghub_ood=500`):** sampled from 10 real `logpai/loghub` `*_2k.log` datasets (`Linux`, `Apache`, `Zookeeper`, `OpenStack`, `HDFS`, `BGL`, `Hadoop`, `Proxifier`, `Mac`, `HPC`; `SSH` returned HTTP 404).
 - **Near-Miss Stack Questions (`so_nearmiss=557`):** top-voted questions via StackExchange API across all 16 stack tags (`postgresql`, `apache-kafka`, `redis`, `nginx`, `docker`, `kubernetes`, `elasticsearch`, `clickhouse`, `mongodb`, `rabbitmq`, `keycloak`, `hashicorp-vault`, `consul`, `apache-zookeeper`, `airflow`, `etcd`), filtered against known runbook signatures.
 
@@ -16,12 +16,13 @@ Total collected: **1,215** samples (all benchmark cases excluded from training):
 | Model | `fast_path_rate` | `fast_path_error_rate` | `accuracy` | `brier` | `Redis TTL` | `PG Slow SELECT` | `Printer / Borscht / HR` |
 |---|---:|---:|---:|---:|---:|---:|---|
 | Baseline (24-sample split, pre-Loghub/SO) | 1.000 (8/8) | **0.125** (rejected) | 0.875 | — | **0.992** | — | — |
-| **A:** 8 scalar RRF/BM25/dense/service (balanced LR + Platt) | 0.312 (10/32) | **0.000** | 0.812 | **0.1918** | 0.037 | 0.200 | 0.000 / 0.000 / 0.000 |
-| **B:** 392 full features (emb + 8 scalars, balanced LR + Platt) | **0.562 (18/32)** | **0.000** | 0.781 | 0.2044 | **0.000** | **0.106** | 0.000 / 0.000 / 0.000 |
-| **C:** 8 scalar features (`HistGradientBoosting`) | **0.625 (20/32)** | **0.000** | 0.812 | 0.1944 | **0.004** | **0.108** | 0.000 / 0.000 / 0.000 |
+| v1 Model B (1,215 samples, no RU/typo aug) | 0.562 (18/32) | 0.000 | 0.781 | 0.2044 | 0.000 | 0.106 | 0.000 / 0.000 / 0.000 |
+| **v2 Model A:** 8 scalar RRF/BM25/dense (balanced LR + Platt) | 0.406 (13/32) | **0.000** | 0.812 | 0.1759 | 0.031 | 0.214 | 0.000 / 0.000 / 0.000 |
+| **v2 Model B:** 392 full features (emb + 8 scalars, balanced LR + Platt) | **0.594 (19/32)** | **0.000** | **0.875** | **0.1247** | **0.000** | **0.239** | 0.000 / 0.000 / 0.000 |
+| **v2 Model C:** 8 scalar features (`HistGradientBoosting`) | **0.625 (20/32)** | **0.000** | 0.781 | 0.2002 | 0.008 | 0.289 | 0.000 / 0.000 / 0.000 |
 
 ## Key Findings
 
-1. **Real negatives eliminated false `FAST_PATH` routing:** Adding Loghub OOD + StackOverflow near-miss negatives dropped `fast_path_error_rate` from `0.125` (rejected by Atomic Shadow Swap) to **`0.000`** across all three models.
-2. **Selected Artifact:** Model B (`v-exp-392-balanced`) passed all validation gates (`fast_path_error_rate = 0.000`, `safety_recall = 1.000`) and is persisted as safe JSON weights at `data/jev_models/router_model.json`.
-3. **Conservative cross-lingual behavior:** Russian paraphrases and typos without exact BM25 overlap safely fall back to `SLOW_PATH` rather than risking a wrong instant answer. Adding curated RU positive paraphrases is the cleanest next lever to raise `fast_path_rate` further.
+1. **Real negatives eliminated false `FAST_PATH` routing:** Adding Loghub OOD + StackOverflow near-miss negatives dropped `fast_path_error_rate` from `0.125` (rejected by Atomic Shadow Swap) to **`0.000`** across all models.
+2. **RU/typo augmentation sharply improved calibration and accuracy:** Model B improved `accuracy` from `0.781` to **`0.875`**, dropped `brier` error by 39% (`0.2044 → 0.1247`), and raised `fast_path_rate` to **`0.594`** (even at `threshold=0.90`) with zero false fast-paths.
+3. **Selected Artifact:** v2 Model B (`v-exp-392-balanced`) passed all validation gates (`fast_path_error_rate = 0.000`, `safety_recall = 1.000`) and is persisted as safe JSON weights at `data/jev_models/router_model.json`.

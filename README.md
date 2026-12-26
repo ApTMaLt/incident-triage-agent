@@ -99,6 +99,9 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `API_KEY` | Опциональный ключ `X-API-Key` для `POST /api/v1/runbooks`, `/upload`, `/webhooks/alertmanager` | *(пусто)* |
 | `ALERT_DEDUP_TTL_SECONDS` | TTL-окно дедупликации повторяющихся алертов Alertmanager (сек.) | `300` |
 | `STATE_DB_PATH` | Путь к SQLite БД для дедупликации, истории инцидентов и аудита HITL | `./data/state.db` |
+| `EVENT_LOGS_PATH` | Путь к CSV-журналу событий для Process Mining (DFG) | `./data/event_logs/historical_traces.csv` |
+| `JEV_ENABLED` | Включить CPU-роутер `SRE-Jev` (`FAST_PATH` / `SLOW_PATH`) | `true` |
+| `JEV_CONFIDENCE_THRESHOLD` | Порог калиброванной вероятности для `FAST_PATH` | `0.85` |
 | `TELEGRAM_BOT_TOKEN` | Токен Telegram-бота (маскируется в логах) | *(пусто)* |
 | `ALLOWED_TELEGRAM_CHAT_IDS` | Опциональный allowlist chat ID через запятую | *(пусто)* |
 | `MAX_UPLOAD_BYTES` | Максимальный размер файла в боте (байт) | `1048576` (1 МБ) |
@@ -129,8 +132,13 @@ docker compose --profile monitoring up --build -d
 ```
 Дополнительно поднимает **Prometheus** (`:9090`), **Alertmanager** (`:9093`) и **Grafana** (`:3000`) с готовыми конфигами из `monitoring/` и авто-провижинингом дашборда `AIOps Incident Triage Overview`.
 
-### Human-in-the-loop (HITL) для опасных команд
-Если `CommandRiskGuardrail` помечает команды в `dangerous_commands`, Telegram-бот показывает инлайн-кнопки **«✅ Подтвердить» / «❌ Отклонить»**. Решение оператора записывается в аудит-лог (`approval_audit` / `POST /api/v1/approvals`) — команды **никогда не выполняются автоматически**.
+### Human-in-the-loop (HITL) и 3-уровневый Safety Net
+`CommandRiskGuardrail` классифицирует каждую команду на 3 уровня (`SAFE_READONLY` / `NEEDS_APPROVAL` / `DESTRUCTIVE_BLOCKED`; неизвестные команды по fail-safe попадают в `NEEDS_APPROVAL`). Для `NEEDS_APPROVAL` и `DESTRUCTIVE_BLOCKED` Telegram-бот показывает инлайн-кнопки **«✅ Подтвердить» / «❌ Отклонить»** и кнопку **`👍 Помогло`**. Решение оператора записывается в аудит-лог (`approval_audit` / `POST /api/v1/approvals`) — команды **никогда не выполняются автоматически**.
+
+### Каскадный роутер `SRE-Jev`, Process Mining и самообучение
+- **`SRE-Jev` (`src/jev/`):** калиброванный CPU-классификатор (`scikit-learn` `LogisticRegression` + Platt scaling, безопасные JSON-веса в `data/jev_models/router_model.json`, 0 MB VRAM). При высокой уверенности и согласии BM25/RRF отправляет типовые сбои в **`FAST_PATH`** (`<1s`, без вызова GPU LLM); на неизвестных и near-miss кейсах уходит в **`SLOW_PATH`**. Результаты абляции на Loghub + StackOverflow: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
+- **Process Mining (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` на `networkx.DiGraph` (4-й инструмент агента и MCP: `discover_process_trace`).
+- **Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` собирает новые `.md`-ранбуки из подтверждённых `SLOW_PATH`-кейсов, а `SREJevTrainer` обновляет веса через Experience Replay и **Atomic Shadow Swap** (только при `safety_recall == 1.0` и без регрессии `fast_path_error_rate`).
 
 ### MCP-сервер (Model Context Protocol)
 Файл `src/mcp_server.py` реализует stdio JSON-RPC 2.0 сервер (`initialize`, `tools/list`, `tools/call`) поверх тех же инструментов (`search_knowledge_base`, `check_service_health`, `parse_log_stacktrace`) без внешних зависимостей.
