@@ -1,0 +1,111 @@
+"""Centralized application settings using Pydantic Settings."""
+
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Base directories
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+PROMPTS_DIR = PROJECT_ROOT / "prompts"
+CONFIG_DIR = PROJECT_ROOT / "config"
+
+
+class Settings(BaseSettings):
+    """Application configuration with environment variable override support."""
+
+    # Application Metadata
+    app_name: str = "AIOps Incident Triage Agent"
+    app_version: str = "1.0.0"
+    debug: bool = False
+    log_level: str = "INFO"
+
+    # Project Paths
+    project_root: Path = PROJECT_ROOT
+    system_prompt_path: Path = PROMPTS_DIR / "system_prompt.txt"
+    tool_definitions_path: Path = PROMPTS_DIR / "tool_definitions.json"
+    report_prompt_path: Path = PROMPTS_DIR / "report_prompt.txt"
+    services_config_path: Path = CONFIG_DIR / "services.json"
+    runbook_rules_path: Path = CONFIG_DIR / "runbook_rules.json"
+    log_parser_rules_path: Path = CONFIG_DIR / "log_parser_rules.json"
+
+    # LLM Inference Configuration (OpenAI-compatible / Ollama / llama.cpp / vLLM)
+    llm_base_url: str = ""
+    llm_model: str = ""
+    llm_api_key: str = Field(default="", repr=False)
+    llm_temperature: float = 0.2
+    ollama_host: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen2.5-coder:7b"
+    ollama_timeout_seconds: float = 120.0
+    inference_queue_timeout_seconds: float = 5.0
+    max_concurrent_inferences: int = 1
+    max_react_turns: int = 5
+
+    # ChromaDB & RAG Configuration
+    runbooks_dir: Path = PROJECT_ROOT / "data" / "runbooks"
+    chroma_db_path: str = str(PROJECT_ROOT / "data" / "chroma_db")
+    chroma_collection_name: str = "incident_runbooks"
+    fastembed_cache_dir: Path = PROJECT_ROOT / "data" / "fastembed_cache"
+    embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    cosine_threshold: float = 0.55
+    rrf_k: int = 60
+    default_top_k: int = 2
+    chunk_max_chars: int = 1200
+    chunk_overlap_chars: int = 150
+    max_context_runbook_chars: int = 5000
+    max_context_raw_log_chars: int = 6000
+
+    # Network Diagnostic Socket Configuration
+    default_service_host: str = "127.0.0.1"
+    socket_timeout: float = 0.5
+
+    # Security & Upload Limits (secrets masked in logs)
+    api_key: str = Field(default="", repr=False)
+    telegram_bot_token: str = Field(default="", repr=False)
+    allowed_telegram_chat_ids: str = ""
+    max_upload_bytes: int = 1_048_576
+
+    # API CORS Origins & Bot HTTP Client Target
+    api_base_url: str = ""
+    cors_origins: list[str] = [
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:3000",
+    ]
+
+    model_config = SettingsConfigDict(
+        env_file=str(PROJECT_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @property
+    def effective_llm_base_url(self) -> str:
+        """Return configured OpenAI-compatible base URL or derive from OLLAMA_HOST/v1."""
+        explicit = self.llm_base_url.strip().rstrip("/")
+        if explicit:
+            return explicit
+        return f"{self.ollama_host.rstrip('/')}/v1"
+
+    @property
+    def effective_llm_model(self) -> str:
+        """Return configured LLM model name or fall back to OLLAMA_MODEL."""
+        explicit = self.llm_model.strip()
+        return explicit if explicit else self.ollama_model
+
+    @property
+    def parsed_allowed_chat_ids(self) -> set[int]:
+        """Parse comma-separated Telegram chat IDs into a set of integers."""
+        result: set[int] = set()
+        for raw_item in self.allowed_telegram_chat_ids.split(","):
+            token = raw_item.strip()
+            if not token:
+                continue
+            try:
+                result.add(int(token))
+            except ValueError:
+                continue
+        return result
+
+
+settings = Settings()

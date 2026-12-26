@@ -1,0 +1,28 @@
+{
+  "exception_patterns": [
+    {
+      "name": "caused_by",
+      "pattern": "Caused by:\\s+([a-zA-Z0-9_.]+(?:Exception|Error|Throwable)):\\s*(.*)"
+    },
+    {
+      "name": "general_exception",
+      "pattern": "([a-zA-Z0-9_.]+(?:Exception|Error|Fatal|Failure|Fault)):\\s*(.*)"
+    }
+  ],
+  "noise_strip_patterns": [
+    "^\\d{4}-\\d{2}-\\d{2}[T\\s]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:[+-]\\d{2}:?\\d{2}|Z)?\\s*",
+    "^\\[.*?\\]\\s*",
+    "^(?:INFO|WARN|WARNING|ERROR|FATAL|DEBUG|CRITICAL)[:\\s]+"
+  ],
+  "severity_keywords": [
+    "FATAL",
+    "CRITICAL",
+    "ERROR"
+  ],
+  "fallback_exception_name": "UnstructuredError",
+  "limits": {
+    "max_scan_lines": 30,
+    "max_stacktrace_lines": 15,
+    "max_summary_length": 160
+  }
+}

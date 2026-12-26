@@ -1,0 +1,176 @@
+{
+  "version": "1.0",
+  "description": "Declarative Infrastructure and Service Topology Registry for SRE Triage Agent",
+  "services": {
+    "postgresql": {
+      "name": "PostgreSQL Database Server",
+      "aliases": ["postgres", "postgresql", "psql"],
+      "fqcn_prefixes": ["org.postgresql.", "com.zaxxer.hikari"],
+      "default_host": "127.0.0.1",
+      "ports": [5433, 5432],
+      "env_port_var": "POSTGRES_PORT",
+      "env_host_var": "POSTGRES_HOST",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "active_connections": 298,
+        "max_connections": 300,
+        "pool_utilization": "99.3%",
+        "message": "Near connection starvation: only superuser slots remaining"
+      }
+    },
+    "kafka": {
+      "name": "Apache Kafka Event Streaming Broker",
+      "aliases": ["kafka"],
+      "fqcn_prefixes": ["org.apache.kafka"],
+      "default_host": "127.0.0.1",
+      "ports": [9092, 29092],
+      "env_port_var": "KAFKA_PORT",
+      "env_host_var": "KAFKA_HOST",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "consumer_group_state": "PreparingRebalance",
+        "unassigned_partitions": 4,
+        "message": "Group coordinator rebalancing due to slow consumer heartbeat"
+      }
+    },
+    "redis": {
+      "name": "Redis In-Memory Key-Value Cache",
+      "aliases": ["redis"],
+      "fqcn_prefixes": ["io.lettuce", "redis.clients.jedis", "org.springframework.data.redis"],
+      "default_host": "127.0.0.1",
+      "ports": [6379],
+      "env_port_var": "REDIS_PORT",
+      "env_host_var": "REDIS_HOST",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "used_memory_human": "2.05G",
+        "maxmemory_human": "2.00G",
+        "maxmemory_policy": "noeviction",
+        "message": "Maxmemory limit exceeded, writes rejected with OOM"
+      }
+    },
+    "nginx": {
+      "name": "Nginx Ingress Reverse Proxy",
+      "aliases": ["nginx"],
+      "default_host": "127.0.0.1",
+      "ports": [80, 443, 8080],
+      "env_port_var": "NGINX_PORT",
+      "env_host_var": "NGINX_HOST",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "upstream_status": "502 Bad Gateway",
+        "upstream_target": "127.0.0.1:8000",
+        "message": "Upstream backend connection refused (no listener on target port)"
+      }
+    },
+    "docker": {
+      "name": "Docker Engine Runtime",
+      "aliases": ["docker"],
+      "default_host": "127.0.0.1",
+      "ports": [2375, 2376],
+      "env_port_var": "DOCKER_PORT",
+      "env_host_var": "DOCKER_HOST",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "storage_pool": "/var/lib/docker",
+        "disk_used_percent": 100.0,
+        "message": "Filesystem full: write overlay2 failed with ENOSPC"
+      }
+    },
+    "elasticsearch": {
+      "name": "Elasticsearch Log Cluster",
+      "aliases": ["elasticsearch"],
+      "fqcn_prefixes": ["org.elasticsearch"],
+      "default_host": "127.0.0.1",
+      "ports": [9200, 9300],
+      "env_port_var": "ELASTICSEARCH_PORT",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "circuit_breaker": "parent",
+        "message": "CircuitBreakerException: Data too large, field data cache limit reached"
+      }
+    },
+    "clickhouse": {
+      "name": "ClickHouse Analytics Engine",
+      "aliases": ["clickhouse"],
+      "fqcn_prefixes": ["com.clickhouse"],
+      "default_host": "127.0.0.1",
+      "ports": [8123, 9000],
+      "env_port_var": "CLICKHOUSE_PORT",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "message": "Read-only replica: ZooKeeper metadata sync timeout"
+      }
+    },
+    "mongodb": {
+      "name": "MongoDB Document Store",
+      "aliases": ["mongodb", "mongo"],
+      "fqcn_prefixes": ["com.mongodb"],
+      "default_host": "127.0.0.1",
+      "ports": [27017],
+      "env_port_var": "MONGODB_PORT",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "message": "Connection storm: active connections exceeded server threshold"
+      }
+    },
+    "rabbitmq": {
+      "name": "RabbitMQ Message Queue",
+      "aliases": ["rabbitmq"],
+      "fqcn_prefixes": ["com.rabbitmq"],
+      "default_host": "127.0.0.1",
+      "ports": [5672, 15672],
+      "env_port_var": "RABBITMQ_PORT",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "message": "Memory alarm triggered: blocking producers"
+      }
+    },
+    "keycloak": {
+      "name": "Keycloak Identity and Access Management",
+      "aliases": ["keycloak"],
+      "fqcn_prefixes": ["org.keycloak"],
+      "default_host": "127.0.0.1",
+      "ports": [8080, 8443],
+      "env_port_var": "KEYCLOAK_PORT",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "message": "OIDC discovery failed: stale JWKS public key cache"
+      }
+    },
+    "vault": {
+      "name": "HashiCorp Vault Secret Manager",
+      "aliases": ["vault"],
+      "default_host": "127.0.0.1",
+      "ports": [8200],
+      "env_port_var": "VAULT_PORT",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "message": "Vault is sealed: encrypted storage unseal keys required"
+      }
+    },
+    "consul": {
+      "name": "HashiCorp Consul Service Mesh",
+      "aliases": ["consul"],
+      "default_host": "127.0.0.1",
+      "ports": [8500],
+      "env_port_var": "CONSUL_PORT",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "message": "Raft leader lost: cluster quorum election failed"
+      }
+    },
+    "zookeeper": {
+      "name": "Apache ZooKeeper Coordination",
+      "aliases": ["zookeeper"],
+      "fqcn_prefixes": ["org.apache.zookeeper"],
+      "default_host": "127.0.0.1",
+      "ports": [2181],
+      "env_port_var": "ZOOKEEPER_PORT",
+      "diagnostics": {
+        "status": "DEGRADED",
+        "message": "Session expired: heartbeat timeout on cluster sync"
+      }
+    }
+  }
+}

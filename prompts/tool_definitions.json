@@ -1,0 +1,57 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "search_knowledge_base",
+      "description": "Поиск в базе знаний проверенных регламентов (runbooks) для устранения инцидента, содержащих симптомы, первопричину (Root Cause) и точные bash/SQL команды (Remediation).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Ключевые слова ошибки, стэктрейс или имя сервиса для семантического поиска регламента"
+          },
+          "n_results": {
+            "type": "integer",
+            "description": "Количество возвращаемых документов (по умолчанию 2)"
+          }
+        },
+        "required": ["query"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "parse_log_stacktrace",
+      "description": "Очищает сырой лог от временных меток и шума, извлекая имя класса исключения (Exception) и корневую причину (Caused by / signature).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "raw_log": {
+            "type": "string",
+            "description": "Сырой текст лога или трейс ошибки"
+          }
+        },
+        "required": ["raw_log"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "check_service_health",
+      "description": "Проверяет сетевую доступность, открытые порты и метрики сбоя целевого сервиса.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Имя целевого сервиса (например: postgresql, kafka, nginx, redis, docker)"
+          }
+        },
+        "required": ["service_name"]
+      }
+    }
+  }
+]
