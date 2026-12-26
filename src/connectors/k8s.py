@@ -48,12 +48,14 @@ class K8sReadOnlyClient:
         namespace: str,
         pod_name: str,
         tail_lines: int = 30,
+        container: str | None = None,
     ) -> dict[str, Any]:
         """Inspect pod phase, waiting reasons, warning events, and sanitized tail logs."""
         if (
             not _NAMESPACE_RE.match(namespace)
             or not _POD_NAME_RE.match(pod_name)
             or ".." in pod_name
+            or (container is not None and not _NAMESPACE_RE.match(container))
         ):
             return {
                 "status": "error",
@@ -85,9 +87,26 @@ class K8sReadOnlyClient:
                 )
                 events_data = events_resp.json() if events_resp.status_code == 200 else {}
 
+                selected_container = container
+                container_statuses = (pod_data.get("status") or {}).get("containerStatuses") or []
+                if selected_container is None and len(container_statuses) > 1:
+                    unready = [
+                        str(item.get("name"))
+                        for item in container_statuses
+                        if isinstance(item, dict) and not item.get("ready") and item.get("name")
+                    ]
+                    if unready:
+                        selected_container = unready[0]
+                    elif isinstance(container_statuses[0], dict) and container_statuses[0].get("name"):
+                        selected_container = str(container_statuses[0]["name"])
+
+                log_params: dict[str, str] = {"tailLines": str(bounded_tail)}
+                if selected_container:
+                    log_params["container"] = selected_container
+
                 logs_resp = client.get(
                     f"{api_url}/api/v1/namespaces/{namespace}/pods/{pod_name}/log",
-                    params={"tailLines": str(bounded_tail)},
+                    params=log_params,
                     headers=headers,
                 )
                 raw_logs = logs_resp.text if logs_resp.status_code == 200 else ""

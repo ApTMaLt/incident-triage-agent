@@ -114,3 +114,38 @@ def test_mcp_tools_list_deduplicates_when_connectors_configured(monkeypatch) -> 
     names = [tool["name"] for tool in reply["result"]["tools"]]
     assert len(names) == len(set(names))
     assert names.count("query_prometheus") == 1
+
+
+def test_k8s_connector_selects_unready_container_for_multicontainer_pod() -> None:
+    """When pod has multiple containers and container=None, pick the first unready container."""
+    import httpx
+
+    seen_params: list[dict[str, str]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/log"):
+            seen_params.append(dict(request.url.params))
+            return httpx.Response(200, text="Crash log")
+        if request.url.path.endswith("/events"):
+            return httpx.Response(200, json={"items": []})
+        return httpx.Response(
+            200,
+            json={
+                "status": {
+                    "phase": "Running",
+                    "containerStatuses": [
+                        {"name": "istio-proxy", "ready": True, "restartCount": 0},
+                        {"name": "app", "ready": False, "restartCount": 4, "state": {"waiting": {"reason": "CrashLoopBackOff"}}},
+                    ],
+                }
+            },
+        )
+
+    client = K8sReadOnlyClient(
+        api_url="https://k8s.local:6443",
+        bearer_token="tok",
+        transport=httpx.MockTransport(_handler),
+    )
+    res = client.inspect_pod("prod", "api-0")
+    assert res["status"] == "ok"
+    assert seen_params[0]["container"] == "app"

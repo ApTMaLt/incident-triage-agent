@@ -4,6 +4,7 @@ import hashlib
 import html
 import json
 import logging
+import threading
 from typing import Annotated
 
 import httpx
@@ -178,6 +179,25 @@ def process_one_queued_alert(orchestrator: AgentOrchestrator, store: SQLiteState
     return "failed"
 
 
+_queue_wakeup_event = threading.Event()
+_worker_active_flag = threading.Event()
+
+
+def set_alert_queue_worker_active(active: bool) -> None:
+    """Track whether the single lifespan alert_queue_worker thread is running."""
+    if active:
+        _worker_active_flag.set()
+    else:
+        _worker_active_flag.clear()
+        _queue_wakeup_event.set()
+
+
+def wait_for_alert_queue_wakeup(timeout: float) -> None:
+    """Wait until a new alert is enqueued or timeout elapses, then clear the event."""
+    _queue_wakeup_event.wait(timeout)
+    _queue_wakeup_event.clear()
+
+
 def _drain_queued_alert(
     job_id: int,
     fingerprint: str,
@@ -269,16 +289,19 @@ def ingest_alertmanager_webhook(
                 raw_log=raw_log,
                 service_hint=service_hint,
             )
-            background_tasks.add_task(
-                _drain_queued_alert,
-                job_id,
-                fingerprint,
-                alertname,
-                raw_log,
-                service_hint,
-                orchestrator,
-                store,
-            )
+            if _worker_active_flag.is_set():
+                _queue_wakeup_event.set()
+            else:
+                background_tasks.add_task(
+                    _drain_queued_alert,
+                    job_id,
+                    fingerprint,
+                    alertname,
+                    raw_log,
+                    service_hint,
+                    orchestrator,
+                    store,
+                )
             outcomes.append(
                 AlertTriageOutcome(
                     fingerprint=fingerprint,

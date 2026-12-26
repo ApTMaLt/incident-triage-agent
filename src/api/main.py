@@ -20,7 +20,11 @@ from src.api.routes import (
     ui_router,
     webhooks_router,
 )
-from src.api.routes.webhooks import process_one_queued_alert
+from src.api.routes.webhooks import (
+    process_one_queued_alert,
+    set_alert_queue_worker_active,
+    wait_for_alert_queue_wakeup,
+)
 from src.core.config import settings
 from src.core.exceptions import IncidentTriageError, ModelBusyError, ModelInferenceError
 from src.core.metrics import metrics_registry
@@ -59,16 +63,20 @@ async def lifespan(application: FastAPI):
     stop_event = threading.Event()
 
     def _alert_queue_worker() -> None:
-        while not stop_event.is_set():
-            try:
-                status_label = process_one_queued_alert(orchestrator, store)
-            except (RuntimeError, ValueError, OSError) as exc:
-                logger.warning("Alert queue worker error: %s", exc)
-                status_label = "empty"
-            if status_label == "busy":
-                stop_event.wait(5.0)
-            elif status_label == "empty":
-                stop_event.wait(0.5)
+        set_alert_queue_worker_active(True)
+        try:
+            while not stop_event.is_set():
+                try:
+                    status_label = process_one_queued_alert(orchestrator, store)
+                except (RuntimeError, ValueError, OSError) as exc:
+                    logger.warning("Alert queue worker error: %s", exc)
+                    status_label = "empty"
+                if status_label == "busy":
+                    stop_event.wait(5.0)
+                elif status_label == "empty":
+                    wait_for_alert_queue_wakeup(0.5)
+        finally:
+            set_alert_queue_worker_active(False)
 
     worker = threading.Thread(target=_alert_queue_worker, name="alert_queue_worker", daemon=True)
     worker.start()
