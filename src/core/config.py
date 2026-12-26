@@ -76,6 +76,7 @@ class Settings(BaseSettings):
 
     # Security, Webhooks, Persistence & Upload Limits (secrets masked in logs)
     api_key: str = Field(default="", repr=False)
+    allow_unauthenticated: bool = True
     telegram_bot_token: str = Field(default="", repr=False)
     allowed_telegram_chat_ids: str = ""
     max_upload_bytes: int = 1_048_576

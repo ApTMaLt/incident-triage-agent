@@ -58,6 +58,17 @@ class SQLiteStateStore:
                     incident_ref TEXT NOT NULL,
                     commands_json TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS alert_queue (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    alertname TEXT NOT NULL,
+                    raw_log TEXT NOT NULL,
+                    service_hint TEXT,
+                    status TEXT NOT NULL,
+                    error_message TEXT NOT NULL DEFAULT ''
+                );
                 """
             )
             conn.commit()
@@ -206,6 +217,104 @@ class SQLiteStateStore:
             }
             for row in rows
         ]
+
+    def enqueue_alert(
+        self,
+        fingerprint: str,
+        alertname: str,
+        raw_log: str,
+        service_hint: str | None = None,
+    ) -> int:
+        """Persist a firing Alertmanager alert as pending in alert_queue and return its row ID."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            conn = self._get_connection()
+            cursor = conn.execute(
+                """
+                INSERT INTO alert_queue (
+                    created_at, updated_at, fingerprint, alertname,
+                    raw_log, service_hint, status, error_message
+                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', '')
+                """,
+                (now_iso, now_iso, fingerprint, alertname, raw_log, service_hint),
+            )
+            conn.commit()
+            return int(cursor.lastrowid or 0)
+
+    def claim_next_pending_alert(self) -> dict[str, Any] | None:
+        """Atomically claim the oldest pending alert_queue row and mark it processing."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            conn = self._get_connection()
+            row = conn.execute(
+                """
+                SELECT id, fingerprint, alertname, raw_log, service_hint
+                FROM alert_queue
+                WHERE status = 'pending'
+                ORDER BY id ASC
+                LIMIT 1
+                """
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                "UPDATE alert_queue SET status = 'processing', updated_at = ? WHERE id = ?",
+                (now_iso, int(row["id"])),
+            )
+            conn.commit()
+            return {
+                "id": int(row["id"]),
+                "fingerprint": str(row["fingerprint"]),
+                "alertname": str(row["alertname"]),
+                "raw_log": str(row["raw_log"]),
+                "service_hint": row["service_hint"],
+            }
+
+    def mark_alert_done(self, job_id: int) -> None:
+        """Mark an alert_queue row as completed."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            conn = self._get_connection()
+            conn.execute(
+                "UPDATE alert_queue SET status = 'done', updated_at = ?, error_message = '' WHERE id = ?",
+                (now_iso, job_id),
+            )
+            conn.commit()
+
+    def mark_alert_failed(self, job_id: int, error_message: str) -> None:
+        """Mark an alert_queue row as failed with a concise error description."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            conn = self._get_connection()
+            conn.execute(
+                "UPDATE alert_queue SET status = 'failed', updated_at = ?, error_message = ? WHERE id = ?",
+                (now_iso, error_message[:300], job_id),
+            )
+            conn.commit()
+
+    def reset_orphaned_alerts(self) -> int:
+        """Reset any interrupted 'processing' rows back to 'pending' on restart."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            conn = self._get_connection()
+            cursor = conn.execute(
+                "UPDATE alert_queue SET status = 'pending', updated_at = ? WHERE status = 'processing'",
+                (now_iso,),
+            )
+            conn.commit()
+            return int(cursor.rowcount or 0)
+
+    def get_alert_queue_counts(self) -> dict[str, int]:
+        """Return alert_queue counts grouped by status."""
+        counts = {"pending": 0, "processing": 0, "done": 0, "failed": 0}
+        with self._lock:
+            conn = self._get_connection()
+            rows = conn.execute("SELECT status, COUNT(*) AS cnt FROM alert_queue GROUP BY status").fetchall()
+        for row in rows:
+            key = str(row["status"])
+            if key in counts:
+                counts[key] = int(row["cnt"])
+        return counts
 
     def close(self) -> None:
         """Close the underlying SQLite connection."""

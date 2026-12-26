@@ -155,6 +155,35 @@ def _triage_alert_sync(
         )
 
 
+def _drain_queued_alert(
+    job_id: int,
+    fingerprint: str,
+    alertname: str,
+    raw_log: str,
+    service_hint: str | None,
+    orchestrator: AgentOrchestrator,
+    store: SQLiteStateStore,
+) -> None:
+    """Process a persisted alert_queue item and record terminal status in SQLite."""
+    outcome = _triage_alert_sync(fingerprint, alertname, raw_log, service_hint, orchestrator, store)
+    if outcome.status == "analyzed":
+        store.mark_alert_done(job_id)
+    else:
+        store.mark_alert_failed(job_id, outcome.message or outcome.status)
+
+
+@router.get(
+    "/api/v1/alerts/queue",
+    summary="Inspect persistent SQLite alert_queue status counts",
+    dependencies=[Depends(verify_api_key)],
+)
+def get_alert_queue_status(
+    store: Annotated[SQLiteStateStore, Depends(get_state_store)],
+) -> dict[str, int]:
+    """Return pending, processing, done, and failed alert_queue counts."""
+    return store.get_alert_queue_counts()
+
+
 @router.post(
     "/api/v1/webhooks/alertmanager",
     response_model=AlertmanagerResponse,
@@ -214,8 +243,15 @@ def ingest_alertmanager_webhook(
                 analyzed_count += 1
             outcomes.append(outcome)
         else:
+            job_id = store.enqueue_alert(
+                fingerprint=fingerprint,
+                alertname=alertname,
+                raw_log=raw_log,
+                service_hint=service_hint,
+            )
             background_tasks.add_task(
-                _triage_alert_sync,
+                _drain_queued_alert,
+                job_id,
                 fingerprint,
                 alertname,
                 raw_log,
@@ -228,7 +264,7 @@ def ingest_alertmanager_webhook(
                     fingerprint=fingerprint,
                     alertname=alertname,
                     status="queued",
-                    message="Queued for background triage.",
+                    message=f"Queued for background triage (job_id={job_id}).",
                 )
             )
 

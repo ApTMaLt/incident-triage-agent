@@ -32,9 +32,14 @@ def get_state_store() -> SQLiteStateStore:
 
 
 def verify_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
-    """Verify X-API-Key header on mutating endpoints when API_KEY is configured."""
+    """Verify X-API-Key header on protected endpoints (supports fail-closed mode when ALLOW_UNAUTHENTICATED=false)."""
     expected = settings.api_key.strip()
     if not expected:
+        if not settings.allow_unauthenticated:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="API authentication is required (API_KEY is empty and ALLOW_UNAUTHENTICATED=false).",
+            )
         return
     if not x_api_key or not hmac.compare_digest(x_api_key, expected):
         raise HTTPException(
