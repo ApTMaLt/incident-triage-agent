@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     cosine_threshold: float = 0.55
     rrf_k: int = 60
+    reranker_enabled: bool = False
+    reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    rerank_top_k: int = 10
     default_top_k: int = 2
     chunk_max_chars: int = 1200
     chunk_overlap_chars: int = 150

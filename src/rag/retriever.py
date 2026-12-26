@@ -7,6 +7,7 @@ from src.core.config import settings
 from src.core.enums import RetrievalStatus
 from src.core.observability import log_stage_duration
 from src.rag.bm25 import BM25Scorer
+from src.rag.reranker import RunbookReranker, runbook_reranker
 from src.rag.runbook_service import runbook_service
 from src.rag.vector_store import VectorStoreManager
 
@@ -22,11 +23,13 @@ class RunbookRetriever:
         cosine_threshold: float | None = None,
         rrf_k: int | None = None,
         bm25_scorer: BM25Scorer | None = None,
+        reranker: RunbookReranker | None = None,
     ):
         self._store = store
         self.cosine_threshold = cosine_threshold
         self.rrf_k = rrf_k if rrf_k is not None else settings.rrf_k
         self.bm25 = bm25_scorer or BM25Scorer()
+        self.reranker = reranker or runbook_reranker
         self._cached_store_version: int | None = None
 
     def _get_bm25_results(self, query: str, limit: int) -> list[dict[str, Any]]:
@@ -157,7 +160,10 @@ class RunbookRetriever:
                         "matched_content": entry["document"],
                     }
 
-            ranked = sorted(best_by_source.values(), key=lambda entry: entry["rrf_score"], reverse=True)[:top_k]
+            rerank_pool = sorted(best_by_source.values(), key=lambda entry: entry["rrf_score"], reverse=True)[
+                : max(top_k, settings.rerank_top_k)
+            ]
+            ranked = self.reranker.rerank(query, rerank_pool)[:top_k]
             matches: list[dict[str, Any]] = []
             for entry in ranked:
                 combined_content, formatted_source, remediation_content = self._attach_remediation(
@@ -177,6 +183,7 @@ class RunbookRetriever:
                         "dense_rank": entry["dense_rank"],
                         "bm25_rank": entry["bm25_rank"],
                         "rrf_score": entry["rrf_score"],
+                        "rerank_score": entry.get("rerank_score"),
                         "runbook_content": combined_content,
                         "remediation_content": remediation_content,
                     }

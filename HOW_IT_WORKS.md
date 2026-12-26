@@ -218,6 +218,8 @@ flowchart TD
 - **Process Mining и топология (`src/mining/process_miner.py`):** строит граф зависимостей `depends_on` из `config/services.json` и DFG-выжимку из `data/event_logs/historical_traces.csv` на `networkx.DiGraph` (ранний выход в ReAct при наличии `process_trace` + `service_health`).
 - **Каскадный роутер `SRE-Jev` и самообучение (`src/jev/`, `src/mining/runbook_synthesizer.py`):** CPU-классификатор (`scikit-learn` + Platt scaling, безопасные JSON-веса) направляет очевидные совпадения в `FAST_PATH` (`<1s`, 0 MB VRAM), а нетиповые/OOD/near-miss — в `SLOW_PATH`. Подтверждённые решения через `POST /api/v1/feedback` синтезируются в новые `.md`-ранбуки и переобучают модель с **Atomic Shadow Swap** (`safety_recall == 1.0`). Результаты экспериментов: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
 - **Профиль мониторинга (`monitoring/`):** `docker compose --profile monitoring up` поднимает Prometheus, Alertmanager и Grafana с готовым дашбордом.
+- **Веб-дашборд (`GET /ui`):** zero-build HTML/JS панель (`src/api/static/ui.html`) со статусом `SRE-Jev`, формой триажа, историей инцидентов и поиском по каталогу из **100** проверенных ранбуков.
+- **Опциональный Cross-Encoder Reranker (`src/rag/reranker.py`):** при `RERANKER_ENABLED=true` переранжирует top-K кандидатов RRF через CPU ONNX `TextCrossEncoder` (с безопасным fallback на порядок RRF).
 
 ### 2. Evaluation ретривера (`scripts/eval_rag.py`)
 Read-only оценка на расширенном датасете `data/benchmark_cases.json` (**32 кейса**: все 22 ранбука, русские парафразы, опечатка `"postgersql remaining conecton slots reserved"` и 5 out-of-domain / near-miss негативов).

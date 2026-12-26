@@ -222,5 +222,551 @@
     "service": null,
     "log": "Как оформить заявление на ежегодный оплачиваемый отпуск через корпоративный портал",
     "expected_source": null
+  },
+  {
+    "id": 33,
+    "name": "PostgreSQL Peer Auth Failed (Sibling)",
+    "service": "postgresql",
+    "log": "FATAL: Peer authentication failed for user postgres",
+    "expected_source": "postgresql_peer_auth_failed.md"
+  },
+  {
+    "id": 34,
+    "name": "PostgreSQL Deadlock Detected (Sibling)",
+    "service": "postgresql",
+    "log": "ERROR: deadlock detected SQLSTATE 40P01 waiting on mutually held row locks",
+    "expected_source": "postgresql_deadlock_detected.md"
+  },
+  {
+    "id": 35,
+    "name": "PostgreSQL Docker /dev/shm No Space (Sibling)",
+    "service": "postgresql",
+    "log": "pq: could not resize shared memory segment /PostgreSQL.12345 No space left on device",
+    "expected_source": "postgresql_docker_shm_no_space.md"
+  },
+  {
+    "id": 36,
+    "name": "PostgreSQL Schema Public Permission Denied (Sibling)",
+    "service": "postgresql",
+    "log": "ERROR: permission denied for schema public on PostgreSQL 15",
+    "expected_source": "postgresql_permission_denied_schema_public.md"
+  },
+  {
+    "id": 37,
+    "name": "Redis MISCONF RDB Snapshot (Sibling)",
+    "service": "redis",
+    "log": "MISCONF Redis is configured to save RDB snapshots, but is currently not able to persist on disk",
+    "expected_source": "redis_misconf_rdb_snapshot.md"
+  },
+  {
+    "id": 38,
+    "name": "Redis WRONGTYPE Operation (Sibling)",
+    "service": "redis",
+    "log": "WRONGTYPE Operation against a key holding the wrong kind of value",
+    "expected_source": "redis_wrongtype_operation.md"
+  },
+  {
+    "id": 39,
+    "name": "Docker Socket Permission Denied (Sibling)",
+    "service": "docker",
+    "log": "Got permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock",
+    "expected_source": "docker_socket_permission_denied.md"
+  },
+  {
+    "id": 40,
+    "name": "Docker Push Access Denied (Sibling)",
+    "service": "docker",
+    "log": "docker push denied: requested access to the resource is denied",
+    "expected_source": "docker_push_access_denied.md"
+  },
+  {
+    "id": 41,
+    "name": "Docker Port Already Allocated (Sibling)",
+    "service": "docker",
+    "log": "Bind for 0.0.0.0:8080 failed: port is already allocated",
+    "expected_source": "docker_port_already_allocated.md"
+  },
+  {
+    "id": 42,
+    "name": "Kubernetes Unbound PVC (Sibling)",
+    "service": "kubernetes",
+    "log": "pod has unbound immediate PersistentVolumeClaims stuck in Pending",
+    "expected_source": "kubernetes_unbound_pvc.md"
+  },
+  {
+    "id": 43,
+    "name": "Kubernetes ImagePullBackOff (Sibling)",
+    "service": "kubernetes",
+    "log": "Failed to pull image registry.example.com/app:latest ImagePullBackOff ErrImagePull",
+    "expected_source": "kubernetes_image_pull_backoff.md"
+  },
+  {
+    "id": 44,
+    "name": "Nginx 413 Entity Too Large (Sibling)",
+    "service": "nginx",
+    "log": "413 Request Entity Too Large client intended to send too large body client_max_body_size",
+    "expected_source": "nginx_413_request_entity_too_large.md"
+  },
+  {
+    "id": 45,
+    "name": "Nginx Upstream Too Big Header (Sibling)",
+    "service": "nginx",
+    "log": "upstream sent too big header while reading response header from upstream",
+    "expected_source": "nginx_upstream_too_big_header.md"
+  },
+  {
+    "id": 46,
+    "name": "Kafka InvalidMessageSizeException (Sibling)",
+    "service": "kafka",
+    "log": "kafka.common.InvalidMessageSizeException: invalid message size oversized segment",
+    "expected_source": "kafka_invalid_message_size.md"
+  },
+  {
+    "id": 47,
+    "name": "Elasticsearch vm.max_map_count (Sibling)",
+    "service": "elasticsearch",
+    "log": "max virtual memory areas vm.max_map_count [65530] is too low, increase to at least [262144]",
+    "expected_source": "elasticsearch_vm_max_map_count.md"
+  },
+  {
+    "id": 48,
+    "name": "SSH Remote Host Key Changed",
+    "service": "ssh",
+    "log": "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! known_hosts fingerprint mismatch",
+    "expected_source": "ssh_remote_host_key_changed.md"
+  },
+  {
+    "id": 49,
+    "name": "Terraform State Lock Error",
+    "service": "terraform",
+    "log": "Error acquiring the state lock: ConditionalCheckFailedException Lock Info ID",
+    "expected_source": "terraform_state_lock_error.md"
+  },
+  {
+    "id": 50,
+    "name": "Node.js JavaScript Heap OOM",
+    "service": "nodejs",
+    "log": "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
+    "expected_source": "nodejs_javascript_heap_oom.md"
+  },
+  {
+    "id": 51,
+    "name": "Ansible UNREACHABLE Failed to Connect via SSH",
+    "service": "ansible",
+    "log": "UNREACHABLE! => {\"msg\": \"Failed to connect to the host via ssh: ...\"}",
+    "expected_source": "ansible_ssh_unreachable.md"
+  },
+  {
+    "id": 52,
+    "name": "ClickHouse Connection Refused on Ports 8123 / 9000",
+    "service": "clickhouse",
+    "log": "Connection refused when connecting to ClickHouse HTTP (8123) or native TCP (9000) port.",
+    "expected_source": "clickhouse_connection_refused.md"
+  },
+  {
+    "id": 53,
+    "name": "ClickHouse Memory Limit Exceeded",
+    "service": "clickhouse",
+    "log": "DB::Exception: Memory limit (for query) exceeded during heavy GROUP BY, ORDER BY, or Materialized View population.",
+    "expected_source": "clickhouse_memory_limit_exceeded.md"
+  },
+  {
+    "id": 54,
+    "name": "Consul No Cluster Leader State",
+    "service": "consul",
+    "log": "No cluster leader errors on Consul HTTP API (8500) or CLI commands.",
+    "expected_source": "consul_no_cluster_leader.md"
+  },
+  {
+    "id": 55,
+    "name": "Kubernetes Cross-Namespace DNS Resolution Failure (Nginx)",
+    "service": "dns",
+    "log": "Nginx or application pod fails to resolve a Kubernetes Service running in a different namespace.",
+    "expected_source": "dns_kubernetes_cross_namespace_fqdn.md"
+  },
+  {
+    "id": 56,
+    "name": "Linux Temporary Failure in Name Resolution (DNS)",
+    "service": "dns",
+    "log": "Temporary failure in name resolution when resolving hostnames via curl, apt, ping, or application clients.",
+    "expected_source": "dns_temporary_failure_name_resolution.md"
+  },
+  {
+    "id": 57,
+    "name": "Docker Cannot Connect to the Docker Daemon",
+    "service": "docker",
+    "log": "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+    "expected_source": "docker_daemon_not_running.md"
+  },
+  {
+    "id": 58,
+    "name": "Docker Container Exited with Code 137 (SIGKILL / OOM)",
+    "service": "docker",
+    "log": "Container stops abruptly with exited with code 137 (128 + 9, SIGKILL).",
+    "expected_source": "docker_exit_code_137.md"
+  },
+  {
+    "id": 59,
+    "name": "Docker No Matching Manifest for linux/arm64/v8",
+    "service": "docker",
+    "log": "no matching manifest for linux/arm64/v8 in the manifest list entries when pulling or running an image on ARM64 / Apple Silicon hosts.",
+    "expected_source": "docker_no_matching_manifest_arm64.md"
+  },
+  {
+    "id": 60,
+    "name": "Elasticsearch Connection Refused on Port 9200",
+    "service": "elasticsearch",
+    "log": "Failed to connect to localhost port 9200: Connection refused",
+    "expected_source": "elasticsearch_connection_refused_9200.md"
+  },
+  {
+    "id": 61,
+    "name": "Elasticsearch Flood Stage Disk Watermark Read-Only Index",
+    "service": "elasticsearch",
+    "log": "cluster_block_exception [FORBIDDEN/12/index read-only / allow delete (api)]",
+    "expected_source": "elasticsearch_flood_stage_readonly.md"
+  },
+  {
+    "id": 62,
+    "name": "Elasticsearch Yellow / Unassigned Shards",
+    "service": "elasticsearch",
+    "log": "Cluster health stays yellow or red with unassigned primary/replica shards.",
+    "expected_source": "elasticsearch_unassigned_shards.md"
+  },
+  {
+    "id": 63,
+    "name": "etcd Context Deadline Exceeded (Quorum / Latency)",
+    "service": "etcd",
+    "log": "rpc error: code = DeadlineExceeded desc = context deadline exceeded in etcd or Kubernetes API server logs.",
+    "expected_source": "etcd_context_deadline_exceeded.md"
+  },
+  {
+    "id": 64,
+    "name": "Git Detached HEAD Recovery",
+    "service": "git",
+    "log": "You are in 'detached HEAD' state and new commits are not attached to any named branch.",
+    "expected_source": "git_detached_head.md"
+  },
+  {
+    "id": 65,
+    "name": "Git Refusing to Merge Unrelated Histories",
+    "service": "git",
+    "log": "fatal: refusing to merge unrelated histories during git pull or git merge.",
+    "expected_source": "git_unrelated_histories.md"
+  },
+  {
+    "id": 66,
+    "name": "HAProxy / Ingress Route Timeout",
+    "service": "haproxy",
+    "log": "Long-running HTTP requests terminate with 504 Gateway Time-out at the HAProxy or OpenShift Router layer.",
+    "expected_source": "haproxy_route_timeout.md"
+  },
+  {
+    "id": 67,
+    "name": "JVM OutOfMemoryError GC Overhead Limit Exceeded",
+    "service": "jvm",
+    "log": "java.lang.OutOfMemoryError: GC overhead limit exceeded",
+    "expected_source": "jvm_gc_overhead_limit_exceeded.md"
+  },
+  {
+    "id": 68,
+    "name": "JVM PKIX Path Building Failed (TLS Truststore)",
+    "service": "jvm",
+    "log": "sun.security.validator.ValidatorException: PKIX path building failed: unable to find valid certification path to requested target",
+    "expected_source": "jvm_pkix_path_building_failed.md"
+  },
+  {
+    "id": 69,
+    "name": "Kafka Broker May Not Be Available (Connection to Node -1)",
+    "service": "kafka",
+    "log": "WARN Connection to node -1 could not be established. Broker may not be available.",
+    "expected_source": "kafka_broker_not_available.md"
+  },
+  {
+    "id": 70,
+    "name": "Kafka UNKNOWN_TOPIC_OR_PARTITION After Topic Creation",
+    "service": "kafka",
+    "log": "Producer or consumer logs UNKNOWN_TOPIC_OR_PARTITION: This server does not host this topic-partition immediately after topic creation.",
+    "expected_source": "kafka_unknown_topic_or_partition.md"
+  },
+  {
+    "id": 71,
+    "name": "Keycloak Invalid Parameter redirect_uri on OIDC Logout",
+    "service": "keycloak",
+    "log": "Invalid parameter: redirect_uri when calling /realms/<realm>/protocol/openid-connect/logout.",
+    "expected_source": "keycloak_invalid_redirect_uri_logout.md"
+  },
+  {
+    "id": 72,
+    "name": "Kubernetes CrashLoopBackOff Immediate Exit (No Logs)",
+    "service": "kubernetes",
+    "log": "Pod cycles in CrashLoopBackOff with empty or very short logs.",
+    "expected_source": "kubernetes_crashloop_no_logs.md"
+  },
+  {
+    "id": 73,
+    "name": "Kubernetes Debugging Previous CrashLoopBackOff Container Logs",
+    "service": "kubernetes",
+    "log": "Back-off restarting failed container in Pod events; current container log is blank because it just restarted.",
+    "expected_source": "kubernetes_debug_previous_logs.md"
+  },
+  {
+    "id": 74,
+    "name": "Kubernetes Pod Evicted Ephemeral Storage",
+    "service": "kubernetes",
+    "log": "Pod status is Evicted with message The node was low on resource: ephemeral-storage or DiskPressure.",
+    "expected_source": "kubernetes_evicted_ephemeral_storage.md"
+  },
+  {
+    "id": 75,
+    "name": "Kubernetes Ingress API v1 Validation Error (Unknown Field serviceName)",
+    "service": "kubernetes",
+    "log": "error validating data: ValidationError(Ingress.spec.rules...): unknown field \"serviceName\" in io.k8s.api.networking.v1.IngressBackend",
+    "expected_source": "kubernetes_ingress_v1_unknown_field.md"
+  },
+  {
+    "id": 76,
+    "name": "kubectl Connection Refused localhost:8080 (Missing Kubeconfig)",
+    "service": "kubernetes",
+    "log": "The connection to the server localhost:8080 was refused - did you specify the right host or port?",
+    "expected_source": "kubernetes_kubectl_localhost_8080_refused.md"
+  },
+  {
+    "id": 77,
+    "name": "Kubernetes kubectl x509 Certificate Signed by Unknown Authority",
+    "service": "kubernetes",
+    "log": "Unable to connect to the server: x509: certificate signed by unknown authority when running kubectl.",
+    "expected_source": "kubernetes_kubectl_x509_unknown_authority.md"
+  },
+  {
+    "id": 78,
+    "name": "Kubernetes Pod Pending — Node Had Taints Pod Did Not Tolerate",
+    "service": "kubernetes",
+    "log": "Pod stuck in Pending with event: 0/N nodes are available: N node(s) had untolerated taint.",
+    "expected_source": "kubernetes_node_untolerated_taint.md"
+  },
+  {
+    "id": 79,
+    "name": "systemd Start Request Repeated Too Quickly",
+    "service": "linux",
+    "log": "start request repeated too quickly and the service enters failed state under systemd.",
+    "expected_source": "linux_systemd_start_limit_burst.md"
+  },
+  {
+    "id": 80,
+    "name": "systemd Unit Not Found or Versioned Unit Name Mismatch",
+    "service": "linux",
+    "log": "Failed to start <service>.service: Unit <service>.service not found.",
+    "expected_source": "linux_systemd_unit_not_found.md"
+  },
+  {
+    "id": 81,
+    "name": "Linux Too Many Open Files (EMFILE / ulimit)",
+    "service": "linux",
+    "log": "Too many open files (EMFILE / ENFILE) across sockets, log files, or database connections.",
+    "expected_source": "linux_too_many_open_files.md"
+  },
+  {
+    "id": 82,
+    "name": "XFS No Space Left on Device (32-bit Inode Exhaustion)",
+    "service": "linux",
+    "log": "No space left on device on an XFS filesystem even though df -h shows plenty of free disk space.",
+    "expected_source": "linux_xfs_inode64_enospc.md"
+  },
+  {
+    "id": 83,
+    "name": "MongoDB E11000 Duplicate Key Error on Null Field",
+    "service": "mongodb",
+    "log": "E11000 duplicate key error index dup key: { : null }",
+    "expected_source": "mongodb_e11000_duplicate_key_null.md"
+  },
+  {
+    "id": 84,
+    "name": "MongoDB Connection Refused on Port 27017",
+    "service": "mongodb",
+    "log": "MongoNetworkError: failed to connect to server [localhost:27017] on first connect [connect ECONNREFUSED 127.0.0.1:27017]",
+    "expected_source": "mongodb_econnrefused_27017.md"
+  },
+  {
+    "id": 85,
+    "name": "MongoDB Missing or Unwritable Data Directory",
+    "service": "mongodb",
+    "log": "mongod exits on startup complaining that /data/db does not exist or permission is denied.",
+    "expected_source": "mongodb_missing_data_db.md"
+  },
+  {
+    "id": 86,
+    "name": "MySQL ERROR 1698 Access Denied for User 'root'@'localhost'",
+    "service": "mysql",
+    "log": "ERROR 1698 (28000): Access denied for user 'root'@'localhost'",
+    "expected_source": "mysql_error_1698_auth_socket.md"
+  },
+  {
+    "id": 87,
+    "name": "MySQL Error 2006 Server Has Gone Away",
+    "service": "mysql",
+    "log": "SQLSTATE[HY000]: General error: 2006 MySQL server has gone away",
+    "expected_source": "mysql_error_2006_gone_away.md"
+  },
+  {
+    "id": 88,
+    "name": "MySQL Packet for Query Is Too Large (max_allowed_packet)",
+    "service": "mysql",
+    "log": "ERROR 1153 (08S01): Got a packet bigger than 'max_allowed_packet' bytes",
+    "expected_source": "mysql_max_allowed_packet.md"
+  },
+  {
+    "id": 89,
+    "name": "MySQL Can't Connect Through Missing Socket File",
+    "service": "mysql",
+    "log": "ERROR 2002 (HY000): Can't connect to local MySQL server through socket '/var/run/mysqld/mysqld.sock' (2)",
+    "expected_source": "mysql_missing_socket.md"
+  },
+  {
+    "id": 90,
+    "name": "Nginx 403 Forbidden Directory Index",
+    "service": "nginx",
+    "log": "HTTP 403 Forbidden with error log: directory index of \"<path>\" is forbidden.",
+    "expected_source": "nginx_403_directory_index_forbidden.md"
+  },
+  {
+    "id": 91,
+    "name": "Nginx 502 Bad Gateway on PHP-FPM Unix Socket",
+    "service": "nginx",
+    "log": "connect() to unix:/var/run/php*-fpm.sock failed resulting in HTTP 502 Bad Gateway.",
+    "expected_source": "nginx_502_unix_socket_failed.md"
+  },
+  {
+    "id": 92,
+    "name": "Nginx 504 Gateway Time-Out",
+    "service": "nginx",
+    "log": "HTTP 504 Gateway Time-out returned to clients.",
+    "expected_source": "nginx_504_gateway_timeout.md"
+  },
+  {
+    "id": 93,
+    "name": "Nginx Bind Port 80 Failed Address Already in Use",
+    "service": "nginx",
+    "log": "nginx: [emerg] bind() to [::]:80 failed (98: Address already in use)",
+    "expected_source": "nginx_bind_port_80_in_use.md"
+  },
+  {
+    "id": 94,
+    "name": "Nginx Upstream SSL_do_handshake Failed (Missing SNI)",
+    "service": "nginx",
+    "log": "SSL_do_handshake() failed (SSL: error:...:alert handshake failure) while SSL handshaking to upstream when reverse-proxying HTTPS hosts.",
+    "expected_source": "nginx_ssl_handshake_sni.md"
+  },
+  {
+    "id": 95,
+    "name": "Nginx Worker Connections Are Not Enough (Proxy Loop / Limits)",
+    "service": "nginx",
+    "log": "worker_connections are not enough or too many open files in Nginx error logs.",
+    "expected_source": "nginx_worker_connections_not_enough.md"
+  },
+  {
+    "id": 96,
+    "name": "Node.js EADDRINUSE Address Already in Use",
+    "service": "nodejs",
+    "log": "Error: listen EADDRINUSE: address already in use :::<port>",
+    "expected_source": "nodejs_eaddrinuse_port.md"
+  },
+  {
+    "id": 97,
+    "name": "PostgreSQL Connection Refused or Stale PID File",
+    "service": "postgresql",
+    "log": "could not connect to server: Connection refused",
+    "expected_source": "postgresql_connection_refused_stale_pid.md"
+  },
+  {
+    "id": 98,
+    "name": "PostgreSQL Out of Shared Memory (max_locks_per_transaction)",
+    "service": "postgresql",
+    "log": "ERROR: out of shared memory",
+    "expected_source": "postgresql_out_of_shared_memory_locks.md"
+  },
+  {
+    "id": 99,
+    "name": "PostgreSQL Role Does Not Exist",
+    "service": "postgresql",
+    "log": "FATAL: role \"<username>\" does not exist",
+    "expected_source": "postgresql_role_does_not_exist.md"
+  },
+  {
+    "id": 100,
+    "name": "PostgreSQL Sequence Out of Sync (Duplicate Key on Insert)",
+    "service": "postgresql",
+    "log": "duplicate key value violates unique constraint \"<table_pkey>\" when inserting new rows after bulk imports or manual ID inserts.",
+    "expected_source": "postgresql_sequence_out_of_sync.md"
+  },
+  {
+    "id": 101,
+    "name": "Prometheus Scrape Context Deadline Exceeded",
+    "service": "prometheus",
+    "log": "Target shows DOWN in Prometheus UI with error context deadline exceeded.",
+    "expected_source": "prometheus_scrape_deadline_exceeded.md"
+  },
+  {
+    "id": 102,
+    "name": "Python Requests SSLError Unable to Get Local Issuer Certificate",
+    "service": "python",
+    "log": "requests.exceptions.SSLError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate",
+    "expected_source": "python_requests_ssl_local_issuer.md"
+  },
+  {
+    "id": 103,
+    "name": "RabbitMQ ACCESS_REFUSED Remote Guest Login Blocked",
+    "service": "rabbitmq",
+    "log": "ACCESS_REFUSED - Login was refused using authentication mechanism PLAIN",
+    "expected_source": "rabbitmq_access_refused_guest.md"
+  },
+  {
+    "id": 104,
+    "name": "RabbitMQ PRECONDITION_FAILED Inequivalent Queue Argument",
+    "service": "rabbitmq",
+    "log": "PRECONDITION_FAILED - inequivalent arg '<arg>' for queue '<name>' (e.g. x-max-priority, x-expires, durable).",
+    "expected_source": "rabbitmq_precondition_failed_inequivalent_arg.md"
+  },
+  {
+    "id": 105,
+    "name": "Redis ECONNREFUSED on 127.0.0.1:6379 in Docker Compose",
+    "service": "redis",
+    "log": "Error connecting to Redis on 127.0.0.1:6379 (Errno::ECONNREFUSED) when running inside Docker Compose or Kubernetes.",
+    "expected_source": "redis_docker_localhost_econnrefused.md"
+  },
+  {
+    "id": 106,
+    "name": "SSH kex_exchange_identification Connection Reset by Peer",
+    "service": "ssh",
+    "log": "kex_exchange_identification: read: Connection reset by peer immediately after opening an SSH connection.",
+    "expected_source": "ssh_kex_connection_reset.md"
+  },
+  {
+    "id": 107,
+    "name": "SSH Permission Denied (publickey)",
+    "service": "ssh",
+    "log": "Permission denied (publickey) when connecting via SSH or running git clone/git push over SSH.",
+    "expected_source": "ssh_permission_denied_publickey.md"
+  },
+  {
+    "id": 108,
+    "name": "TLS Certificate Verify Failed (Unable to Get Local Issuer Certificate)",
+    "service": "tls",
+    "log": "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate",
+    "expected_source": "tls_unable_to_get_local_issuer.md"
+  },
+  {
+    "id": 109,
+    "name": "HashiCorp Vault Server Gave HTTP Response to HTTPS Client",
+    "service": "vault",
+    "log": "http: server gave HTTP response to HTTPS client when running vault status or vault kv get.",
+    "expected_source": "vault_http_to_https_mismatch.md"
+  },
+  {
+    "id": 110,
+    "name": "ZooKeeper KeeperErrorCode ConnectionLoss",
+    "service": "zookeeper",
+    "log": "org.apache.zookeeper.KeeperException$ConnectionLossException (KeeperErrorCode = ConnectionLoss) when reading or creating znodes.",
+    "expected_source": "zookeeper_connection_loss.md"
   }
 ]

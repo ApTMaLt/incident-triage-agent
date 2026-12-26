@@ -93,6 +93,10 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `EMBEDDING_MODEL` | Модель эмбеддингов FastEmbed | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` |
 | `FASTEMBED_CACHE_DIR` | Постоянный каталог кэша модели | `./data/fastembed_cache` |
 | `COSINE_THRESHOLD` | Порог отсечки гибридного поиска | `0.55` |
+| `RRF_K` | Параметр слияния рангов Reciprocal Rank Fusion | `60` |
+| `RERANKER_ENABLED` | Включить опциональный CPU cross-encoder реранкер поверх top-K RRF | `false` |
+| `RERANKER_MODEL` | Модель `fastembed` `TextCrossEncoder` | `Xenova/ms-marco-MiniLM-L-6-v2` |
+| `RERANK_TOP_K` | Количество RRF-кандидатов, подаваемых в реранкер | `10` |
 | `CHUNK_MAX_CHARS` | Макс. размер чанка при индексации ранбука (символов) | `1200` |
 | `CHUNK_OVERLAP_CHARS` | Перекрытие между соседними чанками (символов) | `150` |
 | `MAX_CONTEXT_RUNBOOK_CHARS` | Жёсткий бюджет текста ранбука в промпте LLM (приоритет `Remediation`) | `5000` |
@@ -101,7 +105,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `STATE_DB_PATH` | Путь к SQLite БД для дедупликации, истории инцидентов и аудита HITL | `./data/state.db` |
 | `EVENT_LOGS_PATH` | Путь к CSV-журналу событий для Process Mining (DFG) | `./data/event_logs/historical_traces.csv` |
 | `JEV_ENABLED` | Включить CPU-роутер `SRE-Jev` (`FAST_PATH` / `SLOW_PATH`) | `true` |
-| `JEV_CONFIDENCE_THRESHOLD` | Порог калиброванной вероятности для `FAST_PATH` | `0.85` |
+| `JEV_CONFIDENCE_THRESHOLD` | Порог калиброванной вероятности для `FAST_PATH` | `0.90` |
 | `TELEGRAM_BOT_TOKEN` | Токен Telegram-бота (маскируется в логах) | *(пусто)* |
 | `ALLOWED_TELEGRAM_CHAT_IDS` | Опциональный allowlist chat ID через запятую | *(пусто)* |
 | `MAX_UPLOAD_BYTES` | Максимальный размер файла в боте (байт) | `1048576` (1 МБ) |
@@ -154,6 +158,9 @@ docker compose --profile monitoring up --build -d
   }
 }
 ```
+
+### Встроенный Web Ops Dashboard (`GET /ui`)
+После запуска API откройте `http://localhost:8000/ui` — лёгкая панель без Node/npm-сборки со статусом `SRE-Jev`, формой живого триажа (`POST /api/v1/analyze`), историей инцидентов (`GET /api/v1/incidents`) и поиском по каталогу из **100** проверенных ранбуков.
 
 ---
 
