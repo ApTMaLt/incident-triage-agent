@@ -1,39 +1,19 @@
 """Script to parse, embed, and index markdown runbooks into ChromaDB."""
 
-import os
-import re
 import sys
 from pathlib import Path
 
-# Add project root to sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from src.rag.runbook_service import runbook_service
 from src.rag.vector_store import VectorStoreManager
-
-
-def parse_runbook(file_path: Path) -> dict:
-    """Parse a markdown runbook into structured sections."""
-    content = file_path.read_text(encoding="utf-8")
-    filename = file_path.name
-    error_type = file_path.stem
-
-    # Extract title from '# Title: ...' or first heading
-    title_match = re.search(r"^#\s+(?:Title:\s*)?(.+)$", content, re.MULTILINE)
-    title = title_match.group(1).strip() if title_match else error_type.replace("_", " ").title()
-
-    return {
-        "id": f"runbook_{error_type}",
-        "filename": filename,
-        "title": title,
-        "error_type": error_type,
-        "content": content,
-    }
 
 
 def index_all_runbooks(
     runbooks_dir: str = "data/runbooks",
     db_path: str = "data/chroma_db",
+    clean: bool = False,
 ) -> None:
     """Read all runbooks, embed via FastEmbed, and save into ChromaDB."""
     runbooks_path = PROJECT_ROOT / runbooks_dir
@@ -51,28 +31,36 @@ def index_all_runbooks(
     print(f"[*] Found {len(md_files)} runbooks in {runbooks_dir}. Initializing VectorStore...")
     store = VectorStoreManager(db_path=db_full_path)
 
-    ids = []
-    documents = []
-    metadatas = []
+    if clean or "--clean" in sys.argv or "--reset" in sys.argv:
+        print(f"[*] Option '--clean' detected. Purging ChromaDB collection '{store.collection_name}'...")
+        store.reset_collection()
+        print(f"[+] Collection '{store.collection_name}' successfully reset to 0 documents.")
+
+    ids: list[str] = []
+    documents: list[str] = []
+    metadata_records: list[dict[str, str]] = []
 
     for file_path in md_files:
-        parsed = parse_runbook(file_path)
-        ids.append(parsed["id"])
-        documents.append(parsed["content"])
-        metadatas.append({
-            "source_file": parsed["filename"],
-            "title": parsed["title"],
-            "error_type": parsed["error_type"],
-        })
-        print(f"  + Prepared: {parsed['filename']} -> '{parsed['title']}'")
+        parsed = runbook_service.parse_markdown_file(file_path)
+        chunks = runbook_service.chunk_runbook(
+            slug=parsed["error_type"],
+            source_file=parsed["filename"],
+            title=parsed["title"],
+            content=parsed["content"],
+        )
+        for chunk in chunks:
+            ids.append(chunk.id)
+            documents.append(chunk.content)
+            metadata_records.append(chunk.metadata)
+        print(f"  + Prepared: {parsed['filename']} -> '{parsed['title']}' ({len(chunks)} chunks)")
 
     print("[*] Generating embeddings on CPU and indexing in ChromaDB...")
-    store.add_documents(ids=ids, documents=documents, metadatas=metadatas)
+    store.add_documents(ids=ids, documents=documents, metadatas=metadata_records)
 
-    total_indexed = store.count()
-    print(f"[+] Indexing completed successfully! Total documents in collection: {total_indexed}\n")
+    total_chunks = store.count()
+    total_runbooks = store.count_unique_runbooks()
+    print(f"[+] Indexing completed successfully! Runbooks: {total_runbooks}, chunks: {total_chunks}\n")
 
-    # Run verification queries
     print("=" * 70)
     print("VERIFICATION: Testing semantic vector search")
     print("=" * 70)

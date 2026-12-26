@@ -1,0 +1,50 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: incident-triage-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+
+  api:
+    build: .
+    container_name: incident-triage-api
+    env_file:
+      - .env
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      CHROMA_DB_PATH: /app/data/chroma_db
+      FASTEMBED_CACHE_DIR: /app/data/fastembed_cache
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data/chroma_db:/app/data/chroma_db
+      - ./data/fastembed_cache:/app/data/fastembed_cache
+      - ./data/runbooks:/app/data/runbooks
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/live', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+  bot:
+    build: .
+    container_name: incident-triage-bot
+    command: ["python", "-m", "src.bot.bot"]
+    env_file:
+      - .env
+    environment:
+      API_BASE_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  ollama_data:

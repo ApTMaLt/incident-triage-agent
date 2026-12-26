@@ -1,155 +1,113 @@
 # AIOps SRE Incident Triage Agent
 
-Интеллектуальный агент для автоматической локализации сбоев, анализа логов и выдачи верифицированных команд восстановления (Remediation) на основе локальных LLM и базы регламентов (Runbooks).
+Локальный (on-premise) ИИ-агент для автоматической локализации сбоев, анализа логов, проверки доступности сервисов по TCP и выдачи проверенных команд восстановления на базе локальной LLM и гибридного двуязычного (EN+RU) RAG.
 
-Стек полностью ориентирован на локальный запуск **без платных API**:
-- **LLM Инференс (GPU):** Ollama (`qwen2.5-devops:7b` на базе NVIDIA GTX 1060 6GB)
-- **Эмбеддинги (CPU):** FastEmbed (модель семейства BGE на ONNX Runtime c `CPUExecutionProvider`)
-- **Векторная БД:** ChromaDB (`PersistentClient` в `./data/chroma_db`)
-- **Бэкенд:** FastAPI + Uvicorn
-- **UI / Интерфейс оператора:** Telegram-бот на `aiogram 3.x`
-- **Контракты данных:** Pydantic v2 (`IncidentReport`)
+## Стек технологий
 
----
-
-## Архитектура системы
-
-```
-  [ Пользователь / Инженер ]
-             │
-     ┌───────┴────────┐
-     ▼                ▼
-[ Telegram Bot ]  [ FastAPI REST API ]
-     │                │
-     └───────┬────────┘
-             ▼
-   [ Agent Orchestrator ] ──(ReAct Loop)──┐
-             │                            │
-             ├──► Tool: parse_log_stacktrace
-             ├──► Tool: check_service_health
-             └──► Tool: search_knowledge_base
-                          │
-                          ▼
-            [ ChromaDB + FastEmbed CPU ]
-                          │
-                          ▼
-              (10 Incident Runbooks)
-                          │
-             ┌────────────┴─────────────┐
-             ▼                          ▼
-     [ Векторный индекс ]     [ Ollama GPU Server ]
-                                (qwen2.5-devops:7b)
-                                        │
-                                        ▼
-                             [ IncidentReport JSON ]
-```
+- **LLM Инференс (GPU):** Ollama (`qwen2.5-coder:7b` или кастомный профиль `qwen2.5-devops:7b` из `Modelfile`)
+- **Эмбеддинги (CPU):** FastEmbed (`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` через ONNX Runtime с постоянным кэшем в `./data/fastembed_cache`)
+- **Векторная БД:** ChromaDB (`PersistentClient` в `./data/chroma_db`, единый переиспользуемый клиент)
+- **Бэкенд:** FastAPI + Uvicorn (REST API, Swagger `/docs`, `X-Request-ID`, опциональный `X-API-Key`)
+- **Интерфейс оператора:** Telegram-бот на `aiogram 3.x` (неблокирующее выполнение I/O через executor, allowlist чатов, лимит размера файлов)
+- **Контракты и конфиг:** Pydantic v2 + `pydantic-settings` (валидация `config/*.json` при старте)
 
 ---
 
-## Быстрый старт
+## Быстрый старт (локально)
 
-### 1. Активация окружения
+### 1. Виртуальное окружение и зависимости
+Требуется **Python 3.10+** (в CI используется Python 3.12).
 
 ```bash
-# Windows
+python -m venv .venv
+# Windows PowerShell
 .venv\Scripts\activate
-
 # Linux / macOS
 source .venv/bin/activate
 
 pip install -r requirements.txt
+cp .env.example .env
 ```
 
-### 2. Сборка профиля модели в Ollama
+### 2. Настройка LLM-сервера (Ollama или `llama.cpp`)
 
+**Вариант A — Ollama (по умолчанию):**
 ```bash
+ollama pull qwen2.5-coder:7b
 ollama create qwen2.5-devops:7b -f Modelfile
+python scripts/warmup_model.py
 ```
 
-### 3. Индексация базы регламентов (Runbooks)
-
+**Вариант B — `llama.cpp` (`llama-server`), `vLLM`, `SGLang` или любой OpenAI-совместимый `/v1` API:**
 ```bash
-python scripts/index_runbooks.py
+# Пример запуска llama-server локально:
+llama-server -m qwen2.5-coder-7b-instruct-q4_k_m.gguf -c 4096 --port 8080 -ngl 99
+```
+Затем в `.env`:
+```env
+LLM_BASE_URL=http://127.0.0.1:8080/v1
+LLM_MODEL=qwen2.5-coder-7b-instruct-q4_k_m
+# LLM_API_KEY=  # опционально, если сервер требует Bearer-токен
 ```
 
-### 4. Запуск REST API
-
+### 3. Индексация базы регламентов (обязательно `--clean` после смены модели эмбеддингов!)
 ```bash
-uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
+python scripts/index_runbooks.py --clean
 ```
+*После перехода с `BAAI/bge-small-en-v1.5` на мультиязычную `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` старые векторы несовместимы — флаг `--clean` полностью пересоздаёт коллекцию `incident_runbooks` для всех 22 регламентов.*
 
-Swagger UI доступен по адресу: [http://localhost:8000/docs](http://localhost:8000/docs).
+### 4. Запуск интерфейсов
+```bash
+# REST API + Swagger UI (http://localhost:8000/docs)
+uvicorn src.api.main:app --host 0.0.0.0 --port 8000
 
-### 5. Запуск Telegram-бота
-
-1. Скопируйте файл конфигурации:
-   ```bash
-   cp .env.example .env
-   ```
-2. Укажите токен бота от `@BotFather` в переменной `TELEGRAM_BOT_TOKEN`.
-3. Запустите бота:
-   ```bash
-   python src/bot/bot.py
-   ```
+# Telegram-бот (в отдельном терминале)
+python -m src.bot.bot
+```
 
 ---
 
-## Эндпоинты REST API
+## Запуск через Docker Compose
 
-| Метод | Эндпоинт | Описание |
+```bash
+cp .env.example .env
+docker compose up --build -d
+```
+
+После первого запуска подтяните модель в контейнер Ollama и проиндексируйте базу:
+```bash
+docker exec -it incident-triage-ollama ollama pull qwen2.5-coder:7b
+docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
+```
+
+---
+
+## Основные переменные окружения (`.env`)
+
+| Переменная | Назначение | По умолчанию |
 |---|---|---|
-| `GET` | `/health` | Проверка доступности GPU/Ollama, модели и количества регламентов в ChromaDB |
-| `POST` | `/api/v1/analyze` | Анализ сырого лога сбоя, запуск агентного цикла ReAct и возврат `IncidentReport` |
-| `POST` | `/api/v1/runbooks` | Динамическое добавление нового регламента в векторную базу знаний |
-
-### Пример запроса к `/api/v1/analyze`
-
-```json
-POST /api/v1/analyze
-Content-Type: application/json
-
-{
-  "raw_log": "FATAL: remaining connection slots are reserved for non-replication superuser connections",
-  "service": "postgresql"
-}
-```
-
-### Пример ответа (`IncidentReport`)
-
-```json
-{
-  "service_name": "postgresql",
-  "error_signature": "FATAL: remaining connection slots are reserved...",
-  "root_cause": "The number of active backend client connections has reached max_connections limit.",
-  "severity": "CRITICAL",
-  "remediation_steps": [
-    "Шаг 1: Проверить активные сессии в pg_stat_activity",
-    "Шаг 2: Завершить зависшие idle-транзакции старше 5 минут",
-    "Шаг 3: Временно увеличить max_connections и перезапустить службу"
-  ],
-  "fix_commands": [
-    "SELECT pid, usename, state FROM pg_stat_activity WHERE state != 'idle';",
-    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'idle in transaction';",
-    "sudo systemctl restart postgresql"
-  ],
-  "runbook_source": "postgresql_pool_exhaustion.md"
-}
-```
+| `OLLAMA_HOST` | Адрес Ollama API | `http://127.0.0.1:11434` |
+| `OLLAMA_MODEL` | Модель LLM | `qwen2.5-coder:7b` |
+| `OLLAMA_TIMEOUT_SECONDS` | Таймаут запроса к Ollama (сек.) | `120` |
+| `MAX_CONCURRENT_INFERENCES` | Лимит параллельных запросов к GPU | `1` |
+| `EMBEDDING_MODEL` | Модель эмбеддингов FastEmbed | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` |
+| `FASTEMBED_CACHE_DIR` | Постоянный каталог кэша модели | `./data/fastembed_cache` |
+| `COSINE_THRESHOLD` | Порог отсечки гибридного поиска | `0.55` |
+| `CHUNK_MAX_CHARS` | Макс. размер чанка при индексации ранбука (символов) | `1200` |
+| `CHUNK_OVERLAP_CHARS` | Перекрытие между соседними чанками (символов) | `150` |
+| `MAX_CONTEXT_RUNBOOK_CHARS` | Жёсткий бюджет текста ранбука в промпте LLM (приоритет `Remediation`) | `5000` |
+| `API_KEY` | Опциональный ключ `X-API-Key` для `POST /api/v1/runbooks` и `/upload` | *(пусто)* |
+| `TELEGRAM_BOT_TOKEN` | Токен Telegram-бота (маскируется в логах) | *(пусто)* |
+| `ALLOWED_TELEGRAM_CHAT_IDS` | Опциональный allowlist chat ID через запятую | *(пусто)* |
+| `MAX_UPLOAD_BYTES` | Максимальный размер файла в боте (байт) | `1048576` (1 МБ) |
 
 ---
 
-## Запуск тестов и бенчмарков
-
-### Модульные и интеграционные тесты
+## Проверки и CI
 
 ```bash
+ruff check .
 pytest -v
 ```
 
-### Сквозной бенчмарк 5 контрольных сценариев
-
-```bash
-python scripts/run_benchmarks.py
-```
-
-Результаты тестирования сохраняются в [`data/benchmark_report.md`](data/benchmark_report.md).
+GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .` и `pytest -v` на каждый push и pull request.
