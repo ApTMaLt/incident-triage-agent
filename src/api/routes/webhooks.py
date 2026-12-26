@@ -155,11 +155,11 @@ def _triage_alert_sync(
         )
 
 
-def process_one_queued_alert(orchestrator: AgentOrchestrator, store: SQLiteStateStore) -> bool:
-    """Claim and process a single pending alert_queue item (returns False when queue is empty)."""
+def process_one_queued_alert(orchestrator: AgentOrchestrator, store: SQLiteStateStore) -> str:
+    """Claim and process one pending alert_queue item; return 'empty', 'done', 'busy', or 'failed'."""
     job = store.claim_next_pending_alert()
     if job is None:
-        return False
+        return "empty"
     outcome = _triage_alert_sync(
         job["fingerprint"],
         job["alertname"],
@@ -170,11 +170,12 @@ def process_one_queued_alert(orchestrator: AgentOrchestrator, store: SQLiteState
     )
     if outcome.status == "analyzed":
         store.mark_alert_done(job["id"])
-    elif outcome.status == "busy":
+        return "done"
+    if outcome.status == "busy":
         store.requeue_alert_for_retry(job["id"], outcome.message or "busy")
-    else:
-        store.mark_alert_failed(job["id"], outcome.message or outcome.status)
-    return True
+        return "busy"
+    store.mark_alert_failed(job["id"], outcome.message or outcome.status)
+    return "failed"
 
 
 def _drain_queued_alert(

@@ -52,45 +52,48 @@ class IncidentMCPServer:
                     "inputSchema": func_spec.get("parameters", {"type": "object", "properties": {}}),
                 }
             )
-        mcp_tools.extend(
-            [
-                {
-                    "name": "query_prometheus",
-                    "description": "Execute a read-only instant PromQL query against configured PROMETHEUS_URL.",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {"promql": {"type": "string", "description": "PromQL expression"}},
-                        "required": ["promql"],
-                    },
+        existing_names = {tool["name"] for tool in mcp_tools}
+        connector_tools = [
+            {
+                "name": "query_prometheus",
+                "description": "Execute a read-only instant PromQL query against configured PROMETHEUS_URL.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"promql": {"type": "string", "description": "PromQL expression"}},
+                    "required": ["promql"],
                 },
-                {
-                    "name": "query_loki_logs",
-                    "description": "Query recent read-only LogQL logs from configured LOKI_URL (secret-redacted).",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "logql": {"type": "string", "description": "LogQL selector/query"},
-                            "limit": {"type": "integer", "default": 20},
-                            "lookback_minutes": {"type": "integer", "default": 15},
-                        },
-                        "required": ["logql"],
+            },
+            {
+                "name": "query_loki_logs",
+                "description": "Query recent read-only LogQL logs from configured LOKI_URL (secret-redacted).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "logql": {"type": "string", "description": "LogQL selector/query"},
+                        "limit": {"type": "integer", "default": 20},
+                        "lookback_minutes": {"type": "integer", "default": 15},
                     },
+                    "required": ["logql"],
                 },
-                {
-                    "name": "k8s_inspect_pod",
-                    "description": "Inspect Kubernetes pod status, warning events, and sanitized tail logs (read-only).",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "namespace": {"type": "string"},
-                            "pod_name": {"type": "string"},
-                            "tail_lines": {"type": "integer", "default": 30},
-                        },
-                        "required": ["namespace", "pod_name"],
+            },
+            {
+                "name": "k8s_inspect_pod",
+                "description": "Inspect Kubernetes pod status, warning events, and sanitized tail logs (read-only).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "namespace": {"type": "string"},
+                        "pod_name": {"type": "string"},
+                        "tail_lines": {"type": "integer", "default": 30},
                     },
+                    "required": ["namespace", "pod_name"],
                 },
-            ]
-        )
+            },
+        ]
+        for tool in connector_tools:
+            if tool["name"] not in existing_names:
+                mcp_tools.append(tool)
+                existing_names.add(tool["name"])
         return mcp_tools
 
     @staticmethod

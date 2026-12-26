@@ -61,11 +61,13 @@ async def lifespan(application: FastAPI):
     def _alert_queue_worker() -> None:
         while not stop_event.is_set():
             try:
-                processed = process_one_queued_alert(orchestrator, store)
+                status_label = process_one_queued_alert(orchestrator, store)
             except (RuntimeError, ValueError, OSError) as exc:
                 logger.warning("Alert queue worker error: %s", exc)
-                processed = False
-            if not processed:
+                status_label = "empty"
+            if status_label == "busy":
+                stop_event.wait(5.0)
+            elif status_label == "empty":
                 stop_event.wait(0.5)
 
     worker = threading.Thread(target=_alert_queue_worker, name="alert_queue_worker", daemon=True)

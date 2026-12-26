@@ -41,12 +41,13 @@ def test_alert_queue_retries_on_busy_and_fails_after_max_attempts(tmp_path: Path
     busy_orch.analyze_incident.side_effect = ModelBusyError("busy")
     try:
         store.enqueue_alert("fp-busy", "BusyAlert", "ERROR busy", "api")
-        assert process_one_queued_alert(busy_orch, store) is True
+        assert process_one_queued_alert(busy_orch, store) == "busy"
         assert store.get_alert_queue_counts()["pending"] == 1
-        assert process_one_queued_alert(busy_orch, store) is True
+        assert process_one_queued_alert(busy_orch, store) == "busy"
         assert store.get_alert_queue_counts()["pending"] == 1
-        assert process_one_queued_alert(busy_orch, store) is True
+        assert process_one_queued_alert(busy_orch, store) == "busy"
         assert store.get_alert_queue_counts()["failed"] == 1
+        assert process_one_queued_alert(busy_orch, store) == "empty"
     finally:
         store.close()
 
@@ -100,3 +101,16 @@ def test_list_draft_runbooks_endpoint(tmp_path: Path, monkeypatch) -> None:
     assert resp.status_code == 200
     assert resp.json()["total"] == 1
     assert resp.json()["drafts"][0]["filename"] == "auto_redis_1234.md"
+
+
+def test_mcp_tools_list_deduplicates_when_connectors_configured(monkeypatch) -> None:
+    """MCP tools/list must never return duplicate connector tools when URLs are configured."""
+    from src.mcp_server import IncidentMCPServer
+
+    monkeypatch.setattr(settings, "prometheus_url", "http://prom:9090")
+    monkeypatch.setattr(settings, "loki_url", "http://loki:3100")
+    monkeypatch.setattr(settings, "k8s_api_url", "https://k8s:6443")
+    reply = IncidentMCPServer().handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    names = [tool["name"] for tool in reply["result"]["tools"]]
+    assert len(names) == len(set(names))
+    assert names.count("query_prometheus") == 1
