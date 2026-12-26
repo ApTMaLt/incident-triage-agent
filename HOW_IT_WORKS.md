@@ -206,7 +206,15 @@ flowchart TD
 ### 1. Детерминированный и герметичный контур (CI, 0 LLM)
 Запускается на каждом push/PR в `.github/workflows/ci.yml`:
 - `ruff check .` — статический анализ (0 ошибок).
-- `pytest -v` — **50 автотестов** (API, бот, чанкинг, BM25/RRF, `LogSanitizer`, `CommandRiskGuardrail`, `429`/`503`, `X-API-Key`, `OpenAICompatibleLLMClient` через `httpx.MockTransport`, `compute_e2e_metrics`). Все тесты **герметичны** — используют `tmp_path` и моки и не загрязняют рабочую `data/chroma_db/`.
+- `pytest -v` — автотесты (API, бот, чанкинг, BM25/RRF, `LogSanitizer`, `CommandRiskGuardrail`, `429`/`503`, `X-API-Key`, `OpenAICompatibleLLMClient`, `/metrics`, Alertmanager webhook, MCP-сервер, SQLite state store и HITL). Все тесты **герметичны** — используют `tmp_path` и моки и не загрязняют рабочую `data/chroma_db/` и `data/state.db`.
+- `docker-smoke` — собирает Docker-образ и проверяет, что `/live` и `/metrics` (`text/plain`) отвечают HTTP `200`.
+
+### Интеграционный слой: `/metrics`, Alertmanager, SQLite, HITL и MCP
+- **Prometheus `/metrics` (`src/core/metrics.py`):** потокобезопасный `MetricsRegistry` без новых зависимостей (`http_requests_total`, `inference_errors_total`, `inference_duration_seconds_*`, `runbook_abstentions_total`, `dangerous_commands_flagged_total`, `alertmanager_alerts_total`).
+- **Alertmanager Webhook (`src/api/routes/webhooks.py`):** `POST /api/v1/webhooks/alertmanager` пропускает `resolved`, дедуплицирует повторные `firing`-алерты через `SQLiteStateStore` (`src/core/storage.py`, TTL `ALERT_DEDUP_TTL_SECONDS`).
+- **История и HITL-аудит (`src/core/storage.py`):** `GET /api/v1/incidents` отдаёт последние инциденты, `POST /api/v1/approvals` и инлайн-кнопки **«Подтвердить / Отклонить»** в Telegram-боте фиксируют решения оператора для `dangerous_commands` (без автовыполнения команд).
+- **MCP-сервер (`src/mcp_server.py`):** stdio JSON-RPC 2.0 интерфейс (`initialize`, `tools/list`, `tools/call`) для подключения `search_knowledge_base`, `check_service_health` и `parse_log_stacktrace` в Cursor / Claude Desktop.
+- **Профиль мониторинга (`monitoring/`):** `docker compose --profile monitoring up` поднимает Prometheus, Alertmanager и Grafana с готовым дашбордом.
 
 ### 2. Evaluation ретривера (`scripts/eval_rag.py`)
 Read-only оценка на расширенном датасете `data/benchmark_cases.json` (**32 кейса**: все 22 ранбука, русские парафразы, опечатка `"postgersql remaining conecton slots reserved"` и 5 out-of-domain / near-miss негативов).

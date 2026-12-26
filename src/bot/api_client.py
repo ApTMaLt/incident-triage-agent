@@ -68,6 +68,25 @@ class IncidentApiClient:
             {"title": title, "error_type": error_type, "content": content},
         )
 
+    async def record_approval(
+        self,
+        operator_id: str,
+        decision: str,
+        incident_ref: str,
+        commands: list[str],
+    ) -> dict[str, Any]:
+        """Persist a HITL command approval/rejection decision via POST /api/v1/approvals."""
+        return await self._request(
+            "POST",
+            "/api/v1/approvals",
+            {
+                "operator_id": operator_id,
+                "decision": decision,
+                "incident_ref": incident_ref,
+                "commands": commands,
+            },
+        )
+
 
 def get_api_client() -> IncidentApiClient | None:
     """Return configured IncidentApiClient when API_BASE_URL is set, else None."""

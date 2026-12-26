@@ -29,11 +29,13 @@ flowchart TD
 
 | Package | Responsibility |
 |---|---|
-| `src/core/` | `Settings` (`.env`), Pydantic JSON config schemas, `OpenAICompatibleLLMClient`, `ServiceRegistry`, `LogSanitizer`, `SystemHealthService`, `observability` (`request_id`, stage timings), enums, and domain exceptions. |
+| `src/core/` | `Settings` (`.env`), Pydantic JSON config schemas, `OpenAICompatibleLLMClient`, `MetricsRegistry` (`/metrics`), `SQLiteStateStore` (dedup, history, approvals), `ServiceRegistry`, `LogSanitizer`, `SystemHealthService`, `observability` (`request_id`, stage timings), enums, and domain exceptions. |
 | `src/rag/` | `RunbookChunker` (Markdown section splitting with overlap), `VectorStoreManager` (single persistent ChromaDB client, version counter, persistent FastEmbed cache), `BM25Scorer` (pure-Python Okapi BM25), `RunbookRetriever` (RRF hybrid ranking + remediation attachment), `RunbookService` (atomic persistence). |
 | `src/agent/` | `AgentOrchestrator` (ReAct loop, tool-call deduplication, bounded GPU semaphore), `ContextBuilder` (prompt budgets + post-loop safety net), `ToolCallParser`, `ReportBuilder`, `CommandRiskGuardrail`, `ServiceDetector`, `PromptLoader`, and `tools/` (`LogParser`, `KnowledgeSearchTool`, `NetworkDiagnostics`). |
-| `src/api/` | FastAPI app, `request_id` middleware, `X-API-Key` guard for mutating routes, sanitized `503`/`429` exception handlers, `/live`, `/ready`, `/health`, `/api/v1/*` routes. |
-| `src/bot/` | `aiogram` Telegram bot using `IncidentApiClient` when `API_BASE_URL` is configured (avoiding split-brain ChromaDB/GPU in Compose) or standalone local services otherwise; HTML-safe `ReportFormatter`, LRU `copy_cmds` cache, allowlist middleware, and upload size limit. |
+| `src/api/` | FastAPI app, `request_id` middleware, `X-API-Key` guard for mutating routes, sanitized `503`/`429` exception handlers, `/live`, `/ready`, `/health`, `/metrics`, `/api/v1/webhooks/alertmanager`, `/api/v1/incidents`, `/api/v1/approvals`, and other `/api/v1/*` routes. |
+| `src/bot/` | `aiogram` Telegram bot using `IncidentApiClient` when `API_BASE_URL` is configured (avoiding split-brain ChromaDB/GPU in Compose) or standalone local services otherwise; HTML-safe `ReportFormatter`, LRU `copy_cmds` cache, HITL approve/reject inline buttons for `dangerous_commands`, allowlist middleware, and upload size limit. |
+| `src/mcp_server.py` | Dependency-free MCP stdio JSON-RPC 2.0 server (`initialize`, `ping`, `tools/list`, `tools/call`) exposing `search_knowledge_base`, `check_service_health`, and `parse_log_stacktrace`. |
+| `monitoring/` | Optional Compose `monitoring` profile configs for Prometheus (`prometheus.yml`), Alertmanager (`alertmanager.yml`), and Grafana datasource/dashboard provisioning. |
 | `src/schemas/` | Pydantic v2 DTOs for incidents, runbooks, services, health, and errors. |
 | `scripts/` | `index_runbooks.py`, `reset_knowledge_base.py`, `warmup_model.py`, `eval_rag.py` (`Recall@1`, `Recall@3`, `MRR`), and `eval_e2e.py` (end-to-end LLM evaluation). |
 

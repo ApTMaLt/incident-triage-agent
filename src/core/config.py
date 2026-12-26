@@ -59,12 +59,13 @@ class Settings(BaseSettings):
     default_service_host: str = "127.0.0.1"
     socket_timeout: float = 0.5
 
-    # Security, Webhooks & Upload Limits (secrets masked in logs)
+    # Security, Webhooks, Persistence & Upload Limits (secrets masked in logs)
     api_key: str = Field(default="", repr=False)
     telegram_bot_token: str = Field(default="", repr=False)
     allowed_telegram_chat_ids: str = ""
     max_upload_bytes: int = 1_048_576
     alert_dedup_ttl_seconds: float = 300.0
+    state_db_path: str = str(PROJECT_ROOT / "data" / "state.db")
 
     # API CORS Origins & Bot HTTP Client Target
     api_base_url: str = ""

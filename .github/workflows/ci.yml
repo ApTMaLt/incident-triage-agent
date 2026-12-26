@@ -26,3 +26,33 @@ jobs:
 
       - name: Run Pytest suite
         run: pytest -v
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build API Docker image
+        run: docker build -t incident-triage-api:ci .
+
+      - name: Start API container and probe /live and /metrics
+        run: |
+          docker run -d --name incident-triage-smoke \
+            -p 8000:8000 \
+            -e OLLAMA_HOST=http://127.0.0.1:11434 \
+            -e STATE_DB_PATH=/tmp/state.db \
+            incident-triage-api:ci
+          for attempt in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/live > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl -sf http://127.0.0.1:8000/live
+          METRICS_HEADERS=$(curl -sS -D - -o /tmp/metrics.txt http://127.0.0.1:8000/metrics)
+          echo "$METRICS_HEADERS" | grep -i "content-type: text/plain"
+          grep -q "inference_duration_seconds_count" /tmp/metrics.txt
+
+      - name: Cleanup smoke container
+        if: always()
+        run: docker rm -f incident-triage-smoke || true

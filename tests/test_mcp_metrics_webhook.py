@@ -6,11 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.agent.report_builder import finalize_report
-from src.api.dependencies import get_agent_orchestrator
+from src.api.dependencies import get_agent_orchestrator, get_state_store
 from src.api.main import app
-from src.api.routes.webhooks import alert_deduplicator
 from src.core.config import settings
 from src.core.metrics import metrics_registry
+from src.core.storage import SQLiteStateStore
 from src.mcp_server import IncidentMCPServer
 from src.schemas.incident import IncidentReport, SeverityLevel
 
@@ -37,12 +37,14 @@ class _FakeOrchestrator:
 
 
 @pytest.fixture(autouse=True)
-def _reset_metrics_and_dedup():
+def _reset_metrics_and_dedup(tmp_path):
     metrics_registry.reset()
-    alert_deduplicator.clear()
+    temp_store = SQLiteStateStore(db_path=tmp_path / "webhook_test.db")
+    app.dependency_overrides[get_state_store] = lambda: temp_store
     yield
+    app.dependency_overrides.pop(get_state_store, None)
+    temp_store.close()
     metrics_registry.reset()
-    alert_deduplicator.clear()
 
 
 def test_metrics_endpoint_exposes_prometheus_format():
@@ -138,7 +140,7 @@ def test_alertmanager_webhook_deduplicates_and_ignores_resolved(monkeypatch):
         assert 'alertmanager_alerts_total{outcome="deduplicated"} 1' in metrics_text
         assert 'alertmanager_alerts_total{outcome="ignored"} 2' in metrics_text
     finally:
-        app.dependency_overrides.clear()
+        app.dependency_overrides.pop(get_agent_orchestrator, None)
 
 
 def test_alertmanager_webhook_requires_api_key_when_configured(monkeypatch):

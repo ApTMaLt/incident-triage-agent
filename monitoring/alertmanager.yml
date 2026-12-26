@@ -1,0 +1,12 @@
+route:
+  group_by: ["alertname", "service", "severity"]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 15m
+  receiver: "incident-triage-webhook"
+
+receivers:
+  - name: "incident-triage-webhook"
+    webhook_configs:
+      - url: "http://api:8000/api/v1/webhooks/alertmanager"
+        send_resolved: true

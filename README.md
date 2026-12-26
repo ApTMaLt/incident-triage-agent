@@ -98,6 +98,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `MAX_CONTEXT_RUNBOOK_CHARS` | Жёсткий бюджет текста ранбука в промпте LLM (приоритет `Remediation`) | `5000` |
 | `API_KEY` | Опциональный ключ `X-API-Key` для `POST /api/v1/runbooks`, `/upload`, `/webhooks/alertmanager` | *(пусто)* |
 | `ALERT_DEDUP_TTL_SECONDS` | TTL-окно дедупликации повторяющихся алертов Alertmanager (сек.) | `300` |
+| `STATE_DB_PATH` | Путь к SQLite БД для дедупликации, истории инцидентов и аудита HITL | `./data/state.db` |
 | `TELEGRAM_BOT_TOKEN` | Токен Telegram-бота (маскируется в логах) | *(пусто)* |
 | `ALLOWED_TELEGRAM_CHAT_IDS` | Опциональный allowlist chat ID через запятую | *(пусто)* |
 | `MAX_UPLOAD_BYTES` | Максимальный размер файла в боте (байт) | `1048576` (1 МБ) |
@@ -115,11 +116,21 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 - `dangerous_commands_flagged_total` — срабатывания `CommandRiskGuardrail`
 - `alertmanager_alerts_total{outcome="analyzed"|"deduplicated"|"ignored"|"error"}` — статистика входящих алертов
 
-### Alertmanager Webhook
+### Alertmanager Webhook и персистентное состояние (`SQLiteStateStore`)
 `POST /api/v1/webhooks/alertmanager` принимает стандартный JSON-payload Prometheus Alertmanager v4:
 - алерты со статусом `resolved` игнорируются (`status: "ignored"`);
 - повторяющиеся `firing`-алерты с тем же `fingerprint` в пределах `ALERT_DEDUP_TTL_SECONDS` пропускаются (`status: "deduplicated"`);
+- дедупликация, история инцидентов (`GET /api/v1/incidents`) и аудит подтверждений (`POST /api/v1/approvals`) сохраняются в SQLite (`STATE_DB_PATH`, WAL-режим, stdlib `sqlite3`);
 - защищается тем же `X-API-Key` (`API_KEY`), что и остальные изменяющие маршруты.
+
+### Готовый стек мониторинга (Docker Compose profile `monitoring`)
+```bash
+docker compose --profile monitoring up --build -d
+```
+Дополнительно поднимает **Prometheus** (`:9090`), **Alertmanager** (`:9093`) и **Grafana** (`:3000`) с готовыми конфигами из `monitoring/` и авто-провижинингом дашборда `AIOps Incident Triage Overview`.
+
+### Human-in-the-loop (HITL) для опасных команд
+Если `CommandRiskGuardrail` помечает команды в `dangerous_commands`, Telegram-бот показывает инлайн-кнопки **«✅ Подтвердить» / «❌ Отклонить»**. Решение оператора записывается в аудит-лог (`approval_audit` / `POST /api/v1/approvals`) — команды **никогда не выполняются автоматически**.
 
 ### MCP-сервер (Model Context Protocol)
 Файл `src/mcp_server.py` реализует stdio JSON-RPC 2.0 сервер (`initialize`, `tools/list`, `tools/call`) поверх тех же инструментов (`search_knowledge_base`, `check_service_health`, `parse_log_stacktrace`) без внешних зависимостей.

@@ -17,6 +17,7 @@ from src.bot.keyboards import build_copy_keyboard
 from src.bot.state import get_bot_orchestrator
 from src.core.exceptions import IncidentTriageError
 from src.core.observability import generate_request_id, request_id_var
+from src.core.storage import state_store
 from src.schemas.incident import IncidentReport
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ class IncidentBotService:
 
     def __init__(self) -> None:
         self._commands_cache: OrderedDict[int, list[str]] = OrderedDict()
+        self._dangerous_cache: OrderedDict[int, list[str]] = OrderedDict()
 
     def cache_commands(self, message_id: int, commands: list[str]) -> None:
         """Store fix commands in a bounded LRU cache keyed by Telegram message_id."""
@@ -41,9 +43,50 @@ class IncidentBotService:
         while len(self._commands_cache) > self._MAX_CACHED_COMMANDS:
             self._commands_cache.popitem(last=False)
 
+    def cache_dangerous_commands(self, message_id: int, commands: list[str]) -> None:
+        """Store flagged dangerous commands for HITL approval callback auditing."""
+        if not commands:
+            return
+        self._dangerous_cache[message_id] = list(commands)
+        self._dangerous_cache.move_to_end(message_id)
+        while len(self._dangerous_cache) > self._MAX_CACHED_COMMANDS:
+            self._dangerous_cache.popitem(last=False)
+
     def get_cached_commands(self, message_id: int) -> list[str] | None:
         """Retrieve cached fix commands for a previously sent report message."""
         return self._commands_cache.get(message_id)
+
+    def get_cached_dangerous_commands(self, message_id: int) -> list[str] | None:
+        """Retrieve cached dangerous commands for a previously sent report message."""
+        return self._dangerous_cache.get(message_id)
+
+    @staticmethod
+    async def record_approval_decision(
+        operator_id: str,
+        decision: str,
+        incident_ref: str,
+        commands: list[str],
+    ) -> None:
+        """Record operator HITL decision via API client when configured, else local SQLite store."""
+        api_client = get_api_client()
+        if api_client is not None:
+            await api_client.record_approval(
+                operator_id=operator_id,
+                decision=decision,
+                incident_ref=incident_ref,
+                commands=commands,
+            )
+            return
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(
+            None,
+            lambda: state_store.record_approval(
+                operator_id=operator_id,
+                decision=decision,
+                incident_ref=incident_ref,
+                commands=commands,
+            ),
+        )
 
     @staticmethod
     def extract_command_args(message: types.Message) -> str:
@@ -93,7 +136,11 @@ class IncidentBotService:
         try:
             report = await self.execute_analysis(raw_log, service)
             formatted_msg = format_incident_report(report)
-            keyboard = build_copy_keyboard(message.message_id, report.fix_commands)
+            keyboard = build_copy_keyboard(
+                message.message_id,
+                report.fix_commands,
+                dangerous_commands=report.dangerous_commands,
+            )
 
             try:
                 await status_msg.delete()
@@ -102,6 +149,7 @@ class IncidentBotService:
 
             sent_msg = await self.send_safe_report(message, formatted_msg, keyboard)
             self.cache_commands(sent_msg.message_id, report.fix_commands)
+            self.cache_dangerous_commands(sent_msg.message_id, report.dangerous_commands)
         except (IncidentTriageError, RuntimeError, ValueError, KeyError, OSError, TelegramAPIError):
             logger.exception("Error processing user log")
             await message.answer("❌ Не удалось обработать инцидент. Попробуйте позже или проверьте /health.")
@@ -153,3 +201,43 @@ async def handle_copy_commands(callback: types.CallbackQuery):
         await callback.message.reply(f"<pre><code>{cmds}</code></pre>", parse_mode=ParseMode.HTML)
     else:
         await callback.message.reply("ℹ️ Кэш команд истёк (бот перезапускался). Скопируйте команды из отчёта выше.")
+
+
+@router.callback_query(F.data.startswith("approve_cmd_") | F.data.startswith("reject_cmd_"))
+async def handle_command_approval(callback: types.CallbackQuery):
+    """Record operator HITL approval/rejection audit decision without executing shell commands."""
+    data = callback.data or ""
+    decision = "approved" if data.startswith("approve_cmd_") else "rejected"
+    operator_id = str(callback.from_user.id) if callback.from_user else "unknown"
+    await callback.answer(f"Решение записано: {decision}")
+    if not isinstance(callback.message, types.Message):
+        return
+
+    message_id = callback.message.message_id
+    flagged_commands = incident_bot_service.get_cached_dangerous_commands(message_id) or []
+    try:
+        await incident_bot_service.record_approval_decision(
+            operator_id=operator_id,
+            decision=decision,
+            incident_ref=str(message_id),
+            commands=flagged_commands,
+        )
+    except (IncidentTriageError, OSError, RuntimeError) as exc:
+        logger.warning("Failed to record HITL decision: %s", exc)
+        await callback.message.reply("⚠️ Не удалось записать решение в аудит-лог.")
+        return
+
+    badge = "✅ ПОДТВЕРЖДЕНО оператором" if decision == "approved" else "❌ ОТКЛОНЕНО оператором"
+    remaining_kb = build_copy_keyboard(
+        message_id,
+        incident_bot_service.get_cached_commands(message_id) or [],
+        dangerous_commands=[],
+    )
+    try:
+        await callback.message.edit_reply_markup(reply_markup=remaining_kb)
+    except (TelegramBadRequest, TelegramAPIError):
+        pass
+    await callback.message.reply(
+        f"{badge} (<code>{html.escape(operator_id)}</code>). Команды автоматически не выполняются.",
+        parse_mode=ParseMode.HTML,
+    )
