@@ -73,7 +73,7 @@ class Settings(BaseSettings):
     jev_model_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "router_model.json")
     jev_feedback_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "feedback_dataset.jsonl")
     jev_timeout_seconds: float = 2.0
-    jev_confidence_threshold: float = 0.85
+    jev_confidence_threshold: float = 0.90
     jev_min_rrf_margin: float = 0.004
 
     # API CORS Origins & Bot HTTP Client Target
