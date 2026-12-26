@@ -250,16 +250,15 @@ class AgentOrchestrator:
                 str(top.get("runbook_content", "")),
                 remediation_content=str(top.get("remediation_content", "")),
             )
-            messages.append(
-                {
-                    "role": "system",
-                    "content": (
-                        f"Pre-fetched runbook candidate from raw log ({matched_runbook}):\n{truncated}\n"
-                        "Evaluate whether it matches the incident. Only call search_knowledge_base if you need "
-                        "a different runbook, and keep exact service name and error signature tokens."
-                    ),
-                }
+            prefetched_block = (
+                f"\n\nPre-fetched runbook candidate from raw log ({matched_runbook}):\n{truncated}\n"
+                "Evaluate whether it matches the incident. Only call search_knowledge_base if you need "
+                "a different runbook, and keep exact service name and error signature tokens."
             )
+            if len(messages) > 1 and messages[1].get("role") == "user":
+                messages[1]["content"] = f"{messages[1]['content']}{prefetched_block}"
+            else:
+                messages.append({"role": "user", "content": prefetched_block.strip()})
             agent_steps.append(
                 f"Pre-fetched RAG candidate reused on SLOW_PATH: {matched_runbook} "
                 f"(service_match={initial_service_match})"

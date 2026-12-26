@@ -2,14 +2,17 @@
 
 import logging
 from datetime import datetime, timezone
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
 
-from src.api.dependencies import verify_api_key
+from src.api.dependencies import get_shared_vector_store, verify_api_key
 from src.core.config import settings
+from src.core.sanitizer import sanitize_log
 from src.jev.arbiter import jev_arbiter
 from src.jev.trainer import append_feedback_jsonl, count_feedback_jsonl
 from src.mining.runbook_synthesizer import runbook_synthesizer
+from src.rag.vector_store import VectorStoreManager
 from src.schemas.feedback import FeedbackRequest, FeedbackResponse, JevStatusResponse
 
 logger = logging.getLogger(__name__)
@@ -42,31 +45,42 @@ def get_jev_status() -> JevStatusResponse:
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(verify_api_key)],
 )
-def submit_incident_feedback(payload: FeedbackRequest) -> FeedbackResponse:
-    """Persist labeled feedback sample (sample_weight=2.0) and optionally synthesize a Markdown runbook."""
+def submit_incident_feedback(
+    payload: FeedbackRequest,
+    store: Annotated[VectorStoreManager, Depends(get_shared_vector_store)],
+) -> FeedbackResponse:
+    """Persist sanitized labeled feedback (sample_weight=2.0) and optionally synthesize a runbook."""
+    safe_log = sanitize_log(payload.cleaned_log)
+    safe_service = sanitize_log(payload.service_name)
+    safe_signature = sanitize_log(payload.error_signature or payload.cleaned_log[:100])
+    safe_root_cause = sanitize_log(payload.root_cause)
+    safe_steps = [sanitize_log(step) for step in payload.remediation_steps]
+    safe_commands = [sanitize_log(cmd) for cmd in payload.fix_commands]
+
     runbook_file: str | None = None
     if payload.helpful and payload.synthesize_runbook:
         runbook_file = runbook_synthesizer.synthesize_and_index(
-            service_name=payload.service_name,
-            error_signature=payload.error_signature or payload.cleaned_log[:100],
-            root_cause=payload.root_cause,
-            remediation_steps=payload.remediation_steps,
-            fix_commands=payload.fix_commands,
+            service_name=safe_service,
+            error_signature=safe_signature,
+            root_cause=safe_root_cause,
+            remediation_steps=safe_steps,
+            fix_commands=safe_commands,
+            store=store,
         )
 
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "cleaned_log": payload.cleaned_log,
-        "service_name": payload.service_name,
+        "cleaned_log": safe_log,
+        "service_name": safe_service,
         "target_route": "FAST_PATH" if payload.helpful else "SLOW_PATH",
         "helpful": payload.helpful,
-        "fix_commands": payload.fix_commands,
+        "fix_commands": safe_commands,
         "runbook_file": runbook_file,
         "sample_weight": _HUMAN_SAMPLE_WEIGHT,
         "source": "human_feedback",
     }
     append_feedback_jsonl(settings.jev_feedback_path, record)
-    logger.info("Stored human feedback for service=%s helpful=%s", payload.service_name, payload.helpful)
+    logger.info("Stored human feedback for service=%s helpful=%s", safe_service, payload.helpful)
     return FeedbackResponse(
         status="recorded",
         sample_weight=_HUMAN_SAMPLE_WEIGHT,

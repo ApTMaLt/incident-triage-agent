@@ -140,7 +140,7 @@ def test_feedback_endpoint_synthesis_and_status(tmp_path, monkeypatch):
 
     synth_calls: list[str] = []
 
-    def _fake_synth(self, service_name, error_signature, root_cause, remediation_steps, fix_commands):
+    def _fake_synth(self, service_name, error_signature, root_cause, remediation_steps, fix_commands, store=None):
         synth_calls.append(service_name)
         return "auto_kafka_deadbeef.md"
 
