@@ -1,11 +1,11 @@
 """Agent package exports."""
 
 from .orchestrator import AgentOrchestrator
-from .tools import search_knowledge_base, parse_log_stacktrace, check_service_health
+from .tools import check_service_health, parse_log_stacktrace, search_knowledge_base
 
 __all__ = [
     "AgentOrchestrator",
-    "search_knowledge_base",
-    "parse_log_stacktrace",
     "check_service_health",
+    "parse_log_stacktrace",
+    "search_knowledge_base",
 ]
