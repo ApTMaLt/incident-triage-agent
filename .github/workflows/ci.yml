@@ -24,6 +24,9 @@ jobs:
       - name: Run Ruff linter
         run: ruff check .
 
+      - name: Index runbooks into ChromaDB for CI tests
+        run: python scripts/index_runbooks.py --clean
+
       - name: Run Pytest suite
         run: pytest -v
 
