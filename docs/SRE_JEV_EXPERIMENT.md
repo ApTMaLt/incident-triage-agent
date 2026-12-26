@@ -83,6 +83,39 @@ Reusing `_try_fast_path`'s pre-fetched raw-log candidate on `SLOW_PATH`, tighten
 | Before (`ab7b9f9`) | `SLOW_REACT_PM` | MISS (`jvm_gc_overhead_limit_exceeded.md`) | 130.5 s |
 | **After** | `SLOW_REACT_PM` | **HIT (`kafka_rebalance_timeout.md [Раздел: Symptoms] [+ Remediation]`)** | **36.5 s** (**3.6× faster**) |
 
+### Stratified `core20` Live E2E Run (`scripts/eval_e2e.py --subset core20`, local Ollama)
+
+16 of 20 cases completed before case #17 hit the `120.0 s` HTTP read timeout on local Ollama:
+
+| Route | Cases | Hit / Abstain | Mean Latency |
+|---|---:|---|---:|
+| **`FAST_JEV`** | **9** positives | **9/9 HIT (`1.000`)** | **0.56 s** (`0.0–1.6 s`) |
+| **`SLOW_REACT_PM`** | **6** positives + **1** OOD | **5/6 HIT (`0.833`)**, **1/1 OOD abstain (`1.000`)** | **86.5 s** (`42.4–120.3 s`) |
+| **Overall completed positives** | **15** | **`14/15` HIT (`0.933`)** | — |
+
+Per-case breakdown:
+
+| ID | Case | Route | `rel` | Matched Runbook | Latency |
+|---:|---|---|---|---:|---:|
+| 1 | PostgreSQL Connection Pool Exhaustion (EN) | `FAST_JEV` | `True` | `postgresql_pool_exhaustion.md` (HIT) | 1.3 s |
+| 8 | Consul Raft Leader Election Failed (EN) | `SLOW_REACT_PM` | `True` | `consul_raft_leader_election_failed.md` (HIT) | 42.4 s |
+| 15 | MongoDB Connection Spike (EN) | `FAST_JEV` | `True` | `mongodb_connection_spike.md` (HIT) | 0.6 s |
+| 22 | ZooKeeper Session Expired (EN) | `FAST_JEV` | `True` | `zookeeper_session_expired.md` (HIT) | 0.5 s |
+| 34 | PostgreSQL Deadlock Detected (Sibling) | `FAST_JEV` | `True` | `postgresql_deadlock_detected.md` (HIT) | 0.0 s |
+| 41 | Docker Port Already Allocated (Sibling) | `SLOW_REACT_PM` | `True` | `docker_port_already_allocated.md` (HIT) | 45.0 s |
+| 48 | SSH Remote Host Key Changed | `SLOW_REACT_PM` | `True` | `ssh_remote_host_key_changed.md` (HIT) | 120.3 s |
+| 55 | Kubernetes Cross-Namespace DNS Failure | `FAST_JEV` | `True` | `dns_kubernetes_cross_namespace_fqdn.md` (HIT) | 0.0 s |
+| 62 | Elasticsearch Yellow / Unassigned Shards | `FAST_JEV` | `True` | `elasticsearch_unassigned_shards.md` (HIT) | 1.0 s |
+| 69 | Kafka Broker May Not Be Available | `SLOW_REACT_PM` | `True` | `kafka_broker_not_available.md` (HIT) | 106.9 s |
+| 76 | kubectl Connection Refused localhost:8080 | `FAST_JEV` | `True` | `kubernetes_kubectl_localhost_8080_refused.md` (HIT) | 0.0 s |
+| 83 | MongoDB E11000 Duplicate Key Error | `FAST_JEV` | `True` | `mongodb_e11000_duplicate_key_null.md` (HIT) | 0.5 s |
+| 90 | Nginx 403 Forbidden Directory Index | `FAST_JEV` | `True` | `nginx_403_directory_index_forbidden.md` (HIT) | 1.6 s |
+| 97 | PostgreSQL Connection Refused / Stale PID | `SLOW_REACT_PM` | `True` | `elasticsearch_connection_refused_9200.md` (MISS) | 109.4 s |
+| 104 | RabbitMQ PRECONDITION_FAILED Queue Arg | `SLOW_REACT_PM` | `True` | `rabbitmq_precondition_failed_inequivalent_arg.md` (HIT) | 78.0 s |
+| 28 | Out-of-domain Office Printer (EN) | `SLOW_REACT_PM` | `False` | Abstained cleanly | 103.7 s |
+
+**Takeaway:** `FAST_JEV` delivered **9/9 hits at `0.56 s` mean latency (~154× faster than `SLOW_REACT_PM` at `86.5 s`)**, and the only completed miss (#97) was a `connection refused` sibling collision (`postgresql` vs `elasticsearch_connection_refused_9200.md`) on `SLOW_REACT_PM`. Case #17 hit Ollama's `120.0 s` read timeout (4 remaining negative/near-miss cases were not reached).
+
 ## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
 
 Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 runbooks (478 chunks), comparing hybrid RRF baseline vs RRF + CPU ONNX `TextCrossEncoder` (`Xenova/ms-marco-MiniLM-L-6-v2`):
