@@ -36,11 +36,13 @@ def compute_e2e_metrics(results: list[dict[str, Any]]) -> dict[str, float]:
     }
 
 
-def run_e2e_eval(cases_path: Path, limit: int | None = None) -> None:
+def run_e2e_eval(cases_path: Path, limit: int | None = None, ids: set[int] | None = None) -> None:
     """Execute AgentOrchestrator.analyze_incident across benchmark cases and print summary."""
     from src.agent.orchestrator import AgentOrchestrator
 
     cases = json.loads(cases_path.read_text(encoding="utf-8"))
+    if ids:
+        cases = [case for case in cases if int(case.get("id", -1)) in ids]
     if limit is not None and limit > 0:
         cases = cases[:limit]
 
@@ -54,6 +56,7 @@ def run_e2e_eval(cases_path: Path, limit: int | None = None) -> None:
         record = {
             "id": case["id"],
             "name": case["name"],
+            "execution_route": report.execution_route.value,
             "expected_source": case.get("expected_source"),
             "runbook_source": report.runbook_source,
             "runbook_relevant": report.runbook_relevant,
@@ -62,8 +65,8 @@ def run_e2e_eval(cases_path: Path, limit: int | None = None) -> None:
         }
         results.append(record)
         print(
-            f"[{case['id']:2d}] {case['name']:44s} | rel={report.runbook_relevant} "
-            f"| src={report.runbook_source} | {elapsed:.1f}s"
+            f"[{case['id']:2d}] {case['name']:44s} | route={report.execution_route.value} "
+            f"| rel={report.runbook_relevant} | src={report.runbook_source} | {elapsed:.1f}s"
         )
 
     metrics = compute_e2e_metrics(results)
@@ -73,12 +76,20 @@ def run_e2e_eval(cases_path: Path, limit: int | None = None) -> None:
     print(f"  Mean Latency:     {metrics['mean_latency_seconds']:.2f}s")
 
 
+def parse_ids_arg(raw_ids: str | None) -> set[int] | None:
+    """Parse comma-separated benchmark case IDs into a set of integers."""
+    if not raw_ids or not raw_ids.strip():
+        return None
+    return {int(token.strip()) for token in raw_ids.split(",") if token.strip()}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="End-to-end LLM evaluation for Incident Triage Agent")
     parser.add_argument("--cases", type=Path, default=PROJECT_ROOT / "data" / "benchmark_cases.json")
     parser.add_argument("--limit", type=int, default=None, help="Limit number of benchmark cases to execute")
+    parser.add_argument("--ids", type=str, default=None, help="Comma-separated benchmark case IDs to execute")
     args = parser.parse_args()
-    run_e2e_eval(cases_path=args.cases, limit=args.limit)
+    run_e2e_eval(cases_path=args.cases, limit=args.limit, ids=parse_ids_arg(args.ids))
 
 
 if __name__ == "__main__":

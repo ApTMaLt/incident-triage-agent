@@ -1,0 +1,116 @@
+"""Hermetic tests for SLOW_PATH candidate reuse, overwrite guardrail, and eval_e2e --ids parsing."""
+
+import json
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from scripts.eval_e2e import parse_ids_arg
+from src.agent.orchestrator import AgentOrchestrator
+from src.core.config import settings
+from src.jev.arbiter import JevModelArtifact, SREJevArbiter
+from src.jev.features import SCALAR_FEATURE_COUNT
+
+
+def test_parse_ids_arg() -> None:
+    """parse_ids_arg should parse comma-separated IDs cleanly."""
+    assert parse_ids_arg(None) is None
+    assert parse_ids_arg("") is None
+    assert parse_ids_arg("2, 18, 25") == {2, 18, 25}
+
+
+def test_slow_path_reuses_initial_candidate_and_blocks_unrelated_overwrite(tmp_path: Path, monkeypatch) -> None:
+    """SLOW_PATH must retain service-matched initial Kafka runbook against unrelated JVM follow-up query."""
+    monkeypatch.setattr(settings, "jev_enabled", True)
+    monkeypatch.setattr(settings, "jev_confidence_threshold", 0.99)
+
+    arbiter = SREJevArbiter(model_path=tmp_path / "missing.json")
+    arbiter.swap_model(
+        JevModelArtifact(
+            version="test-slow-8",
+            coef=[0.0] * SCALAR_FEATURE_COUNT,
+            intercept=0.0,
+            platt_a=1.0,
+            platt_b=0.0,
+            feature_dim=SCALAR_FEATURE_COUNT,
+        )
+    )
+
+    initial_kafka = {
+        "matches": [
+            {
+                "source_file": "kafka_consumer_rebalance.md",
+                "title": "Kafka Consumer Group Rebalance Timeout",
+                "formatted_source": "kafka_consumer_rebalance.md",
+                "runbook_content": "## Remediation\nIncrease max.poll.interval.ms",
+                "remediation_content": "## Remediation\nIncrease max.poll.interval.ms",
+                "rrf_score": 0.03,
+                "bm25_rank": 1,
+                "relevance_distance": 0.15,
+            }
+        ]
+    }
+    wrong_jvm = {
+        "matches": [
+            {
+                "source_file": "jvm_gc_overhead_limit_exceeded.md",
+                "title": "JVM GC Overhead Limit Exceeded",
+                "formatted_source": "jvm_gc_overhead_limit_exceeded.md",
+                "runbook_content": "## Remediation\nIncrease heap",
+                "remediation_content": "## Remediation\nIncrease heap",
+            }
+        ]
+    }
+
+    fake_llm = MagicMock()
+    fake_llm.chat.side_effect = [
+        {
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"function": {"name": "search_knowledge_base", "arguments": {"query": "timeout exception"}}}
+                ],
+            }
+        },
+        {
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"function": {"name": "check_service_health", "arguments": {"service_name": "kafka"}}}
+                ],
+            }
+        },
+        {
+            "message": {
+                "role": "assistant",
+                "content": json.dumps(
+                    {
+                        "service_name": "kafka",
+                        "error_signature": "CommitFailedException rebalance",
+                        "root_cause": "Consumer exceeded max.poll.interval.ms.",
+                        "severity": "HIGH",
+                        "remediation_steps": ["Increase max.poll.interval.ms"],
+                        "fix_commands": ["kafka-consumer-groups.sh --describe"],
+                        "runbook_relevant": True,
+                    }
+                ),
+            }
+        },
+    ]
+
+    orchestrator = AgentOrchestrator(arbiter=arbiter)
+    orchestrator.ollama_client = fake_llm
+    with (
+        patch("src.agent.orchestrator.search_knowledge_base", return_value=initial_kafka),
+        patch.object(orchestrator, "_execute_tool", side_effect=lambda name, _args: wrong_jvm if name == "search_knowledge_base" else {"status": "HEALTHY", "host": "127.0.0.1", "port": 9092}),
+    ):
+        report = orchestrator.analyze_incident(
+            "org.apache.kafka.clients.consumer.CommitFailedException: rebalance timeout",
+            service="kafka",
+        )
+
+    assert report.execution_route.value == "SLOW_REACT_PM"
+    assert report.runbook_source == "kafka_consumer_rebalance.md"
+    assert any("Pre-fetched RAG candidate reused" in step for step in report.agent_steps)
+    assert any("Guardrail: kept initial service-matched runbook" in step for step in report.agent_steps)

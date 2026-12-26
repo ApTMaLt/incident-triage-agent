@@ -75,14 +75,26 @@ class AgentOrchestrator:
         except (RuntimeError, ValueError, KeyError, OSError, TypeError) as exc:
             return {"error": f"Execution of '{tool_name}' failed: {exc!s}"}
 
+    @staticmethod
+    def _matches_service(match: dict[str, Any], service: str | None) -> bool:
+        """Return True if the hinted service name appears in the runbook source_file or title."""
+        if not service or not service.strip():
+            return False
+        token = service.strip().lower()
+        haystack = f"{match.get('source_file', '')} {match.get('title', '')}".lower()
+        return token in haystack
+
     def _run_tool_calling_loop(
         self,
         messages: list[dict[str, Any]],
         max_turns: int,
         agent_steps: list[str],
+        service: str | None = None,
+        initial_matched_runbook: str | None = None,
+        initial_service_match: bool = False,
     ) -> tuple[str | None, str | None, str | None]:
         """Execute iterative ReAct tool calling turns with Ollama."""
-        matched_runbook: str | None = None
+        matched_runbook: str | None = initial_matched_runbook
         service_health: str | None = None
         process_trace: str | None = None
         tool_cache: dict[tuple[str, str], dict[str, Any]] = {}
@@ -116,10 +128,17 @@ class AgentOrchestrator:
                 if func_name == "search_knowledge_base" and tool_result.get("matches"):
                     top = tool_result["matches"][0]
                     match_source = str(top.get("source_file") or "runbook.md")
-                    matched_runbook = str(
+                    candidate_source = str(
                         top.get("formatted_source")
                         or runbook_service.format_source(match_source, top.get("runbook_content", ""))
                     )
+                    if initial_service_match and initial_matched_runbook and not self._matches_service(top, service):
+                        agent_steps.append(
+                            f"Guardrail: kept initial service-matched runbook '{initial_matched_runbook}' "
+                            f"over unrelated query match '{match_source}'"
+                        )
+                    else:
+                        matched_runbook = candidate_source
                     for match_item in tool_result["matches"]:
                         match_item["runbook_content"] = truncate_runbook_context(
                             str(match_item.get("runbook_content", "")),
@@ -158,15 +177,15 @@ class AgentOrchestrator:
         sanitized_log: str,
         service: str | None,
         started_at: float,
-    ) -> tuple[IncidentReport | None, float]:
+    ) -> tuple[IncidentReport | None, float, list[dict[str, Any]]]:
         """Attempt System-1 SRE-Jev FAST_PATH routing before acquiring GPU semaphore."""
         if not settings.jev_enabled or self.arbiter.active_model is None:
-            return None, 0.0
+            return None, 0.0, []
         try:
             search_res = search_knowledge_base(query=sanitized_log[:800], n_results=2)
             matches = list(search_res.get("matches") or [])
             if not matches:
-                return None, 0.0
+                return None, 0.0, []
             if self.arbiter.active_model.feature_dim == SCALAR_FEATURE_COUNT:
                 embedding = np.zeros(0, dtype=np.float32)
             else:
@@ -176,7 +195,7 @@ class AgentOrchestrator:
             signals = extract_retrieval_signals(sanitized_log, matches, detected_service=service)
             decision = self.arbiter.route(embedding, signals)
             if decision.route != "FAST_PATH":
-                return None, decision.confidence
+                return None, decision.confidence, matches
             target_service = service or str(matches[0].get("source_file", "unknown")).split("_")[0]
             health_badge = None
             try:
@@ -192,10 +211,10 @@ class AgentOrchestrator:
                 processing_time_sec=elapsed,
                 service_health=health_badge,
             )
-            return report, decision.confidence
+            return report, decision.confidence, matches
         except (RuntimeError, ValueError, KeyError, OSError) as exc:
             logger.debug("SRE-Jev fast path skipped: %s", exc)
-            return None, 0.0
+            return None, 0.0, []
 
     def analyze_incident(
         self,
@@ -207,16 +226,44 @@ class AgentOrchestrator:
         started_at = time.perf_counter()
         turns_limit = max_turns or settings.max_react_turns
         sanitized_log = sanitize_log(raw_log)
-        fast_report, jev_confidence = self._try_fast_path(sanitized_log, service, started_at)
+        fast_report, jev_confidence, initial_matches = self._try_fast_path(sanitized_log, service, started_at)
         if fast_report is not None:
             metrics_registry.record_inference_duration(time.perf_counter() - started_at)
             return fast_report
 
         messages = prepare_initial_messages(sanitized_log, service, get_system_prompt())
         matched_runbook: str | None = None
+        initial_service_match = False
         service_health: str | None = None
         process_trace: str | None = None
         agent_steps: list[str] = []
+
+        if initial_matches:
+            top = initial_matches[0]
+            top_source = str(top.get("source_file") or "runbook.md")
+            matched_runbook = str(
+                top.get("formatted_source")
+                or runbook_service.format_source(top_source, top.get("runbook_content", ""))
+            )
+            initial_service_match = self._matches_service(top, service)
+            truncated = truncate_runbook_context(
+                str(top.get("runbook_content", "")),
+                remediation_content=str(top.get("remediation_content", "")),
+            )
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        f"Pre-fetched runbook candidate from raw log ({matched_runbook}):\n{truncated}\n"
+                        "Evaluate whether it matches the incident. Only call search_knowledge_base if you need "
+                        "a different runbook, and keep exact service name and error signature tokens."
+                    ),
+                }
+            )
+            agent_steps.append(
+                f"Pre-fetched RAG candidate reused on SLOW_PATH: {matched_runbook} "
+                f"(service_match={initial_service_match})"
+            )
 
         acquired = _inference_semaphore.acquire(timeout=settings.inference_queue_timeout_seconds)
         if not acquired:
@@ -227,7 +274,12 @@ class AgentOrchestrator:
         try:
             with log_stage_duration(logger, "react_loop"):
                 matched_runbook, service_health, process_trace = self._run_tool_calling_loop(
-                    messages, turns_limit, agent_steps
+                    messages,
+                    turns_limit,
+                    agent_steps,
+                    service=service,
+                    initial_matched_runbook=matched_runbook,
+                    initial_service_match=initial_service_match,
                 )
             with log_stage_duration(logger, "ensure_missing_context"):
                 matched_runbook, service_health = ensure_missing_context(

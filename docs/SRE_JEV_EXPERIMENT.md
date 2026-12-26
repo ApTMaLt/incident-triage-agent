@@ -74,6 +74,15 @@ First 4 completed benchmark cases (stopped after 240s wall-clock cap during case
 
 **Takeaway:** `FAST_JEV` cuts latency by ~**80–1300×** (`0.1–1.6 s` vs `130.5 s` on `SLOW_PATH`), while the full 110-case live LLM run remains a separate offline benchmark due to local Ollama throughput.
 
+### `SLOW_PATH` Fix Verification (`scripts/eval_e2e.py --ids 2`)
+
+Reusing `_try_fast_path`'s pre-fetched raw-log candidate on `SLOW_PATH`, tightening `prompts/system_prompt.txt`, and guarding against non-service-matching LLM follow-up queries overwriting a service-matched initial candidate produced:
+
+| Case #2 (`Kafka Consumer Group Rebalance Timeout`) | Route | Result | Latency |
+|---|---|---|---:|
+| Before (`ab7b9f9`) | `SLOW_REACT_PM` | MISS (`jvm_gc_overhead_limit_exceeded.md`) | 130.5 s |
+| **After** | `SLOW_REACT_PM` | **HIT (`kafka_rebalance_timeout.md [Раздел: Symptoms] [+ Remediation]`)** | **36.5 s** (**3.6× faster**) |
+
 ## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
 
 Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 runbooks (478 chunks), comparing hybrid RRF baseline vs RRF + CPU ONNX `TextCrossEncoder` (`Xenova/ms-marco-MiniLM-L-6-v2`):
