@@ -18,7 +18,7 @@ from src.bot.state import get_bot_orchestrator
 from src.core.exceptions import IncidentTriageError
 from src.core.observability import generate_request_id, request_id_var
 from src.core.storage import state_store
-from src.schemas.incident import IncidentReport
+from src.schemas.incident import IncidentReport, RiskLevel
 
 logger = logging.getLogger(__name__)
 
@@ -136,10 +136,15 @@ class IncidentBotService:
         try:
             report = await self.execute_analysis(raw_log, service)
             formatted_msg = format_incident_report(report)
+            review_commands = [
+                item.command
+                for item in report.evaluated_commands
+                if item.risk_level in (RiskLevel.NEEDS_APPROVAL, RiskLevel.DESTRUCTIVE_BLOCKED)
+            ] or list(report.dangerous_commands)
             keyboard = build_copy_keyboard(
                 message.message_id,
                 report.fix_commands,
-                dangerous_commands=report.dangerous_commands,
+                dangerous_commands=review_commands,
             )
 
             try:
@@ -149,7 +154,7 @@ class IncidentBotService:
 
             sent_msg = await self.send_safe_report(message, formatted_msg, keyboard)
             self.cache_commands(sent_msg.message_id, report.fix_commands)
-            self.cache_dangerous_commands(sent_msg.message_id, report.dangerous_commands)
+            self.cache_dangerous_commands(sent_msg.message_id, review_commands)
         except (IncidentTriageError, RuntimeError, ValueError, KeyError, OSError, TelegramAPIError):
             logger.exception("Error processing user log")
             await message.answer("❌ Не удалось обработать инцидент. Попробуйте позже или проверьте /health.")

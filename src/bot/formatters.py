@@ -3,7 +3,7 @@
 import html
 import re
 
-from src.schemas.incident import IncidentReport
+from src.schemas.incident import IncidentReport, RiskLevel
 
 
 class ReportFormatter:
@@ -14,6 +14,12 @@ class ReportFormatter:
         "HIGH": "🟠 ВЫСОКИЙ (HIGH)",
         "MEDIUM": "🟡 СРЕДНИЙ (MEDIUM)",
         "LOW": "🟢 НИЗКИЙ (LOW)",
+    }
+
+    RISK_BADGES: dict[RiskLevel, str] = {
+        RiskLevel.SAFE_READONLY: "🟢 SAFE",
+        RiskLevel.NEEDS_APPROVAL: "🟡 APPROVAL",
+        RiskLevel.DESTRUCTIVE_BLOCKED: "🔴 BLOCKED",
     }
 
     def format(self, report: IncidentReport) -> str:
@@ -53,13 +59,22 @@ class ReportFormatter:
                 lines.append(f"<b>{step_index}.</b> {html.escape(clean_step)}")
             lines.append("")
 
+        if report.process_mining_insight:
+            lines.append(f"🕸️ <b>Process Mining (DFG / зависимости):</b>\n<code>{html.escape(report.process_mining_insight)}</code>\n")
+
         if report.agent_steps:
             lines.append("🧠 <b>Шаги и инструменты агента (ReAct):</b>")
             for step in report.agent_steps:
                 lines.append(f"• <code>{html.escape(step)}</code>")
             lines.append("")
 
-        if report.dangerous_commands:
+        if report.evaluated_commands:
+            lines.append("🛡️ <b>Оценка безопасности команд (Safety Net):</b>")
+            for item in report.evaluated_commands:
+                badge = self.RISK_BADGES.get(item.risk_level, item.risk_level.value)
+                lines.append(f"• {badge}: <code>{html.escape(item.command)}</code>")
+            lines.append("")
+        elif report.dangerous_commands:
             lines.append("⚠️ <b>ВНИМАНИЕ: Обнаружены потенциально опасные команды! Проверьте перед запуском:</b>")
             for cmd in report.dangerous_commands:
                 lines.append(f"• <code>{html.escape(cmd)}</code>")

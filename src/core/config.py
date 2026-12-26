@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 1_048_576
     alert_dedup_ttl_seconds: float = 300.0
     state_db_path: str = str(PROJECT_ROOT / "data" / "state.db")
+    event_logs_path: str = str(PROJECT_ROOT / "data" / "event_logs" / "historical_traces.csv")
 
     # API CORS Origins & Bot HTTP Client Target
     api_base_url: str = ""

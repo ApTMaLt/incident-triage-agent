@@ -22,6 +22,7 @@ from src.agent.report_builder import finalize_report
 from src.agent.tool_parser import extract_tool_calls, normalize_tool_arguments
 from src.agent.tools import (
     check_service_health,
+    discover_process_trace,
     parse_log_stacktrace,
     search_knowledge_base,
 )
@@ -54,6 +55,7 @@ class AgentOrchestrator:
             "search_knowledge_base": search_knowledge_base,
             "parse_log_stacktrace": parse_log_stacktrace,
             "check_service_health": check_service_health,
+            "discover_process_trace": discover_process_trace,
         }
 
     def _execute_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -72,10 +74,11 @@ class AgentOrchestrator:
         messages: list[dict[str, Any]],
         max_turns: int,
         agent_steps: list[str],
-    ) -> tuple[str | None, str | None]:
+    ) -> tuple[str | None, str | None, str | None]:
         """Execute iterative ReAct tool calling turns with Ollama."""
         matched_runbook: str | None = None
         service_health: str | None = None
+        process_trace: str | None = None
         tool_cache: dict[tuple[str, str], dict[str, Any]] = {}
 
         for turn in range(1, max_turns + 1):
@@ -118,6 +121,8 @@ class AgentOrchestrator:
                         )
                 elif func_name == "check_service_health" and "status" in tool_result:
                     service_health = format_socket_badge(tool_result)
+                elif func_name == "discover_process_trace" and tool_result.get("summary"):
+                    process_trace = str(tool_result["summary"])
 
                 messages.append(
                     {
@@ -127,10 +132,10 @@ class AgentOrchestrator:
                     }
                 )
 
-            if matched_runbook and service_health:
+            if (matched_runbook or process_trace) and service_health:
                 break
 
-        return matched_runbook, service_health
+        return matched_runbook, service_health, process_trace
 
     def _request_structured_report(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         """Request constrained JSON report output using IncidentReport schema."""
@@ -154,6 +159,7 @@ class AgentOrchestrator:
         messages = prepare_initial_messages(sanitized_log, service, get_system_prompt())
         matched_runbook: str | None = None
         service_health: str | None = None
+        process_trace: str | None = None
         agent_steps: list[str] = []
 
         acquired = _inference_semaphore.acquire(timeout=settings.inference_queue_timeout_seconds)
@@ -165,14 +171,22 @@ class AgentOrchestrator:
         started_at = time.perf_counter()
         try:
             with log_stage_duration(logger, "react_loop"):
-                matched_runbook, service_health = self._run_tool_calling_loop(messages, turns_limit, agent_steps)
+                matched_runbook, service_health, process_trace = self._run_tool_calling_loop(
+                    messages, turns_limit, agent_steps
+                )
             with log_stage_duration(logger, "ensure_missing_context"):
                 matched_runbook, service_health = ensure_missing_context(
                     messages, sanitized_log, service, matched_runbook, service_health, agent_steps
                 )
             with log_stage_duration(logger, "structured_report"):
                 report_data = self._request_structured_report(messages)
-            return finalize_report(report_data, matched_runbook, service_health, agent_steps)
+            return finalize_report(
+                report_data,
+                matched_runbook,
+                service_health,
+                agent_steps,
+                process_mining_insight=process_trace,
+            )
         except (RuntimeError, ValueError, KeyError, json.JSONDecodeError, OSError, TimeoutError) as exc:
             logger.error("LLM ReAct orchestration failed: %s", exc)
             raise ModelInferenceError(

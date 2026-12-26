@@ -169,7 +169,12 @@ def test_mcp_server_initialize_list_call_and_unknown_tool():
     list_reply = server.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
     assert list_reply is not None
     tool_names = {tool["name"] for tool in list_reply["result"]["tools"]}
-    assert tool_names == {"search_knowledge_base", "check_service_health", "parse_log_stacktrace"}
+    assert tool_names == {
+        "search_knowledge_base",
+        "check_service_health",
+        "parse_log_stacktrace",
+        "discover_process_trace",
+    }
 
     call_reply = server.handle_request(
         {

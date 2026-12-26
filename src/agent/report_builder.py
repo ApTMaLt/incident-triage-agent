@@ -5,7 +5,7 @@ from typing import Any
 
 from src.agent.command_guardrail import command_guardrail
 from src.core.metrics import metrics_registry
-from src.schemas.incident import IncidentReport, SeverityLevel
+from src.schemas.incident import IncidentReport, RiskLevel, SeverityLevel
 
 
 class ReportBuilder:
@@ -54,6 +54,7 @@ class ReportBuilder:
         matched_runbook_source: str | None,
         service_health_str: str | None,
         agent_steps: list[str] | None = None,
+        process_mining_insight: str | None = None,
     ) -> IncidentReport:
         """Validate and enrich report dictionary into IncidentReport object."""
         report_data["severity"] = self.resolve_severity(report_data.get("severity", "HIGH"))
@@ -73,14 +74,21 @@ class ReportBuilder:
 
         if service_health_str:
             report_data["service_health"] = service_health_str
+        if process_mining_insight:
+            report_data["process_mining_insight"] = process_mining_insight
 
         cleaned_commands = self._clean_code_artifacts(list(report_data.get("fix_commands") or []))
-        dangerous = command_guardrail.find_dangerous(cleaned_commands)
+        evaluated = command_guardrail.classify_commands(cleaned_commands)
+        dangerous = [item.command for item in evaluated if item.risk_level == RiskLevel.DESTRUCTIVE_BLOCKED]
+        approval_count = sum(1 for item in evaluated if item.risk_level == RiskLevel.NEEDS_APPROVAL)
         report_data["fix_commands"] = cleaned_commands
+        report_data["evaluated_commands"] = [item.model_dump() for item in evaluated]
         report_data["dangerous_commands"] = dangerous
         if dangerous:
             metrics_registry.record_dangerous_commands(len(dangerous))
-            steps.append(f"Guardrail: обнаружены потенциально опасные команды ({len(dangerous)})")
+            steps.append(f"Guardrail: заблокированы опасные команды ({len(dangerous)})")
+        if approval_count:
+            steps.append(f"Guardrail: команды требуют подтверждения ({approval_count})")
         report_data["remediation_steps"] = self._clean_code_artifacts(self.resolve_remediation_steps(report_data))
         report_data["agent_steps"] = steps
         return IncidentReport.model_validate(report_data)

@@ -26,6 +26,7 @@
       "ports": [9092, 29092],
       "env_port_var": "KAFKA_PORT",
       "env_host_var": "KAFKA_HOST",
+      "depends_on": ["zookeeper"],
       "diagnostics": {
         "status": "DEGRADED",
         "consumer_group_state": "PreparingRebalance",
@@ -56,6 +57,7 @@
       "ports": [80, 443, 8080],
       "env_port_var": "NGINX_PORT",
       "env_host_var": "NGINX_HOST",
+      "depends_on": ["keycloak", "redis"],
       "diagnostics": {
         "status": "DEGRADED",
         "upstream_status": "502 Bad Gateway",
@@ -97,6 +99,7 @@
       "default_host": "127.0.0.1",
       "ports": [8123, 9000],
       "env_port_var": "CLICKHOUSE_PORT",
+      "depends_on": ["zookeeper"],
       "diagnostics": {
         "status": "DEGRADED",
         "message": "Read-only replica: ZooKeeper metadata sync timeout"
@@ -133,6 +136,7 @@
       "default_host": "127.0.0.1",
       "ports": [8080, 8443],
       "env_port_var": "KEYCLOAK_PORT",
+      "depends_on": ["postgresql"],
       "diagnostics": {
         "status": "DEGRADED",
         "message": "OIDC discovery failed: stale JWKS public key cache"
@@ -144,6 +148,7 @@
       "default_host": "127.0.0.1",
       "ports": [8200],
       "env_port_var": "VAULT_PORT",
+      "depends_on": ["consul"],
       "diagnostics": {
         "status": "DEGRADED",
         "message": "Vault is sealed: encrypted storage unseal keys required"

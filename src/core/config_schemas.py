@@ -17,6 +17,7 @@ class ServiceEntryConfig(BaseModel):
     ports: list[int] = Field(default_factory=list)
     env_port_var: str | None = None
     env_host_var: str | None = None
+    depends_on: list[str] = Field(default_factory=list)
     diagnostics: dict[str, Any] = Field(default_factory=dict)
 
 

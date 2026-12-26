@@ -8,6 +8,7 @@ from typing import Any
 from src.agent.prompts import get_tool_definitions
 from src.agent.tools import (
     check_service_health,
+    discover_process_trace,
     parse_log_stacktrace,
     search_knowledge_base,
 )
@@ -28,6 +29,7 @@ class IncidentMCPServer:
             "search_knowledge_base": search_knowledge_base,
             "check_service_health": check_service_health,
             "parse_log_stacktrace": parse_log_stacktrace,
+            "discover_process_trace": discover_process_trace,
         }
 
     @staticmethod

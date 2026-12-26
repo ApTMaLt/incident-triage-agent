@@ -53,5 +53,26 @@
         "required": ["service_name"]
       }
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "discover_process_trace",
+      "description": "Извлекает граф зависимостей сервисов (depends_on) и исторические трассы восстановления (Process Mining DFG) для каскадных сбоев или ошибок без готового регламента.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Имя целевого сервиса (например: nginx, kafka, clickhouse, vault)"
+          },
+          "error_symptom": {
+            "type": "string",
+            "description": "Краткий симптом или код ошибки (опционально)"
+          }
+        },
+        "required": ["service_name"]
+      }
+    }
   }
 ]
