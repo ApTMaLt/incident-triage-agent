@@ -2,6 +2,7 @@
 
 import csv
 import json
+import threading
 from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,11 @@ class ProcessMiner:
         self._event_logs_path = Path(event_logs_path) if event_logs_path is not None else None
         self._services_config_path = Path(services_config_path) if services_config_path is not None else None
         self._min_edge_count = max(1, min_edge_count)
+        self._cache_lock = threading.Lock()
+        self._graph_cache_key: tuple[Path, int] | None = None
+        self._graph_cache: nx.DiGraph | None = None
+        self._cases_cache_key: tuple[Path, int] | None = None
+        self._cases_cache: dict[str, list[dict[str, str]]] | None = None
 
     def _effective_logs_path(self) -> Path:
         return self._event_logs_path if self._event_logs_path is not None else Path(settings.event_logs_path)
@@ -36,17 +42,25 @@ class ProcessMiner:
         )
 
     def build_topology_graph(self) -> nx.DiGraph:
-        """Build directed service dependency graph (service -> dependency) from services.json."""
-        graph = nx.DiGraph()
+        """Build directed service dependency graph (service -> dependency) cached by st_mtime_ns."""
         config_path = self._effective_services_path()
         if not config_path.exists():
-            return graph
+            return nx.DiGraph()
+        cache_key = (config_path, config_path.stat().st_mtime_ns)
+        with self._cache_lock:
+            if self._graph_cache is not None and self._graph_cache_key == cache_key:
+                return self._graph_cache
+
+        graph = nx.DiGraph()
         raw = json.loads(config_path.read_text(encoding="utf-8"))
         validated = ServicesConfig.model_validate(raw)
         for service_key, entry in validated.services.items():
             graph.add_node(service_key)
             for dependency in entry.depends_on:
                 graph.add_edge(service_key, dependency)
+        with self._cache_lock:
+            self._graph_cache_key = cache_key
+            self._graph_cache = graph
         return graph
 
     def get_upstream_dependencies(self, service_name: str) -> list[str]:
@@ -71,6 +85,11 @@ class ProcessMiner:
         logs_path = self._effective_logs_path()
         if not logs_path.exists():
             return {}
+        cache_key = (logs_path, logs_path.stat().st_mtime_ns)
+        with self._cache_lock:
+            if self._cases_cache is not None and self._cases_cache_key == cache_key:
+                return self._cases_cache
+
         cases: dict[str, list[dict[str, str]]] = defaultdict(list)
         with logs_path.open("r", encoding="utf-8", newline="") as handle:
             reader = csv.DictReader(handle)
@@ -88,7 +107,11 @@ class ProcessMiner:
                 )
         for events in cases.values():
             events.sort(key=lambda item: item["timestamp"])
-        return cases
+        loaded = dict(cases)
+        with self._cache_lock:
+            self._cases_cache_key = cache_key
+            self._cases_cache = loaded
+        return loaded
 
     def discover(self, service_name: str, error_symptom: str = "") -> dict[str, Any]:
         """Build filtered DFG summary for cascading failures and historical recovery steps."""

@@ -1,5 +1,6 @@
 """Apples-to-apples feature & model ablation for SRE-Jev evaluated strictly on held-out benchmark_cases.json."""
 
+import argparse
 import json
 import math
 from pathlib import Path
@@ -78,23 +79,55 @@ def _eval_probs(
     return accuracy, fast_rate, fast_err, brier
 
 
+def load_feedback_records(feedback_path: Path) -> list[dict]:
+    """Load operator feedback JSONL records with sample_weight=2.0, skipping malformed lines."""
+    if not feedback_path.exists():
+        return []
+    records: list[dict] = []
+    for raw_line in feedback_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        query = str(item.get("cleaned_log") or "").strip()
+        if not query or "helpful" not in item:
+            continue
+        records.append(
+            {
+                "log": query,
+                "service": item.get("service_name"),
+                "label": 1 if bool(item.get("helpful")) else 0,
+                "sample_weight": float(item.get("sample_weight") or 2.0),
+                "kind": "human_feedback",
+                "name": f"feedback:{str(item.get('service_name') or 'unknown')}",
+            }
+        )
+    return records
+
+
 def _fit_calibrated_lr(
     x_train: np.ndarray,
     y_train: np.ndarray,
     x_val: np.ndarray,
+    sample_weights: np.ndarray | None = None,
 ) -> tuple[np.ndarray, LogisticRegression, float, float]:
     base_clf = LogisticRegression(class_weight="balanced", max_iter=1000)
-    base_clf.fit(x_train, y_train)
+    base_clf.fit(x_train, y_train, sample_weight=sample_weights)
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    fit_params = {"sample_weight": sample_weights} if sample_weights is not None else None
     oof_logits = cross_val_predict(
         LogisticRegression(class_weight="balanced", max_iter=1000),
         x_train,
         y_train,
         cv=cv,
         method="decision_function",
+        params=fit_params,
     )
     cal = LogisticRegression(max_iter=500)
-    cal.fit(oof_logits.reshape(-1, 1), y_train)
+    cal.fit(oof_logits.reshape(-1, 1), y_train, sample_weight=sample_weights)
     platt_a = float(cal.coef_[0][0])
     platt_b = float(cal.intercept_[0])
     val_logits = base_clf.decision_function(x_val)
@@ -104,9 +137,23 @@ def _fit_calibrated_lr(
 
 def main() -> None:
     """Run ablation comparing 8 scalar signals vs 392 features vs HGB on untouched benchmark_cases.json."""
+    parser = argparse.ArgumentParser(description="SRE-Jev feature & model ablation")
+    parser.add_argument(
+        "--with-feedback",
+        action="store_true",
+        help="Merge operator feedback JSONL records (sample_weight=2.0) into the training pool.",
+    )
+    args = parser.parse_args()
+
     pool_path = Path(settings.project_root) / "data" / "external" / "jev_training_pool.jsonl"
     bench_path = Path(settings.project_root) / "data" / "benchmark_cases.json"
     train_records = [json.loads(line) for line in pool_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if args.with_feedback:
+        feedback_records = load_feedback_records(Path(settings.jev_feedback_path))
+        print(f"Loaded {len(feedback_records)} human feedback records (sample_weight=2.0)")
+        train_records.extend(feedback_records)
+    sample_weights = np.asarray([float(rec.get("sample_weight") or 1.0) for rec in train_records], dtype=np.float32)
+
     val_records = json.loads(bench_path.read_text(encoding="utf-8"))
     for row in val_records:
         row["label"] = 1 if row.get("expected_source") else 0
@@ -128,10 +175,14 @@ def main() -> None:
 
     threshold = settings.jev_confidence_threshold
 
-    probs_a, clf_a, platt_a_s, platt_b_s = _fit_calibrated_lr(x_train_scalars, y_train, x_val_scalars)
+    probs_a, clf_a, platt_a_s, platt_b_s = _fit_calibrated_lr(
+        x_train_scalars, y_train, x_val_scalars, sample_weights=sample_weights
+    )
     _eval_probs("Model A: 8 scalar RRF/BM25/dense/service (balanced LR + Platt)", probs_a, y_val, val_names, threshold)
 
-    probs_b, clf_b, platt_a_f, platt_b_f = _fit_calibrated_lr(x_train_full, y_train, x_val_full)
+    probs_b, clf_b, platt_a_f, platt_b_f = _fit_calibrated_lr(
+        x_train_full, y_train, x_val_full, sample_weights=sample_weights
+    )
     _eval_probs("Model B: 392 full features (embedding + 8 scalars, balanced LR + Platt)", probs_b, y_val, val_names, threshold)
 
     hgb = HistGradientBoostingClassifier(max_depth=4, max_iter=150, random_state=42)

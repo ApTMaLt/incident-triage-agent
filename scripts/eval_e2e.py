@@ -36,15 +36,39 @@ def compute_e2e_metrics(results: list[dict[str, Any]]) -> dict[str, float]:
     }
 
 
-def run_e2e_eval(cases_path: Path, limit: int | None = None, ids: set[int] | None = None) -> None:
+def select_cases(
+    cases: list[dict[str, Any]],
+    subset: str | None = None,
+    limit: int | None = None,
+    ids: set[int] | None = None,
+) -> list[dict[str, Any]]:
+    """Select benchmark cases by IDs, named stratified subset ('core20'), or leading limit."""
+    selected = cases
+    if ids:
+        selected = [case for case in selected if int(case.get("id", -1)) in ids]
+    elif subset == "core20":
+        negatives = [case for case in selected if not case.get("expected_source")]
+        positives = [case for case in selected if case.get("expected_source")]
+        target_pos = max(0, 20 - len(negatives))
+        step = max(1, len(positives) // target_pos) if target_pos else 1
+        sampled_pos = positives[::step][:target_pos]
+        selected = sampled_pos + negatives
+    if limit is not None and limit > 0:
+        selected = selected[:limit]
+    return selected
+
+
+def run_e2e_eval(
+    cases_path: Path,
+    limit: int | None = None,
+    ids: set[int] | None = None,
+    subset: str | None = None,
+) -> None:
     """Execute AgentOrchestrator.analyze_incident across benchmark cases and print summary."""
     from src.agent.orchestrator import AgentOrchestrator
 
-    cases = json.loads(cases_path.read_text(encoding="utf-8"))
-    if ids:
-        cases = [case for case in cases if int(case.get("id", -1)) in ids]
-    if limit is not None and limit > 0:
-        cases = cases[:limit]
+    raw_cases = json.loads(cases_path.read_text(encoding="utf-8"))
+    cases = select_cases(raw_cases, subset=subset, limit=limit, ids=ids)
 
     orchestrator = AgentOrchestrator()
     results: list[dict[str, Any]] = []
@@ -88,8 +112,9 @@ def main() -> None:
     parser.add_argument("--cases", type=Path, default=PROJECT_ROOT / "data" / "benchmark_cases.json")
     parser.add_argument("--limit", type=int, default=None, help="Limit number of benchmark cases to execute")
     parser.add_argument("--ids", type=str, default=None, help="Comma-separated benchmark case IDs to execute")
+    parser.add_argument("--subset", choices=["core20"], default=None, help="Named stratified evaluation subset")
     args = parser.parse_args()
-    run_e2e_eval(cases_path=args.cases, limit=args.limit, ids=parse_ids_arg(args.ids))
+    run_e2e_eval(cases_path=args.cases, limit=args.limit, ids=parse_ids_arg(args.ids), subset=args.subset)
 
 
 if __name__ == "__main__":

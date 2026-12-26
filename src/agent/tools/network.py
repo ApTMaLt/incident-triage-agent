@@ -23,20 +23,18 @@ class NetworkDiagnostics:
 
         for target_port in ports_to_check:
             try:
-                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-                    sock.settimeout(self.timeout)
-                    if sock.connect_ex((target_host, target_port)) == 0:
-                        return {
-                            "service_name": service_name,
-                            "status": ServiceStatus.HEALTHY.value,
-                            "host": target_host,
-                            "port": target_port,
-                            "socket_state": "OPEN (Connected)",
-                            "message": (
-                                f"TCP port {target_port} on {target_host} is actively accepting "
-                                "connections (verified via live socket handshake)"
-                            ),
-                        }
+                with socket.create_connection((target_host, target_port), timeout=self.timeout):
+                    return {
+                        "service_name": service_name,
+                        "status": ServiceStatus.HEALTHY.value,
+                        "host": target_host,
+                        "port": target_port,
+                        "socket_state": "OPEN (Connected)",
+                        "message": (
+                            f"TCP port {target_port} on {target_host} is actively accepting "
+                            "connections (verified via live socket handshake)"
+                        ),
+                    }
             except OSError:
                 continue
 
