@@ -155,6 +155,28 @@ def _triage_alert_sync(
         )
 
 
+def process_one_queued_alert(orchestrator: AgentOrchestrator, store: SQLiteStateStore) -> bool:
+    """Claim and process a single pending alert_queue item (returns False when queue is empty)."""
+    job = store.claim_next_pending_alert()
+    if job is None:
+        return False
+    outcome = _triage_alert_sync(
+        job["fingerprint"],
+        job["alertname"],
+        job["raw_log"],
+        job["service_hint"],
+        orchestrator,
+        store,
+    )
+    if outcome.status == "analyzed":
+        store.mark_alert_done(job["id"])
+    elif outcome.status == "busy":
+        store.requeue_alert_for_retry(job["id"], outcome.message or "busy")
+    else:
+        store.mark_alert_failed(job["id"], outcome.message or outcome.status)
+    return True
+
+
 def _drain_queued_alert(
     job_id: int,
     fingerprint: str,
@@ -164,12 +186,9 @@ def _drain_queued_alert(
     orchestrator: AgentOrchestrator,
     store: SQLiteStateStore,
 ) -> None:
-    """Process a persisted alert_queue item and record terminal status in SQLite."""
-    outcome = _triage_alert_sync(fingerprint, alertname, raw_log, service_hint, orchestrator, store)
-    if outcome.status == "analyzed":
-        store.mark_alert_done(job_id)
-    else:
-        store.mark_alert_failed(job_id, outcome.message or outcome.status)
+    """Backward-compatible helper delegating to the SQLite queue processor."""
+    del job_id, fingerprint, alertname, raw_log, service_hint
+    process_one_queued_alert(orchestrator, store)
 
 
 @router.get(

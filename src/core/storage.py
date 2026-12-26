@@ -67,10 +67,16 @@ class SQLiteStateStore:
                     raw_log TEXT NOT NULL,
                     service_hint TEXT,
                     status TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
                     error_message TEXT NOT NULL DEFAULT ''
                 );
                 """
             )
+            existing_cols = {
+                str(col["name"]) for col in conn.execute("PRAGMA table_info(alert_queue)").fetchall()
+            }
+            if "attempts" not in existing_cols:
+                conn.execute("ALTER TABLE alert_queue ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
             conn.commit()
             self._conn = conn
             self._initialized_path = self._db_path
@@ -248,7 +254,7 @@ class SQLiteStateStore:
             conn = self._get_connection()
             row = conn.execute(
                 """
-                SELECT id, fingerprint, alertname, raw_log, service_hint
+                SELECT id, fingerprint, alertname, raw_log, service_hint, attempts
                 FROM alert_queue
                 WHERE status = 'pending'
                 ORDER BY id ASC
@@ -257,9 +263,10 @@ class SQLiteStateStore:
             ).fetchone()
             if row is None:
                 return None
+            new_attempts = int(row["attempts"] or 0) + 1
             conn.execute(
-                "UPDATE alert_queue SET status = 'processing', updated_at = ? WHERE id = ?",
-                (now_iso, int(row["id"])),
+                "UPDATE alert_queue SET status = 'processing', attempts = ?, updated_at = ? WHERE id = ?",
+                (new_attempts, now_iso, int(row["id"])),
             )
             conn.commit()
             return {
@@ -268,7 +275,23 @@ class SQLiteStateStore:
                 "alertname": str(row["alertname"]),
                 "raw_log": str(row["raw_log"]),
                 "service_hint": row["service_hint"],
+                "attempts": new_attempts,
             }
+
+    def requeue_alert_for_retry(self, job_id: int, error_message: str, max_attempts: int = 3) -> str:
+        """Return a busy/transient job to pending if attempts < max_attempts, else mark failed."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            conn = self._get_connection()
+            row = conn.execute("SELECT attempts FROM alert_queue WHERE id = ?", (job_id,)).fetchone()
+            attempts = int(row["attempts"] or 0) if row is not None else max_attempts
+            new_status = "pending" if attempts < max_attempts else "failed"
+            conn.execute(
+                "UPDATE alert_queue SET status = ?, updated_at = ?, error_message = ? WHERE id = ?",
+                (new_status, now_iso, error_message[:300], job_id),
+            )
+            conn.commit()
+            return new_status
 
     def mark_alert_done(self, job_id: int) -> None:
         """Mark an alert_queue row as completed."""

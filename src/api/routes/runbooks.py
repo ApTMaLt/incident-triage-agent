@@ -98,6 +98,32 @@ def create_new_runbook(
         ) from exc
 
 
+@router.get(
+    "/api/v1/runbooks/drafts",
+    summary="List unverified draft runbooks awaiting human review",
+    dependencies=[Depends(verify_api_key)],
+)
+def list_draft_runbooks() -> dict[str, Any]:
+    """Return draft runbooks from data/runbooks_drafts/ with preview text for review before promote."""
+    from pathlib import Path
+
+    from src.core.config import settings
+
+    drafts_dir = Path(settings.runbooks_drafts_dir)
+    if not drafts_dir.exists():
+        return {"total": 0, "drafts": []}
+    drafts: list[dict[str, str]] = []
+    for path in sorted(drafts_dir.glob("*.md")):
+        content = path.read_text(encoding="utf-8", errors="ignore")
+        drafts.append(
+            {
+                "filename": path.name,
+                "preview": content[:800],
+            }
+        )
+    return {"total": len(drafts), "drafts": drafts}
+
+
 @router.post(
     "/api/v1/runbooks/drafts/{filename}/promote",
     response_model=RunbookCreateResponse,

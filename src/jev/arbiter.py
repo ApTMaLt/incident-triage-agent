@@ -211,6 +211,7 @@ class SREJevArbiter:
         confidence: float,
         processing_time_sec: float,
         service_health: str | None = None,
+        raw_log: str = "",
     ) -> IncidentReport:
         """Build a validated IncidentReport directly from a matched runbook without GPU LLM inference."""
         content = str(top_match.get("runbook_content") or "")
@@ -219,7 +220,7 @@ class SREJevArbiter:
         steps = [match.strip() for match in _STEP_RE.findall(remediation_text)[:6]]
         source = str(top_match.get("formatted_source") or top_match.get("source_file") or "runbook.md")
         title = str(top_match.get("title") or source)
-        severity = SREJevArbiter._infer_severity(error_signature)
+        severity = SREJevArbiter._infer_severity(raw_log or error_signature)
 
         report_data: dict[str, Any] = {
             "service_name": service_name or "unknown",

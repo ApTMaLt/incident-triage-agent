@@ -26,16 +26,71 @@ class PromptLoader:
 
     @staticmethod
     def load_tool_definitions() -> list[dict[str, Any]]:
-        """Load tool calling schema from external JSON file."""
+        """Load tool calling schema from external JSON file plus configured read-only infra connectors."""
         path = settings.tool_definitions_path
+        tools: list[dict[str, Any]] = []
         if not path.exists():
             logger.warning("Tool definitions file not found at %s", path)
-            return []
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            logger.error("Failed to parse tool definitions: %s", exc)
-            return []
+        else:
+            try:
+                tools = list(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, json.JSONDecodeError) as exc:
+                logger.error("Failed to parse tool definitions: %s", exc)
+
+        if settings.prometheus_url.strip():
+            tools.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "query_prometheus",
+                        "description": "Execute a read-only instant PromQL query against live Prometheus metrics.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"promql": {"type": "string", "description": "PromQL expression"}},
+                            "required": ["promql"],
+                        },
+                    },
+                }
+            )
+        if settings.loki_url.strip():
+            tools.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "query_loki_logs",
+                        "description": "Query recent read-only LogQL logs from Loki (secrets redacted).",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "logql": {"type": "string", "description": "LogQL selector/query"},
+                                "limit": {"type": "integer", "default": 20},
+                                "lookback_minutes": {"type": "integer", "default": 15},
+                            },
+                            "required": ["logql"],
+                        },
+                    },
+                }
+            )
+        if settings.k8s_api_url.strip():
+            tools.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "k8s_inspect_pod",
+                        "description": "Inspect Kubernetes pod status, warning events, and sanitized tail logs.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "namespace": {"type": "string"},
+                                "pod_name": {"type": "string"},
+                                "tail_lines": {"type": "integer", "default": 30},
+                            },
+                            "required": ["namespace", "pod_name"],
+                        },
+                    },
+                }
+            )
+        return tools
 
     @staticmethod
     def load_report_prompt() -> str:

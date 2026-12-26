@@ -28,6 +28,7 @@ from src.agent.tools import (
     parse_log_stacktrace,
     search_knowledge_base,
 )
+from src.connectors import k8s_inspect_pod, query_loki_logs, query_prometheus
 from src.core.config import settings
 from src.core.exceptions import ModelBusyError, ModelInferenceError
 from src.core.metrics import metrics_registry
@@ -62,6 +63,9 @@ class AgentOrchestrator:
             "parse_log_stacktrace": parse_log_stacktrace,
             "check_service_health": check_service_health,
             "discover_process_trace": discover_process_trace,
+            "query_prometheus": query_prometheus,
+            "query_loki_logs": query_loki_logs,
+            "k8s_inspect_pod": k8s_inspect_pod,
         }
 
     def _execute_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -210,6 +214,7 @@ class AgentOrchestrator:
                 confidence=decision.confidence,
                 processing_time_sec=elapsed,
                 service_health=health_badge,
+                raw_log=sanitized_log[:2000],
             )
             return report, decision.confidence, matches
         except (RuntimeError, ValueError, KeyError, OSError) as exc:

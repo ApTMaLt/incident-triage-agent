@@ -1,5 +1,6 @@
 """Read-only Kubernetes REST API connector for pod status, warning events, and tail logs."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,8 @@ _IN_CLUSTER_TOKEN_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/tok
 _IN_CLUSTER_CA_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
 _MAX_LOG_LINES = 50
 _MAX_EVENTS = 10
+_NAMESPACE_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+_POD_NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")
 
 
 class K8sReadOnlyClient:
@@ -47,6 +50,17 @@ class K8sReadOnlyClient:
         tail_lines: int = 30,
     ) -> dict[str, Any]:
         """Inspect pod phase, waiting reasons, warning events, and sanitized tail logs."""
+        if (
+            not _NAMESPACE_RE.match(namespace)
+            or not _POD_NAME_RE.match(pod_name)
+            or ".." in pod_name
+        ):
+            return {
+                "status": "error",
+                "connector": "kubernetes",
+                "error": "InvalidIdentifier",
+            }
+
         api_url, token, verify = self._effective_config()
         if not api_url:
             return {"status": "not_configured", "connector": "kubernetes"}

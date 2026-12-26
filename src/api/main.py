@@ -1,6 +1,7 @@
 """FastAPI REST API application entry point for AI SRE Incident Triage Agent."""
 
 import logging
+import threading
 import time
 from contextlib import asynccontextmanager
 from http import HTTPStatus
@@ -10,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from src.api.dependencies import get_agent_orchestrator, get_shared_vector_store
+from src.api.dependencies import get_agent_orchestrator, get_shared_vector_store, get_state_store
 from src.api.routes import (
     feedback_router,
     health_router,
@@ -19,6 +20,7 @@ from src.api.routes import (
     ui_router,
     webhooks_router,
 )
+from src.api.routes.webhooks import process_one_queued_alert
 from src.core.config import settings
 from src.core.exceptions import IncidentTriageError, ModelBusyError, ModelInferenceError
 from src.core.metrics import metrics_registry
@@ -45,12 +47,33 @@ TAGS_METADATA = [
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    """Warm up singleton components on startup and close pooled LLM HTTP client on shutdown."""
+    """Warm up singletons, recover orphaned alert_queue rows, start worker, and clean up on shutdown."""
     logger.info("Initializing SRE Agent Orchestrator and Vector Store...")
     get_shared_vector_store()
     orchestrator = get_agent_orchestrator()
+    store = get_state_store()
+    recovered = store.reset_orphaned_alerts()
+    if recovered:
+        logger.info("Recovered %d orphaned alert_queue rows back to pending.", recovered)
+
+    stop_event = threading.Event()
+
+    def _alert_queue_worker() -> None:
+        while not stop_event.is_set():
+            try:
+                processed = process_one_queued_alert(orchestrator, store)
+            except (RuntimeError, ValueError, OSError) as exc:
+                logger.warning("Alert queue worker error: %s", exc)
+                processed = False
+            if not processed:
+                stop_event.wait(0.5)
+
+    worker = threading.Thread(target=_alert_queue_worker, name="alert_queue_worker", daemon=True)
+    worker.start()
     logger.info("AIOps Triage API is ready to accept requests.")
     yield
+    stop_event.set()
+    worker.join(timeout=2.0)
     close_fn = getattr(orchestrator.ollama_client, "close", None)
     if callable(close_fn):
         close_fn()
