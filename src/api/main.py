@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from src.api.dependencies import get_agent_orchestrator, get_shared_vector_store
-from src.api.routes import health_router, incident_router, runbooks_router, webhooks_router
+from src.api.routes import feedback_router, health_router, incident_router, runbooks_router, webhooks_router
 from src.core.config import settings
 from src.core.exceptions import IncidentTriageError, ModelBusyError, ModelInferenceError
 from src.core.metrics import metrics_registry
@@ -139,6 +139,7 @@ app.include_router(health_router)
 app.include_router(incident_router)
 app.include_router(runbooks_router)
 app.include_router(webhooks_router)
+app.include_router(feedback_router)
 
 
 @app.get("/", include_in_schema=False)

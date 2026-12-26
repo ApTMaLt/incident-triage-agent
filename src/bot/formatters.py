@@ -38,6 +38,14 @@ class ReportFormatter:
         if getattr(report, "service_health", None):
             lines.append(f"🔌 <b>Сетевой сокет:</b> <code>{html.escape(str(report.service_health))}</code>")
 
+        if report.execution_route:
+            route_badge = (
+                f"⚡ FAST_JEV ({report.processing_time_sec:.2f}s, conf={report.jev_confidence:.2f})"
+                if report.execution_route.value == "FAST_JEV"
+                else f"🧠 {report.execution_route.value} ({report.processing_time_sec:.1f}s)"
+            )
+            lines.append(f"🚦 <b>Маршрут:</b> <code>{html.escape(route_badge)}</code>")
+
         lines.extend(
             [
                 f"⚡ <b>Критичность:</b> {sev_text}",

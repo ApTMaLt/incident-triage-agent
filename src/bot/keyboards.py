@@ -12,23 +12,25 @@ class KeyboardFactory:
         message_id: int,
         fix_commands: list[str],
         dangerous_commands: list[str] | None = None,
+        include_feedback: bool = False,
     ) -> types.InlineKeyboardMarkup | None:
-        """Build inline keyboard for copying commands and optional HITL approval of dangerous commands."""
+        """Build inline keyboard for copying commands, optional HITL approval, and feedback."""
         has_dangerous = bool(dangerous_commands)
-        if not fix_commands and not has_dangerous:
+        if not fix_commands and not has_dangerous and not include_feedback:
             return None
         builder = InlineKeyboardBuilder()
+        rows: list[int] = []
         if fix_commands:
             builder.button(text="📋 Скопировать команды", callback_data=f"copy_cmds_{message_id}")
+            rows.append(1)
         if has_dangerous:
             builder.button(text="✅ Подтвердить", callback_data=f"approve_cmd_{message_id}")
             builder.button(text="❌ Отклонить", callback_data=f"reject_cmd_{message_id}")
-        if fix_commands and has_dangerous:
-            builder.adjust(1, 2)
-        elif has_dangerous:
-            builder.adjust(2)
-        else:
-            builder.adjust(1)
+            rows.append(2)
+        if include_feedback:
+            builder.button(text="👍 Помогло", callback_data=f"fb_ok_{message_id}")
+            rows.append(1)
+        builder.adjust(*rows)
         return builder.as_markup()
 
     @staticmethod

@@ -68,6 +68,14 @@ class Settings(BaseSettings):
     state_db_path: str = str(PROJECT_ROOT / "data" / "state.db")
     event_logs_path: str = str(PROJECT_ROOT / "data" / "event_logs" / "historical_traces.csv")
 
+    # SRE-Jev Cascade Router & Continual Learning
+    jev_enabled: bool = True
+    jev_model_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "router_model.json")
+    jev_feedback_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "feedback_dataset.jsonl")
+    jev_timeout_seconds: float = 2.0
+    jev_confidence_threshold: float = 0.85
+    jev_min_rrf_margin: float = 0.004
+
     # API CORS Origins & Bot HTTP Client Target
     api_base_url: str = ""
     cors_origins: list[str] = [

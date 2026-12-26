@@ -1,0 +1,74 @@
+"""Operator feedback and SRE-Jev router status endpoints."""
+
+import logging
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, status
+
+from src.api.dependencies import verify_api_key
+from src.core.config import settings
+from src.jev.arbiter import jev_arbiter
+from src.jev.trainer import append_feedback_jsonl, count_feedback_jsonl
+from src.mining.runbook_synthesizer import runbook_synthesizer
+from src.schemas.feedback import FeedbackRequest, FeedbackResponse, JevStatusResponse
+
+logger = logging.getLogger(__name__)
+router = APIRouter(tags=["Incident Analysis"])
+
+_HUMAN_SAMPLE_WEIGHT = 2.0
+
+
+@router.get(
+    "/api/v1/jev/status",
+    response_model=JevStatusResponse,
+    summary="Inspect SRE-Jev cascade router status and feedback count",
+)
+def get_jev_status() -> JevStatusResponse:
+    """Return active SRE-Jev model readiness and metadata."""
+    model = jev_arbiter.active_model
+    return JevStatusResponse(
+        enabled=settings.jev_enabled,
+        loaded=model is not None,
+        model_version=model.version if model is not None else "none",
+        feedback_count=count_feedback_jsonl(settings.jev_feedback_path),
+        confidence_threshold=settings.jev_confidence_threshold,
+    )
+
+
+@router.post(
+    "/api/v1/feedback",
+    response_model=FeedbackResponse,
+    summary="Record human-verified feedback and optionally synthesize a new runbook",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(verify_api_key)],
+)
+def submit_incident_feedback(payload: FeedbackRequest) -> FeedbackResponse:
+    """Persist labeled feedback sample (sample_weight=2.0) and optionally synthesize a Markdown runbook."""
+    runbook_file: str | None = None
+    if payload.helpful and payload.synthesize_runbook:
+        runbook_file = runbook_synthesizer.synthesize_and_index(
+            service_name=payload.service_name,
+            error_signature=payload.error_signature or payload.cleaned_log[:100],
+            root_cause=payload.root_cause,
+            remediation_steps=payload.remediation_steps,
+            fix_commands=payload.fix_commands,
+        )
+
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "cleaned_log": payload.cleaned_log,
+        "service_name": payload.service_name,
+        "target_route": "FAST_PATH" if payload.helpful else "SLOW_PATH",
+        "helpful": payload.helpful,
+        "fix_commands": payload.fix_commands,
+        "runbook_file": runbook_file,
+        "sample_weight": _HUMAN_SAMPLE_WEIGHT,
+        "source": "human_feedback",
+    }
+    append_feedback_jsonl(settings.jev_feedback_path, record)
+    logger.info("Stored human feedback for service=%s helpful=%s", payload.service_name, payload.helpful)
+    return FeedbackResponse(
+        status="recorded",
+        sample_weight=_HUMAN_SAMPLE_WEIGHT,
+        runbook_file=runbook_file,
+    )

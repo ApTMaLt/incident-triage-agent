@@ -32,8 +32,10 @@ from src.core.metrics import metrics_registry
 from src.core.observability import log_stage_duration
 from src.core.ollama_client import get_llm_client
 from src.core.sanitizer import sanitize_log
+from src.jev.arbiter import SREJevArbiter, jev_arbiter
+from src.jev.features import extract_retrieval_signals
 from src.rag.runbook_service import runbook_service
-from src.schemas.incident import IncidentReport
+from src.schemas.incident import ExecutionRoute, IncidentReport
 
 logger = logging.getLogger(__name__)
 _inference_semaphore = threading.Semaphore(max(1, settings.max_concurrent_inferences))
@@ -46,11 +48,13 @@ class AgentOrchestrator:
         self,
         model_name: str | None = None,
         ollama_host: str | None = None,
+        arbiter: SREJevArbiter | None = None,
     ):
         self.model_name = model_name or settings.effective_llm_model
         self.ollama_host = ollama_host or settings.effective_llm_base_url
         self.llm_client = get_llm_client(host=self.ollama_host)
         self.ollama_client = self.llm_client
+        self.arbiter = arbiter or jev_arbiter
         self.tool_map = {
             "search_knowledge_base": search_knowledge_base,
             "parse_log_stacktrace": parse_log_stacktrace,
@@ -147,15 +151,61 @@ class AgentOrchestrator:
         )
         return json.loads(final_response["message"]["content"])
 
+    def _try_fast_path(
+        self,
+        sanitized_log: str,
+        service: str | None,
+        started_at: float,
+    ) -> tuple[IncidentReport | None, float]:
+        """Attempt System-1 SRE-Jev FAST_PATH routing before acquiring GPU semaphore."""
+        if not settings.jev_enabled or self.arbiter.active_model is None:
+            return None, 0.0
+        try:
+            search_res = search_knowledge_base(query=sanitized_log[:800], n_results=2)
+            matches = list(search_res.get("matches") or [])
+            if not matches:
+                return None, 0.0
+            from src.agent.tools import get_vector_store
+
+            embedding = get_vector_store().generate_embeddings([sanitized_log[:800]])[0]
+            signals = extract_retrieval_signals(sanitized_log, matches, detected_service=service)
+            decision = self.arbiter.route(embedding, signals)
+            if decision.route != "FAST_PATH":
+                return None, decision.confidence
+            target_service = service or str(matches[0].get("source_file", "unknown")).split("_")[0]
+            health_badge = None
+            try:
+                health_badge = format_socket_badge(check_service_health(target_service))
+            except (RuntimeError, ValueError, OSError):
+                health_badge = None
+            elapsed = time.perf_counter() - started_at
+            report = self.arbiter.build_fast_path_report(
+                service_name=target_service,
+                error_signature=sanitized_log.splitlines()[0],
+                top_match=matches[0],
+                confidence=decision.confidence,
+                processing_time_sec=elapsed,
+                service_health=health_badge,
+            )
+            return report, decision.confidence
+        except (RuntimeError, ValueError, KeyError, OSError) as exc:
+            logger.debug("SRE-Jev fast path skipped: %s", exc)
+            return None, 0.0
+
     def analyze_incident(
         self,
         raw_log: str,
         service: str | None = None,
         max_turns: int | None = None,
     ) -> IncidentReport:
-        """Run full autonomous ReAct orchestration loop -> post-loop safety net -> structured IncidentReport."""
+        """Run System-1 SRE-Jev cascade -> System-2 ReAct + Process Mining -> structured IncidentReport."""
+        started_at = time.perf_counter()
         turns_limit = max_turns or settings.max_react_turns
         sanitized_log = sanitize_log(raw_log)
+        fast_report, jev_confidence = self._try_fast_path(sanitized_log, service, started_at)
+        if fast_report is not None:
+            return fast_report
+
         messages = prepare_initial_messages(sanitized_log, service, get_system_prompt())
         matched_runbook: str | None = None
         service_health: str | None = None
@@ -168,7 +218,6 @@ class AgentOrchestrator:
                 message="LLM inference queue is busy. Please retry shortly.",
                 details={"queue_timeout_seconds": settings.inference_queue_timeout_seconds},
             )
-        started_at = time.perf_counter()
         try:
             with log_stage_duration(logger, "react_loop"):
                 matched_runbook, service_health, process_trace = self._run_tool_calling_loop(
@@ -180,12 +229,19 @@ class AgentOrchestrator:
                 )
             with log_stage_duration(logger, "structured_report"):
                 report_data = self._request_structured_report(messages)
-            return finalize_report(
+            report = finalize_report(
                 report_data,
                 matched_runbook,
                 service_health,
                 agent_steps,
                 process_mining_insight=process_trace,
+            )
+            return report.model_copy(
+                update={
+                    "execution_route": ExecutionRoute.SLOW_REACT_PM,
+                    "jev_confidence": round(jev_confidence, 4),
+                    "processing_time_sec": round(time.perf_counter() - started_at, 4),
+                }
             )
         except (RuntimeError, ValueError, KeyError, json.JSONDecodeError, OSError, TimeoutError) as exc:
             logger.error("LLM ReAct orchestration failed: %s", exc)

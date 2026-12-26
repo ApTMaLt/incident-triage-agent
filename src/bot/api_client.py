@@ -87,6 +87,27 @@ class IncidentApiClient:
             },
         )
 
+    async def submit_feedback(
+        self,
+        cleaned_log: str,
+        service_name: str,
+        helpful: bool = True,
+        fix_commands: list[str] | None = None,
+        synthesize_runbook: bool = False,
+    ) -> dict[str, Any]:
+        """Submit human-verified resolution feedback via POST /api/v1/feedback."""
+        return await self._request(
+            "POST",
+            "/api/v1/feedback",
+            {
+                "cleaned_log": cleaned_log,
+                "service_name": service_name,
+                "helpful": helpful,
+                "fix_commands": fix_commands or [],
+                "synthesize_runbook": synthesize_runbook,
+            },
+        )
+
 
 def get_api_client() -> IncidentApiClient | None:
     """Return configured IncidentApiClient when API_BASE_URL is set, else None."""

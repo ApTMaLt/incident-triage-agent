@@ -1,0 +1,37 @@
+"""Pydantic schemas for SRE-Jev operator feedback and router status endpoints."""
+
+from pydantic import BaseModel, Field
+
+
+class FeedbackRequest(BaseModel):
+    """Human-verified incident resolution feedback used for continual learning."""
+
+    cleaned_log: str = Field(..., min_length=5, description="Sanitized log or error signature")
+    service_name: str = Field(..., min_length=1, description="Confirmed target service name")
+    error_signature: str = Field(default="", description="Short error signature for synthesized runbook")
+    root_cause: str = Field(default="", description="Confirmed root cause explanation")
+    helpful: bool = Field(default=True, description="True if triage report solved the incident")
+    fix_commands: list[str] = Field(default_factory=list, description="Verified remediation commands")
+    remediation_steps: list[str] = Field(default_factory=list, description="Verified remediation steps")
+    synthesize_runbook: bool = Field(
+        default=False,
+        description="When True and helpful=True, synthesize and index a new Markdown runbook",
+    )
+
+
+class FeedbackResponse(BaseModel):
+    """Confirmation returned after storing feedback and optional runbook synthesis."""
+
+    status: str = Field(..., description="Feedback storage status")
+    sample_weight: float = Field(..., description="Assigned training sample weight")
+    runbook_file: str | None = Field(default=None, description="Synthesized runbook filename when created")
+
+
+class JevStatusResponse(BaseModel):
+    """Current readiness and metadata for the SRE-Jev cascade arbiter."""
+
+    enabled: bool = Field(..., description="Whether SRE-Jev routing is enabled via configuration")
+    loaded: bool = Field(..., description="Whether a validated JSON model artifact is currently loaded")
+    model_version: str = Field(..., description="Loaded model artifact version string")
+    feedback_count: int = Field(..., description="Number of recorded human feedback samples")
+    confidence_threshold: float = Field(..., description="Active calibrated probability threshold for FAST_PATH")

@@ -246,3 +246,24 @@ async def handle_command_approval(callback: types.CallbackQuery):
         f"{badge} (<code>{html.escape(operator_id)}</code>). Команды автоматически не выполняются.",
         parse_mode=ParseMode.HTML,
     )
+
+
+@router.callback_query(F.data.startswith("fb_ok_"))
+async def handle_positive_feedback(callback: types.CallbackQuery):
+    """Record positive operator feedback for SRE-Jev continual learning."""
+    await callback.answer("Спасибо! Кейс сохранён для дообучения.")
+    if not isinstance(callback.message, types.Message):
+        return
+    api_client = get_api_client()
+    commands = incident_bot_service.get_cached_commands(callback.message.message_id) or []
+    if api_client is not None:
+        try:
+            await api_client.submit_feedback(
+                cleaned_log=(callback.message.text or "resolved incident")[:400],
+                service_name="unknown",
+                helpful=True,
+                fix_commands=commands,
+                synthesize_runbook=False,
+            )
+        except (IncidentTriageError, OSError, RuntimeError) as exc:
+            logger.warning("Failed to submit positive feedback: %s", exc)

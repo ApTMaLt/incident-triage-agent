@@ -23,6 +23,14 @@ class RiskLevel(str, Enum):
     DESTRUCTIVE_BLOCKED = "DESTRUCTIVE_BLOCKED"
 
 
+class ExecutionRoute(str, Enum):
+    """Execution path selected by the SRE-Jev cascade orchestrator."""
+
+    FAST_JEV = "FAST_JEV"
+    SLOW_REACT_PM = "SLOW_REACT_PM"
+    FALLBACK = "FALLBACK"
+
+
 class SafeCommandItem(BaseModel):
     """Single remediation command annotated with its Safety Net risk verdict."""
 
@@ -106,6 +114,18 @@ class IncidentReport(BaseModel):
         default=None,
         description="Compact DFG and upstream dependency summary produced by ProcessMiner",
     )
+    execution_route: ExecutionRoute = Field(
+        default=ExecutionRoute.SLOW_REACT_PM,
+        description="Cascade execution route taken to produce this report",
+    )
+    jev_confidence: float = Field(
+        default=0.0,
+        description="Calibrated SRE-Jev routing confidence in [0.0, 1.0]",
+    )
+    processing_time_sec: float = Field(
+        default=0.0,
+        description="Total triage wall-clock latency in seconds",
+    )
     runbook_source: str | None = Field(
         None,
         description="Filename or title of the matched runbook from knowledge base",
@@ -154,6 +174,7 @@ class AnalyzeRequest(BaseModel):
 
 __all__ = [
     "AnalyzeRequest",
+    "ExecutionRoute",
     "IncidentReport",
     "RiskLevel",
     "SafeCommandItem",
