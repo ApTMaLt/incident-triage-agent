@@ -2,10 +2,11 @@
 
 import hashlib
 import re
+from pathlib import Path
 
 from src.agent.command_guardrail import command_guardrail
+from src.core.config import settings
 from src.core.sanitizer import sanitize_log
-from src.rag.runbook_service import runbook_service
 from src.rag.vector_store import VectorStoreManager
 from src.schemas.incident import RiskLevel
 
@@ -58,6 +59,7 @@ class RunbookSynthesizer:
         commands_block = "\n".join(safe_commands) if safe_commands else "# No shell commands recorded"
         content = "\n".join(
             [
+                "<!-- status: draft, verified: false -->",
                 f"# Title: {title}",
                 "",
                 "## Symptoms",
@@ -78,6 +80,31 @@ class RunbookSynthesizer:
         )
         return title, content
 
+    def synthesize_draft(
+        self,
+        service_name: str,
+        error_signature: str,
+        root_cause: str,
+        remediation_steps: list[str],
+        fix_commands: list[str],
+        drafts_dir: Path | None = None,
+    ) -> str:
+        """Persist synthesized runbook strictly as an unverified draft in data/runbooks_drafts/."""
+        target_dir = Path(drafts_dir if drafts_dir is not None else settings.runbooks_drafts_dir)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256(f"{service_name}:{error_signature}".encode()).hexdigest()[:8]
+        filename = f"auto_{self._slugify(service_name)}_{digest}.md"
+        _, content = self.build_markdown(
+            service_name=service_name,
+            error_signature=error_signature,
+            root_cause=root_cause,
+            remediation_steps=remediation_steps,
+            fix_commands=fix_commands,
+        )
+        target_path = target_dir / filename
+        target_path.write_text(content, encoding="utf-8")
+        return filename
+
     def synthesize_and_index(
         self,
         service_name: str,
@@ -87,29 +114,15 @@ class RunbookSynthesizer:
         fix_commands: list[str],
         store: VectorStoreManager | None = None,
     ) -> str:
-        """Persist synthesized runbook atomically into data/runbooks and ChromaDB."""
-        target_store = store
-        if target_store is None:
-            from src.agent.tools import get_vector_store
-
-            target_store = get_vector_store()
-
-        digest = hashlib.sha256(f"{service_name}:{error_signature}".encode()).hexdigest()[:8]
-        error_type = f"auto_{self._slugify(service_name)}_{digest}"
-        title, content = self.build_markdown(
+        """Draft-first safety alias: writes to data/runbooks_drafts/ without poisoning live ChromaDB."""
+        del store
+        return self.synthesize_draft(
             service_name=service_name,
             error_signature=error_signature,
             root_cause=root_cause,
             remediation_steps=remediation_steps,
             fix_commands=fix_commands,
         )
-        result = runbook_service.save_and_index(
-            store=target_store,
-            title=title,
-            error_type=error_type,
-            content=content,
-        )
-        return str(result.get("source_file") or f"{error_type}.md")
 
 
 runbook_synthesizer = RunbookSynthesizer()

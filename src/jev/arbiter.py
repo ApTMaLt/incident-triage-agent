@@ -169,6 +169,41 @@ class SREJevArbiter:
             return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="error_failsafe", agreement_passed=False)
 
     @staticmethod
+    def _infer_severity(error_text: str) -> str:
+        """Infer normalized severity level from incident log/signature text."""
+        upper = error_text.upper()
+        if any(tok in upper for tok in ("FATAL", "CRITICAL", "PANIC", "OOMKILLED", "ENOSPC", "OUT OF MEMORY")):
+            return "CRITICAL"
+        if any(tok in upper for tok in ("WARN", "WARNING", "DEGRADED")):
+            return "MEDIUM"
+        if any(tok in upper for tok in ("INFO", "DEBUG")) and "ERROR" not in upper and "FAIL" not in upper:
+            return "LOW"
+        return "HIGH"
+
+    @staticmethod
+    def _extract_commands(remediation_text: str) -> list[str]:
+        """Extract shell commands from fenced blocks, joining trailing backslash continuations."""
+        commands: list[str] = []
+        for block in _CMD_LINE_RE.findall(remediation_text):
+            current = ""
+            for raw_line in block.splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    if current:
+                        commands.append(current.strip())
+                        current = ""
+                    continue
+                if line.endswith("\\"):
+                    current = f"{current} {line[:-1].rstrip()}".strip()
+                else:
+                    merged = f"{current} {line}".strip()
+                    commands.append(merged)
+                    current = ""
+            if current:
+                commands.append(current.strip())
+        return commands
+
+    @staticmethod
     def build_fast_path_report(
         service_name: str,
         error_signature: str,
@@ -180,21 +215,17 @@ class SREJevArbiter:
         """Build a validated IncidentReport directly from a matched runbook without GPU LLM inference."""
         content = str(top_match.get("runbook_content") or "")
         remediation_text = str(top_match.get("remediation_content") or content)
-        commands: list[str] = []
-        for block in _CMD_LINE_RE.findall(remediation_text):
-            for raw_line in block.splitlines():
-                line = raw_line.strip()
-                if line and not line.startswith("#"):
-                    commands.append(line)
+        commands = SREJevArbiter._extract_commands(remediation_text)
         steps = [match.strip() for match in _STEP_RE.findall(remediation_text)[:6]]
         source = str(top_match.get("formatted_source") or top_match.get("source_file") or "runbook.md")
         title = str(top_match.get("title") or source)
+        severity = SREJevArbiter._infer_severity(error_signature)
 
         report_data: dict[str, Any] = {
             "service_name": service_name or "unknown",
             "error_signature": error_signature[:200] or title,
             "root_cause": f"Matched verified runbook via SRE-Jev FAST_PATH ({title}).",
-            "severity": "HIGH",
+            "severity": severity,
             "remediation_steps": steps or [f"Follow verified runbook: {source}"],
             "fix_commands": commands[:8],
             "runbook_relevant": True,

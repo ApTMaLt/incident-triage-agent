@@ -13,17 +13,16 @@ from src.core.config import settings
 from src.jev.arbiter import JevModelArtifact, SREJevArbiter
 from src.jev.features import SCALAR_FEATURE_COUNT
 from src.mining.runbook_synthesizer import runbook_synthesizer
-from src.rag.runbook_service import runbook_service
 
 
 def test_p0_1_and_3_live_feedback_synthesis_sanitizes_and_blocks_destructive(tmp_path: Path, monkeypatch) -> None:
-    """Real POST /api/v1/feedback synthesis must work without mocking save_and_index, redact secrets, and block destructive commands."""
+    """Real POST /api/v1/feedback synthesis must save sanitized draft without touching live ChromaDB."""
     feedback_file = tmp_path / "feedback.jsonl"
-    runbooks_dir = tmp_path / "runbooks"
-    runbooks_dir.mkdir()
+    drafts_dir = tmp_path / "drafts"
+    drafts_dir.mkdir()
     monkeypatch.setattr(settings, "jev_feedback_path", str(feedback_file))
+    monkeypatch.setattr(settings, "runbooks_drafts_dir", drafts_dir)
     monkeypatch.setattr(settings, "api_key", "")
-    monkeypatch.setattr(runbook_service, "runbooks_dir", runbooks_dir)
 
     fake_store = MagicMock()
     fake_store.count_unique_runbooks.return_value = 1
@@ -49,14 +48,15 @@ def test_p0_1_and_3_live_feedback_synthesis_sanitizes_and_blocks_destructive(tmp
     assert resp.status_code == 201
     runbook_file = resp.json()["runbook_file"]
     assert runbook_file.endswith(".md")
-    fake_store.replace_source_documents.assert_called_once()
+    fake_store.replace_source_documents.assert_not_called()
 
     jsonl_text = feedback_file.read_text(encoding="utf-8")
     assert "supersecret999" not in jsonl_text
     assert "hunter2" not in jsonl_text
     assert "[REDACTED]" in jsonl_text
 
-    md_text = (runbooks_dir / runbook_file).read_text(encoding="utf-8")
+    md_text = (drafts_dir / runbook_file).read_text(encoding="utf-8")
+    assert "verified: false" in md_text
     assert "mysecrettoken" not in md_text
     assert "hunter2" not in md_text
     assert "topsecret" not in md_text

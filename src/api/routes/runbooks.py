@@ -96,3 +96,50 @@ def create_new_runbook(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to save and index runbook.",
         ) from exc
+
+
+@router.post(
+    "/api/v1/runbooks/drafts/{filename}/promote",
+    response_model=RunbookCreateResponse,
+    summary="Promote a reviewed draft runbook into data/runbooks/ and ChromaDB",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(verify_api_key)],
+)
+def promote_draft_runbook(
+    filename: str,
+    store: Annotated[VectorStoreManager, Depends(get_shared_vector_store)],
+) -> RunbookCreateResponse:
+    """Validate draft filename (no traversal), index into live KB, and remove draft file."""
+    from pathlib import Path
+
+    from src.core.config import settings
+
+    if "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".md"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid draft filename.")
+
+    drafts_dir = Path(settings.runbooks_drafts_dir).resolve()
+    draft_path = (drafts_dir / filename).resolve()
+    if draft_path.parent != drafts_dir or not draft_path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Draft runbook not found.")
+
+    raw_content = draft_path.read_text(encoding="utf-8")
+    cleaned_content = raw_content.replace("<!-- status: draft, verified: false -->\n", "", 1)
+    title = filename.removesuffix(".md")
+    for line in cleaned_content.splitlines():
+        if line.startswith("# "):
+            title = line.removeprefix("# ").replace("Title:", "").strip()
+            break
+
+    res = runbook_service.save_and_index(
+        store=store,
+        title=title,
+        error_type=filename.removesuffix(".md"),
+        content=cleaned_content,
+    )
+    draft_path.unlink(missing_ok=True)
+    return RunbookCreateResponse(
+        status=res["status"],
+        id=res["id"],
+        title=res["title"],
+        total_runbooks=res["total_runbooks"],
+    )

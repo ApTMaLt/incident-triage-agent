@@ -41,7 +41,7 @@ class NetworkDiagnostics:
         target_port_display = ports_to_check[0] if ports_to_check else "N/A"
         socket_note = f"TCP port {target_port_display} on {target_host} connection refused (dead socket / no listener)."
 
-        diag = self.registry.get_service_diagnostics(svc)
+        diag = self.registry.get_service_diagnostics(svc) if settings.demo_mode else None
         if diag:
             diag_copy = dict(diag)
             diag_status = diag_copy.pop("status", ServiceStatus.DEGRADED.value)

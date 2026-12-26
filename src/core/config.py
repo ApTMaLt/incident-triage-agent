@@ -43,6 +43,7 @@ class Settings(BaseSettings):
 
     # ChromaDB & RAG Configuration
     runbooks_dir: Path = PROJECT_ROOT / "data" / "runbooks"
+    runbooks_drafts_dir: Path = PROJECT_ROOT / "data" / "runbooks_drafts"
     chroma_db_path: str = str(PROJECT_ROOT / "data" / "chroma_db")
     chroma_collection_name: str = "incident_runbooks"
     fastembed_cache_dir: Path = PROJECT_ROOT / "data" / "fastembed_cache"
@@ -61,6 +62,7 @@ class Settings(BaseSettings):
     # Network Diagnostic Socket Configuration
     default_service_host: str = "127.0.0.1"
     socket_timeout: float = 0.5
+    demo_mode: bool = False
 
     # Security, Webhooks, Persistence & Upload Limits (secrets masked in logs)
     api_key: str = Field(default="", repr=False)

@@ -1,8 +1,11 @@
 """Three-tier Safety Net risk classification for shell/SQL/kubectl remediation commands."""
 
 import re
+import shlex
 
 from src.schemas.incident import RiskLevel, SafeCommandItem
+
+_SHELL_COMPOSITION_RE = re.compile(r"(?:;|&&|\|\||\|`|`|\$\(|>>?|\|)")
 
 
 class CommandRiskGuardrail:
@@ -11,17 +14,29 @@ class CommandRiskGuardrail:
     _DESTRUCTIVE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         (re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f\b", re.IGNORECASE), "Recursive forced file deletion"),
         (re.compile(r"\brm\s+-[a-zA-Z]*f[a-zA-Z]*r\b", re.IGNORECASE), "Recursive forced file deletion"),
+        (re.compile(r"\brm\b.*(?:-r\b.*-f\b|-f\b.*-r\b|--recursive\b)", re.IGNORECASE), "Recursive file deletion"),
+        (re.compile(r"\bfind\b.*\s-delete\b", re.IGNORECASE), "Deletes matched files recursively"),
+        (re.compile(r"\btruncate\s+-s\s*0\b", re.IGNORECASE), "Truncates file contents to zero bytes"),
         (re.compile(r"\bdrop\s+(?:database|table|schema)\b", re.IGNORECASE), "Drops database object"),
         (re.compile(r"\btruncate\s+table\b", re.IGNORECASE), "Truncates table data"),
+        (re.compile(r"\bdelete\s+from\b", re.IGNORECASE), "Deletes rows from database table"),
         (re.compile(r"\bmkfs(?:\.[a-z0-9]+)?\b", re.IGNORECASE), "Formats filesystem"),
         (re.compile(r"\bdd\s+if=", re.IGNORECASE), "Raw block device write"),
-        (re.compile(r"\b(?:curl|wget)\b.*\|\s*(?:sh|bash|zsh)\b", re.IGNORECASE), "Pipes remote script to shell"),
+        (
+            re.compile(r"\b(?:curl|wget)\b.*\|\s*(?:sh|bash|zsh|python3?|perl)\b", re.IGNORECASE),
+            "Pipes remote script to interpreter",
+        ),
+        (re.compile(r"\b(?:sh|bash|zsh)\s+-c\b", re.IGNORECASE), "Executes arbitrary inline shell command"),
         (re.compile(r"\bchmod\s+-R\s+777\b", re.IGNORECASE), "Opens recursive world-writable permissions"),
         (re.compile(r"\bflushall\b", re.IGNORECASE), "Flushes all Redis databases"),
         (re.compile(r"\bkubectl\s+delete\s+namespace\b", re.IGNORECASE), "Deletes Kubernetes namespace"),
     )
 
     _MUTATING_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+        (re.compile(r"\bupdate\s+\S+\s+set\b", re.IGNORECASE), "Mutates database rows"),
+        (re.compile(r"\binsert\s+into\b", re.IGNORECASE), "Inserts rows into database table"),
+        (re.compile(r"\balter\s+(?:system|table|database|role|user)\b", re.IGNORECASE), "Alters database configuration or schema"),
+        (re.compile(r"\b(?:grant|revoke)\b", re.IGNORECASE), "Changes database privileges"),
         (re.compile(r"\bsystemctl\s+(?:restart|stop|reload)\b", re.IGNORECASE), "Changes systemd service state"),
         (re.compile(r"\bservice\s+\S+\s+(?:restart|stop|reload)\b", re.IGNORECASE), "Changes service state"),
         (re.compile(r"\bpg_terminate_backend\b", re.IGNORECASE), "Terminates active PostgreSQL sessions"),
@@ -43,6 +58,17 @@ class CommandRiskGuardrail:
         re.compile(r"^\s*curl\s+-[a-zA-Z]*I\b", re.IGNORECASE),
     )
 
+    @staticmethod
+    def _has_shell_composition(command: str) -> bool:
+        """Return True if command contains chaining, piping, substitution, or output redirection."""
+        if _SHELL_COMPOSITION_RE.search(command):
+            return True
+        try:
+            tokens = shlex.split(command)
+        except ValueError:
+            return True
+        return any(tok in {";", "&&", "||", "|", ">", ">>"} for tok in tokens)
+
     def classify_command(self, command: str) -> SafeCommandItem:
         """Classify a single command using fail-safe precedence."""
         for pattern, reason in self._DESTRUCTIVE_PATTERNS:
@@ -60,6 +86,13 @@ class CommandRiskGuardrail:
                     risk_level=RiskLevel.NEEDS_APPROVAL,
                     safety_note=reason,
                 )
+
+        if self._has_shell_composition(command):
+            return SafeCommandItem(
+                command=command,
+                risk_level=RiskLevel.NEEDS_APPROVAL,
+                safety_note="Compound shell syntax requires operator review",
+            )
 
         for pattern in self._READONLY_PATTERNS:
             if pattern.search(command):
