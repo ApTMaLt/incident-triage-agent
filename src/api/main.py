@@ -1,152 +1,141 @@
-"""FastAPI REST API for AI SRE Incident Triage Agent."""
+"""FastAPI REST API application entry point for AI SRE Incident Triage Agent."""
 
 import logging
+import time
 from contextlib import asynccontextmanager
-from typing import Dict, Any, List
-import ollama
-from fastapi import FastAPI, HTTPException, status
+from http import HTTPStatus
+from typing import Any, cast
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse
 
-from src.schemas.incident import (
-    IncidentReport,
-    AnalyzeRequest,
-    RunbookCreateRequest,
-)
-from src.agent.orchestrator import AgentOrchestrator
-from src.agent.tools import get_vector_store
+from src.api.dependencies import get_agent_orchestrator, get_shared_vector_store
+from src.api.routes import health_router, incident_router, runbooks_router
+from src.core.config import settings
+from src.core.exceptions import IncidentTriageError, ModelBusyError, ModelInferenceError
+from src.core.observability import configure_logging, generate_request_id, request_id_var
 
-logging.basicConfig(level=logging.INFO)
+configure_logging(settings.log_level)
 logger = logging.getLogger("incident_api")
 
-# Global instances
-orchestrator: AgentOrchestrator = None
-vector_store = None
+TAGS_METADATA = [
+    {
+        "name": "Incident Analysis",
+        "description": "Agentic ReAct triage loop: error signature extraction, RAG lookup, and remediation.",
+    },
+    {
+        "name": "Runbooks",
+        "description": "Knowledge base management: dynamic indexing and listing of runbooks in ChromaDB.",
+    },
+    {
+        "name": "Health & Diagnostics",
+        "description": "Liveness diagnostics for GPU Ollama inference, ChromaDB vectors, and TCP socket probes.",
+    },
+]
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Initialize singleton components on API startup."""
-    global orchestrator, vector_store
+async def lifespan(application: FastAPI):
+    """Warm up singleton components on application startup."""
     logger.info("Initializing SRE Agent Orchestrator and Vector Store...")
-    vector_store = get_vector_store()
-    orchestrator = AgentOrchestrator(model_name="qwen2.5-devops:7b")
-    logger.info("AIOps Triage API is ready.")
+    get_shared_vector_store()
+    get_agent_orchestrator()
+    logger.info("AIOps Triage API is ready to accept requests.")
     yield
     logger.info("Shutting down AIOps Triage API.")
 
 
 app = FastAPI(
-    title="AIOps Incident Triage Agent API",
-    description="Automated SRE incident analysis using local Ollama (GPU) and ChromaDB RAG (CPU).",
-    version="1.0.0",
+    title=settings.app_name,
+    description=(
+        "Production-grade SRE Incident Triage Agent API powered by local LLM "
+        "(Qwen 2.5 7B on GPU), ChromaDB Vector Store (FastEmbed multilingual ONNX on CPU), "
+        "and deterministic socket connectivity diagnostics."
+    ),
+    version=settings.app_version,
+    openapi_tags=TAGS_METADATA,
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/api/v1/openapi.json",
     lifespan=lifespan,
 )
 
 app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
+    cast(Any, CORSMiddleware),
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-Key"],
 )
 
 
-@app.get("/health", summary="Health check for GPU/Ollama and ChromaDB")
-def health_check() -> Dict[str, Any]:
-    """Check GPU Ollama connectivity, active model availability, and ChromaDB vector count."""
-    ollama_status = "unreachable"
-    model_found = False
-
+@app.middleware("http")
+async def request_context_middleware(request: Request, call_next):
+    """Attach correlation request_id and log request duration."""
+    req_id = request.headers.get("X-Request-ID") or generate_request_id()
+    token = request_id_var.set(req_id)
+    started = time.perf_counter()
     try:
-        client = ollama.Client(host="http://localhost:11434")
-        models_info = client.list()
-        # Parse model list
-        model_names = [m.model for m in models_info.models] if hasattr(models_info, "models") else []
-        model_found = any("qwen2.5-devops" in m for m in model_names)
-        ollama_status = "healthy"
-    except Exception as exc:
-        logger.error(f"Ollama health check error: {exc}")
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = req_id
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        logger.info("%s %s -> %s (%.1f ms)", request.method, request.url.path, response.status_code, elapsed_ms)
+        return response
+    finally:
+        request_id_var.reset(token)
 
-    vs_count = 0
-    vs_status = "offline"
-    try:
-        store = get_vector_store()
-        vs_count = store.count()
-        vs_status = "healthy"
-    except Exception as exc:
-        logger.error(f"ChromaDB health check error: {exc}")
 
-    is_overall_healthy = (ollama_status == "healthy") and (vs_status == "healthy")
-
-    return {
-        "status": "healthy" if is_overall_healthy else "degraded",
-        "ollama": {
-            "status": ollama_status,
-            "target_model": "qwen2.5-devops:7b",
-            "model_present": model_found,
+@app.exception_handler(ModelBusyError)
+async def model_busy_exception_handler(request: Request, exc: ModelBusyError):
+    """Map saturated GPU inference queue timeouts to HTTP 429 Too Many Requests."""
+    logger.warning("LLM inference queue busy on %s: %s", request.url.path, exc.message)
+    retry_after = str(max(1, int(settings.inference_queue_timeout_seconds)))
+    return JSONResponse(
+        status_code=HTTPStatus.TOO_MANY_REQUESTS,
+        headers={"Retry-After": retry_after},
+        content={
+            "error": exc.__class__.__name__,
+            "message": "LLM inference queue is busy. Please retry shortly.",
+            "details": {},
         },
-        "chromadb": {
-            "status": vs_status,
-            "indexed_runbooks_count": vs_count,
+    )
+
+
+@app.exception_handler(ModelInferenceError)
+async def model_inference_exception_handler(request: Request, exc: ModelInferenceError):
+    """Map upstream LLM inference failures to HTTP 503 with sanitized message."""
+    logger.error("Model inference error on %s: %s (details=%s)", request.url.path, exc.message, exc.details)
+    return JSONResponse(
+        status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+        content={
+            "error": exc.__class__.__name__,
+            "message": "LLM inference service is temporarily unavailable.",
+            "details": {},
         },
-    }
+    )
 
 
-@app.post(
-    "/api/v1/analyze",
-    response_model=IncidentReport,
-    summary="Analyze incident log using agentic ReAct loop",
-)
-def analyze_log(payload: AnalyzeRequest) -> IncidentReport:
-    """Analyze raw error log or stacktrace, query RAG runbooks, and generate structured IncidentReport."""
-    if not payload.raw_log.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="The 'raw_log' field cannot be empty.",
-        )
-
-    try:
-        report = orchestrator.analyze_incident(
-            raw_log=payload.raw_log,
-            service=payload.service,
-        )
-        return report
-    except Exception as exc:
-        logger.exception("Incident analysis failed")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Analysis pipeline error: {str(exc)}",
-        )
+@app.exception_handler(IncidentTriageError)
+async def incident_triage_exception_handler(request: Request, exc: IncidentTriageError):
+    """Global handler for domain-specific incident triage errors with sanitized output."""
+    logger.error("Domain exception encountered on %s: %s", request.url.path, exc)
+    return JSONResponse(
+        status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+        content={
+            "error": exc.__class__.__name__,
+            "message": "Internal incident triage error.",
+            "details": {},
+        },
+    )
 
 
-@app.post(
-    "/api/v1/runbooks",
-    summary="Add new runbook to knowledge base on the fly",
-    status_code=status.HTTP_201_CREATED,
-)
-def create_runbook(payload: RunbookCreateRequest) -> Dict[str, Any]:
-    """Dynamically embed and persist a new incident runbook in ChromaDB."""
-    try:
-        store = get_vector_store()
-        doc_id = f"runbook_{payload.error_type}"
-        store.add_documents(
-            ids=[doc_id],
-            documents=[payload.content],
-            metadatas=[{
-                "source_file": f"{payload.error_type}.md",
-                "title": payload.title,
-                "error_type": payload.error_type,
-            }],
-        )
-        return {
-            "status": "created",
-            "id": doc_id,
-            "title": payload.title,
-            "total_runbooks": store.count(),
-        }
-    except Exception as exc:
-        logger.exception("Failed to insert runbook")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Runbook creation failed: {str(exc)}",
-        )
+app.include_router(health_router)
+app.include_router(incident_router)
+app.include_router(runbooks_router)
+
+
+@app.get("/", include_in_schema=False)
+def root_redirect():
+    """Redirect root path to interactive Swagger documentation."""
+    return RedirectResponse(url="/docs")
