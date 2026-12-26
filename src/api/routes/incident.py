@@ -31,6 +31,7 @@ router = APIRouter(tags=["Incident Analysis"])
     response_model=IncidentReport,
     summary="Analyze incident log using agentic ReAct loop",
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(verify_api_key)],
     responses=cast(
         dict[int | str, dict[str, Any]],
         {
@@ -58,6 +59,7 @@ router = APIRouter(tags=["Incident Analysis"])
     response_model=IncidentReport,
     summary="Analyze incident alias",
     include_in_schema=False,
+    dependencies=[Depends(verify_api_key)],
 )
 def analyze_incident_log(
     payload: AnalyzeRequest,
@@ -95,6 +97,7 @@ def analyze_incident_log(
     "/api/v1/incidents",
     response_model=IncidentHistoryResponse,
     summary="List recent triaged incidents from persistent SQLite history",
+    dependencies=[Depends(verify_api_key)],
 )
 def list_incident_history(
     store: Annotated[SQLiteStateStore, Depends(get_state_store)],
@@ -134,6 +137,7 @@ def record_command_approval(
     "/api/v1/approvals",
     response_model=ApprovalAuditResponse,
     summary="List recent HITL command approval audit decisions from SQLite",
+    dependencies=[Depends(verify_api_key)],
 )
 def list_command_approvals(
     store: Annotated[SQLiteStateStore, Depends(get_state_store)],
@@ -147,6 +151,7 @@ def list_command_approvals(
 @router.get(
     "/api/v1/topology",
     summary="Inspect service dependency graph and optional ProcessMiner DFG summary",
+    dependencies=[Depends(verify_api_key)],
 )
 def get_service_topology(
     service: str | None = Query(default=None, description="Optional service name for DFG discovery"),

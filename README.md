@@ -54,7 +54,7 @@ LLM_MODEL=qwen2.5-coder-7b-instruct-q4_k_m
 ```bash
 python scripts/index_runbooks.py --clean
 ```
-*После перехода с `BAAI/bge-small-en-v1.5` на мультиязычную `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` старые векторы несовместимы — флаг `--clean` полностью пересоздаёт коллекцию `incident_runbooks` для всех 22 регламентов.*
+*После перехода с `BAAI/bge-small-en-v1.5` на мультиязычную `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` старые векторы несовместимы — флаг `--clean` полностью пересоздаёт коллекцию `incident_runbooks` для всех **100** проверенных регламентов.*
 
 ### 4. Запуск интерфейсов
 ```bash
@@ -141,7 +141,7 @@ docker compose --profile monitoring up --build -d
 
 ### Каскадный роутер `SRE-Jev`, Process Mining и самообучение
 - **`SRE-Jev` (`src/jev/`):** калиброванный CPU-классификатор (`scikit-learn` `LogisticRegression` + Platt scaling, безопасные JSON-веса в `data/jev_models/router_model.json`, 0 MB VRAM). При высокой уверенности и согласии BM25/RRF отправляет типовые сбои в **`FAST_PATH`** (`<1s`, без вызова GPU LLM); на неизвестных и near-miss кейсах уходит в **`SLOW_PATH`**. Результаты абляции на Loghub + StackOverflow: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
-- **Process Mining (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` на `networkx.DiGraph` (4-й инструмент агента и MCP: `discover_process_trace`).
+- **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий) на `networkx.DiGraph` (4-й инструмент агента и MCP: `discover_process_trace`).
 - **Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` собирает новые `.md`-ранбуки из подтверждённых `SLOW_PATH`-кейсов, а `SREJevTrainer` обновляет веса через Experience Replay и **Atomic Shadow Swap** (только при `safety_recall == 1.0` и без регрессии `fast_path_error_rate`).
 
 ### MCP-сервер (Model Context Protocol)

@@ -1,5 +1,5 @@
 {
-  "version": "v-exp-8-scalar-balanced",
+  "version": "v-exp-8-scalar-oof",
   "coef": [
     0.04594097658991814,
     -0.07923267036676407,
@@ -11,14 +11,13 @@
     1.10950767993927
   ],
   "intercept": -13.328524589538574,
-  "platt_a": 1.5541355609893799,
-  "platt_b": -0.17156273126602173,
+  "platt_a": 1.6212453842163086,
+  "platt_b": -0.21086379885673523,
   "feature_dim": 8,
   "metrics": {
     "accuracy": 0.9364,
     "fast_path_rate": 0.6182,
     "fast_path_error_rate": 0.0,
-    "brier": 0.0724,
-    "safety_recall": 1.0
+    "brier": 0.0728
   }
 }

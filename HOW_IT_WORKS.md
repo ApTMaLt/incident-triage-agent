@@ -91,7 +91,7 @@ flowchart TD
 ## 5. Шаг 3. Подготовка базы знаний: чанкинг, мультиязычность и атомарная запись
 
 ### Почему нельзя индексировать ранбук целиком
-Текущие 22 ранбука небольшие (`~1–2 КБ`), но API принимает ранбуки до `50 000` символов, а бот — файлы до `1 МБ`. Индексация файла целиком даёт двойной сбой:
+Встроенные **100** ранбуков имеют размер `~1–3 КБ`, но API принимает ранбуки до `50 000` символов, а бот — файлы до `1 МБ`. Индексация файла целиком даёт двойной сбой:
 1. Модель эмбеддингов обрезает хвост текста (где обычно лежит секция `## Remediation` и команды).
 2. При вставке в `num_ctx = 4096` гигантский ранбук вытесняет `system_prompt` и сам лог ошибки.
 
@@ -99,10 +99,10 @@ flowchart TD
 1. Режет Markdown по секционным заголовкам (`##` / `###`), сохраняя заголовок документа (`# Title`) в каждом чанке для контекста.
 2. Если одна секция превышает `CHUNK_MAX_CHARS` (`1200`), дополнительно дробит её по абзацам или строкам с перекрытием `CHUNK_OVERLAP_CHARS` (`150`).
 3. Каждый чанк получает метаданные: `source_file`, `title`, `error_type`, `section_title`, `chunk_index` и флаг **`is_remediation`** (определяется декларативно по ключевым словам из `config/runbook_rules.json`).
-4. Сейчас 22 ранбука превращаются в **88 смысловых чанков**, а каталог `/api/v1/runbooks` и `/health` дедуплицирует их по `source_file` и по-прежнему честно показывает **22 уникальных ранбука**.
+4. Сейчас **100** ранбуков превращаются в **478 смысловых чанков**, а каталог `/api/v1/runbooks` и `/health` дедуплицирует их по `source_file` и честно показывает **100 уникальных ранбуков**.
 
 ### Почему мультиязычная модель эмбеддингов
-Все 22 встроенных ранбука написаны на **английском** (`0` кириллицы), но инженер может спросить по-русски (*«закончились коннекты в постгресе»*).
+Все **100** встроенных ранбуков написаны на **английском** (`0` кириллицы), но инженер может спросить по-русски (*«закончились коннекты в постгресе»*).
 - Англоязычная `BAAI/bge-small-en-v1.5` на таком запросе полностью ломалась (возвращала `ssl_certificate_expired.md` для PostgreSQL и `mysql_lock_wait_timeout.md` для Docker).
 - Поэтому выбрана компактная мультиязычная **`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`** (384 dim, 0.22 GB), работающая через **FastEmbed ONNX строго на CPU** — чтобы не делить 6 ГБ VRAM с LLM.
 - Кэш модели хранится в постоянном каталоге `FASTEMBED_CACHE_DIR` (`./data/fastembed_cache`), а не во временной папке ОС.
@@ -211,7 +211,7 @@ flowchart TD
 - **История и HITL-аудит (`src/core/storage.py`):** `GET /api/v1/incidents` отдаёт последние инциденты, `POST /api/v1/approvals` и инлайн-кнопки **«Подтвердить / Отклонить»** в Telegram-боте фиксируют решения оператора для `dangerous_commands` (без автовыполнения команд).
 - **MCP-сервер (`src/mcp_server.py`):** stdio JSON-RPC 2.0 интерфейс (`initialize`, `tools/list`, `tools/call`) для подключения `search_knowledge_base`, `check_service_health`, `parse_log_stacktrace` и `discover_process_trace` в Cursor / Claude Desktop.
 - **3-уровневый Safety Net (`src/agent/command_guardrail.py`):** разделяет команды на `SAFE_READONLY`, `NEEDS_APPROVAL` и `DESTRUCTIVE_BLOCKED` (неизвестные → fail-safe `NEEDS_APPROVAL`).
-- **Process Mining и топология (`src/mining/process_miner.py`):** строит граф зависимостей `depends_on` из `config/services.json` и DFG-выжимку из `data/event_logs/historical_traces.csv` на `networkx.DiGraph` (ранний выход в ReAct при наличии `process_trace` + `service_health`).
+- **Process Mining и топология — *experimental / prototype* (`src/mining/process_miner.py`):** строит граф зависимостей `depends_on` из `config/services.json` и DFG-выжимку из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий) на `networkx.DiGraph` (ранний выход в ReAct при наличии `process_trace` + `service_health`).
 - **Каскадный роутер `SRE-Jev` и самообучение (`src/jev/`, `src/mining/runbook_synthesizer.py`):** CPU-классификатор (`scikit-learn` `LogisticRegression` + Platt scaling, безопасные JSON-веса в `data/jev_models/router_model.json`, без `pickle`). В `v1.2.0` артефакт переведён на компактные **8 скалярных признаков** RRF/BM25/dense/service (`v-exp-8-scalar-balanced`, `feature_dim=8` при сохранении поддержки 392-dim): **`accuracy=0.936`**, **`brier=0.0724`**, **`fast_path_rate=0.618 (68/110)`**, **`fast_path_error_rate=0.000`** (`threshold=0.90`). Подтверждённые решения через `POST /api/v1/feedback` синтезируются в новые `.md`-ранбуки и переобучают модель с **Atomic Shadow Swap** (`safety_recall == 1.0`). Результаты экспериментов: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
 - **Профиль мониторинга (`monitoring/`):** `docker compose --profile monitoring up` поднимает Prometheus, Alertmanager и Grafana с готовым дашбордом и правилами [`monitoring/alerts.yml`](monitoring/alerts.yml) (проверяются `promtool check rules` в CI).
 - **Веб-дашборд (`GET /ui`):** zero-build HTML/JS панель (`src/api/static/ui.html`) со статусом `SRE-Jev`, формой триажа (опциональный `X-API-Key`), кнопками **`👍 Helpful / 👎 Not Helpful`** (`POST /api/v1/feedback`), историей инцидентов (`GET /api/v1/incidents`), таблицей `HITL Approval Audit` (`GET /api/v1/approvals`), панелью топологии и DFG (`GET /api/v1/topology`) и поиском по каталогу из **100** проверенных ранбуков.

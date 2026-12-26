@@ -6,6 +6,8 @@ import threading
 import time
 from typing import Any
 
+import numpy as np
+
 from src.agent.context_builder import (
     ensure_missing_context,
     format_socket_badge,
@@ -33,7 +35,7 @@ from src.core.observability import log_stage_duration
 from src.core.ollama_client import get_llm_client
 from src.core.sanitizer import sanitize_log
 from src.jev.arbiter import SREJevArbiter, jev_arbiter
-from src.jev.features import extract_retrieval_signals
+from src.jev.features import SCALAR_FEATURE_COUNT, extract_retrieval_signals
 from src.rag.runbook_service import runbook_service
 from src.schemas.incident import ExecutionRoute, IncidentReport
 
@@ -165,9 +167,12 @@ class AgentOrchestrator:
             matches = list(search_res.get("matches") or [])
             if not matches:
                 return None, 0.0
-            from src.agent.tools import get_vector_store
+            if self.arbiter.active_model.feature_dim == SCALAR_FEATURE_COUNT:
+                embedding = np.zeros(0, dtype=np.float32)
+            else:
+                from src.agent.tools import get_vector_store
 
-            embedding = get_vector_store().generate_embeddings([sanitized_log[:800]])[0]
+                embedding = get_vector_store().generate_embeddings([sanitized_log[:800]])[0]
             signals = extract_retrieval_signals(sanitized_log, matches, detected_service=service)
             decision = self.arbiter.route(embedding, signals)
             if decision.route != "FAST_PATH":
@@ -204,6 +209,7 @@ class AgentOrchestrator:
         sanitized_log = sanitize_log(raw_log)
         fast_report, jev_confidence = self._try_fast_path(sanitized_log, service, started_at)
         if fast_report is not None:
+            metrics_registry.record_inference_duration(time.perf_counter() - started_at)
             return fast_report
 
         messages = prepare_initial_messages(sanitized_log, service, get_system_prompt())

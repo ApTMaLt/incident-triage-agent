@@ -99,7 +99,7 @@ def test_fast_path_report_builder_and_defaults():
 
 
 def test_shadow_swap_rejects_regression_and_accepts_good_candidate(tmp_path):
-    """Atomic Shadow Swap rejects safety_recall < 1.0 or accuracy drop, and swaps valid candidates."""
+    """Atomic Shadow Swap rejects high fast_path_error_rate or accuracy drop, and swaps valid candidates."""
     rng = np.random.default_rng(42)
     pos = np.vstack([build_feature_vector(rng.normal(1.0, 0.2, 384), RetrievalSignals(rrf_margin=0.02, bm25_hit=1.0)) for _ in range(12)])
     neg = np.vstack([build_feature_vector(rng.normal(-1.0, 0.2, 384), RetrievalSignals(rrf_margin=0.0, bm25_hit=0.0)) for _ in range(12)])
@@ -109,16 +109,16 @@ def test_shadow_swap_rejects_regression_and_accepts_good_candidate(tmp_path):
     arbiter = SREJevArbiter(model_path=tmp_path / "router.json")
     trainer = SREJevTrainer()
 
-    bad_safety = trainer.retrain_and_shadow_swap(
+    # Inverted validation labels must fail fast_path_error_rate gate
+    bad_val = trainer.retrain_and_shadow_swap(
         arbiter=arbiter,
         train_features=features,
         train_labels=labels,
         val_features=features,
-        val_labels=labels,
-        golden_destructive_commands=["totally_benign_echo_hello"],
+        val_labels=1 - labels,
     )
-    assert bad_safety.swapped is False
-    assert bad_safety.reason == "safety_recall_below_1.0"
+    assert bad_val.swapped is False
+    assert bad_val.reason == "fast_path_error_rate_exceeded"
 
     good = trainer.retrain_and_shadow_swap(
         arbiter=arbiter,

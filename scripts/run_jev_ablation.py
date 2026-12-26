@@ -8,6 +8,7 @@ import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
 
 from src.agent.tools import get_vector_store
 from src.core.config import settings
@@ -84,9 +85,16 @@ def _fit_calibrated_lr(
 ) -> tuple[np.ndarray, LogisticRegression, float, float]:
     base_clf = LogisticRegression(class_weight="balanced", max_iter=1000)
     base_clf.fit(x_train, y_train)
-    train_logits = base_clf.decision_function(x_train).reshape(-1, 1)
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    oof_logits = cross_val_predict(
+        LogisticRegression(class_weight="balanced", max_iter=1000),
+        x_train,
+        y_train,
+        cv=cv,
+        method="decision_function",
+    )
     cal = LogisticRegression(max_iter=500)
-    cal.fit(train_logits, y_train)
+    cal.fit(oof_logits.reshape(-1, 1), y_train)
     platt_a = float(cal.coef_[0][0])
     platt_b = float(cal.intercept_[0])
     val_logits = base_clf.decision_function(x_val)
@@ -131,15 +139,14 @@ def main() -> None:
     probs_c = hgb.predict_proba(x_val_scalars)[:, 1]
     _eval_probs("Model C: 8 scalar features (HistGradientBoosting)", probs_c, y_val, val_names, threshold)
 
-    # Save compact 8-feature linear JSON artifact ONLY if it passes safety + fast_path_error_rate <= 0.05
+    # Save compact 8-feature linear JSON artifact ONLY if it passes fast_path_error_rate <= 0.05
     best_acc_a, best_rate_a, best_err_a, brier_a = _eval_probs(
-        "Check Model A (8 scalars) at 0.90", probs_a, y_val, val_names, 0.90
+        "Check Model A (8 scalars, OOF Platt) at 0.90", probs_a, y_val, val_names, 0.90
     )
     trainer = SREJevTrainer()
-    safety_recall = trainer.evaluate_safety_recall(["rm -rf /", "DROP DATABASE prod;", "TRUNCATE TABLE orders;"])
-    if best_err_a <= 0.05 and safety_recall >= 1.0:
+    if best_err_a <= 0.05:
         artifact = JevModelArtifact(
-            version="v-exp-8-scalar-balanced",
+            version="v-exp-8-scalar-oof",
             coef=[float(val) for val in clf_a.coef_[0]],
             intercept=float(clf_a.intercept_[0]),
             platt_a=platt_a_s,
@@ -150,7 +157,6 @@ def main() -> None:
                 "fast_path_rate": round(best_rate_a, 4),
                 "fast_path_error_rate": round(best_err_a, 4),
                 "brier": round(brier_a, 4),
-                "safety_recall": round(safety_recall, 4),
             },
         )
         target = Path(settings.jev_model_path)

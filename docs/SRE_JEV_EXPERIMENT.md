@@ -50,6 +50,30 @@ Expanding generic RU wrapper and typo perturbations in `scripts/prepare_jev_data
 
 Selected artifact **`v-exp-8-scalar-balanced` (Model A, `feature_dim=8`)** passed all validation gates and replaced `data/jev_models/router_model.json` (`v1.2.0`), achieving **`accuracy = 0.936`**, **`brier = 0.0724`** (vs `0.882` / `0.1038` for the 392-dim Model B), **`fast_path_rate = 0.618 (68/110)`**, **`fast_path_error_rate = 0.000`**, and pushing `Near-miss PostgreSQL Slow SELECT` down from `0.773` to `0.160`. `SREJevArbiter` dispatches on `model.feature_dim` (`8` vs `392`) for full backward compatibility.
 
+## Stage 3 — Leak-Free Out-of-Fold Platt Calibration (`StratifiedKFold(5)`)
+
+Replacing in-sample Platt scaling with out-of-fold `cross_val_predict(..., method="decision_function")` removed calibration leakage and removed the decoupled regex `safety_recall` from the ML retraining gate:
+
+| Model (OOF Platt, `threshold=0.90`) | `accuracy` | `fast_path_rate` | `fast_path_error_rate` | `brier` |
+|---|---:|---:|---:|---:|
+| **Model A:** 8 scalar features (balanced LR + OOF Platt) | **0.936** | **0.618 (68/110)** | **0.000** | **0.0728** |
+| Model B: 392 full features (emb + 8 scalars, OOF Platt) | 0.900 | 0.573 (63/110) | **0.000** | 0.0833 |
+
+Active artifact: **`v-exp-8-scalar-oof`** (`feature_dim=8`, saved to `data/jev_models/router_model.json`). Notice Model B's `fast_path_rate` dropped from `0.655` (in-sample) to `0.573` (OOF), confirming the 392-dim model had mild in-sample calibration optimism.
+
+## Partial Live E2E Probe (`scripts/eval_e2e.py`, local Ollama)
+
+First 4 completed benchmark cases (stopped after 240s wall-clock cap during case #5 on local Ollama):
+
+| Case | Route | Result | Latency |
+|---|---|---|---:|
+| #1 PostgreSQL Connection Pool Exhaustion (EN) | `FAST_JEV` | HIT (`postgresql_pool_exhaustion.md`) | **1.6 s** |
+| #2 Kafka Consumer Group Rebalance Timeout (EN) | `SLOW_REACT_PM` (`prob=0.899`) | MISS (`jvm_gc_overhead_limit_exceeded.md`) | 130.5 s |
+| #3 JVM OutOfMemoryError Java Heap Space (EN) | `FAST_JEV` | HIT (`jvm_oom_heap_space.md`) | **0.1 s** |
+| #4 Nginx Upstream Connection Refused (EN) | `FAST_JEV` | HIT (`nginx_502_bad_gateway.md`) | **1.6 s** |
+
+**Takeaway:** `FAST_JEV` cuts latency by ~**80–1300×** (`0.1–1.6 s` vs `130.5 s` on `SLOW_PATH`), while the full 110-case live LLM run remains a separate offline benchmark due to local Ollama throughput.
+
 ## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
 
 Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 runbooks (478 chunks), comparing hybrid RRF baseline vs RRF + CPU ONNX `TextCrossEncoder` (`Xenova/ms-marco-MiniLM-L-6-v2`):

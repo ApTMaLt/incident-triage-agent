@@ -151,10 +151,23 @@
       }
     }
 
+    function apiHeaders(includeJson = false) {
+      const headers = {};
+      if (includeJson) headers["Content-Type"] = "application/json";
+      const apiKey = (document.getElementById("api-key-input")?.value || "").trim();
+      if (apiKey) headers["X-API-Key"] = apiKey;
+      return headers;
+    }
+
     async function loadIncidents() {
       const tbody = document.getElementById("incidents-body");
       try {
-        const data = await (await fetch("/api/v1/incidents?limit=15")).json();
+        const resp = await fetch("/api/v1/incidents?limit=15", { headers: apiHeaders() });
+        const data = await resp.json();
+        if (!resp.ok) {
+          tbody.innerHTML = `<tr><td colspan="4" class="muted">HTTP ${resp.status}: ${esc(data.message || data.detail)}</td></tr>`;
+          return;
+        }
         if (!data.items || !data.items.length) {
           tbody.innerHTML = `<tr><td colspan="4" class="muted">No incidents recorded yet.</td></tr>`;
           return;
@@ -197,7 +210,12 @@
     async function loadApprovals() {
       const tbody = document.getElementById("approvals-body");
       try {
-        const data = await (await fetch("/api/v1/approvals?limit=20")).json();
+        const resp = await fetch("/api/v1/approvals?limit=20", { headers: apiHeaders() });
+        const data = await resp.json();
+        if (!resp.ok) {
+          tbody.innerHTML = `<tr><td colspan="5" class="muted">HTTP ${resp.status}: ${esc(data.message || data.detail)}</td></tr>`;
+          return;
+        }
         if (!data.items || !data.items.length) {
           tbody.innerHTML = `<tr><td colspan="5" class="muted">No approval audit records yet.</td></tr>`;
           return;
@@ -257,7 +275,12 @@
       const service = (document.getElementById("topology-service-input")?.value || "").trim();
       const url = service ? `/api/v1/topology?service=${encodeURIComponent(service)}` : "/api/v1/topology";
       try {
-        const data = await (await fetch(url)).json();
+        const resp = await fetch(url, { headers: apiHeaders() });
+        const data = await resp.json();
+        if (!resp.ok) {
+          out.innerHTML = `<span class="badge b-err">HTTP ${resp.status}: ${esc(data.message || data.detail)}</span>`;
+          return;
+        }
         const edgesText = (data.edges || []).map(edge => `<code>${esc(edge.source)} -&gt; ${esc(edge.target)}</code>`).join(", ") || "No dependency edges configured.";
         let html = `<div>Services: <code>${esc(data.service_count)}</code> | Dependency edges: <code>${esc(data.edge_count)}</code></div><div style="margin-top:6px;">${edgesText}</div>`;
         if (data.dfg) {
