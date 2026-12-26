@@ -1,5 +1,6 @@
 """Compares baseline RRF vs RRF + CPU ONNX Cross-Encoder Reranker on data/benchmark_cases.json."""
 
+import argparse
 import json
 import time
 from pathlib import Path
@@ -49,17 +50,29 @@ def _evaluate(label: str, retriever: RunbookRetriever, cases: list[dict], rerank
 
 def main() -> None:
     """Run apples-to-apples RRF vs RRF+Reranker evaluation."""
+    parser = argparse.ArgumentParser(description="Compare RRF baseline vs CrossEncoder reranker.")
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Optional fastembed TextCrossEncoder model name (defaults to settings.reranker_model).",
+    )
+    args = parser.parse_args()
+
     bench_path = Path(settings.project_root) / "data" / "benchmark_cases.json"
     cases = json.loads(bench_path.read_text(encoding="utf-8"))
     store = get_vector_store()
     retriever = RunbookRetriever(store=store)
 
     original_flag = settings.reranker_enabled
+    original_model = settings.reranker_model
     try:
+        if args.model:
+            settings.reranker_model = args.model
         _evaluate("RRF baseline", retriever, cases, reranker_enabled=False)
-        _evaluate("RRF + CrossEncoder Reranker", retriever, cases, reranker_enabled=True)
+        _evaluate(f"RRF + CrossEncoder ({settings.reranker_model})", retriever, cases, reranker_enabled=True)
     finally:
         settings.reranker_enabled = original_flag
+        settings.reranker_model = original_model
 
 
 if __name__ == "__main__":

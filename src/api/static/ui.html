@@ -109,6 +109,15 @@
         </table>
       </div>
     </div>
+
+    <div class="card" style="margin-bottom: 16px;">
+      <h2>Service Topology &amp; Process Mining (DFG)</h2>
+      <div style="display: flex; gap: 8px; margin-bottom: 10px;">
+        <input id="topology-service-input" placeholder="Optional service name for DFG (e.g. nginx, api, postgresql)" style="margin-bottom: 0;" />
+        <button type="button" onclick="loadTopology()">Inspect</button>
+      </div>
+      <div id="topology-output" class="muted">Loading...</div>
+    </div>
   </div>
 
   <script>
@@ -207,6 +216,59 @@
       }
     }
 
+    let lastAnalyzeContext = null;
+
+    async function sendFeedback(helpful) {
+      const fbOut = document.getElementById("feedback-output");
+      if (!lastAnalyzeContext || !fbOut) return;
+      const apiKey = document.getElementById("api-key-input").value.trim();
+      const headers = { "Content-Type": "application/json" };
+      if (apiKey) headers["X-API-Key"] = apiKey;
+      fbOut.innerHTML = `<span class="muted">Sending feedback...</span>`;
+      try {
+        const resp = await fetch("/api/v1/feedback", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            cleaned_log: lastAnalyzeContext.rawLog,
+            service_name: lastAnalyzeContext.serviceName,
+            error_signature: lastAnalyzeContext.errorSignature,
+            root_cause: lastAnalyzeContext.rootCause,
+            fix_commands: lastAnalyzeContext.fixCommands,
+            helpful,
+            synthesize_runbook: false
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          fbOut.innerHTML = `<span class="badge b-err">HTTP ${resp.status}: ${esc(data.message || data.detail)}</span>`;
+          return;
+        }
+        fbOut.innerHTML = `<span class="badge b-ok">Feedback recorded (${helpful ? "helpful" : "needs LLM"})</span>`;
+        loadJevStatus();
+      } catch (err) {
+        fbOut.innerHTML = `<span class="badge b-err">${esc(err)}</span>`;
+      }
+    }
+
+    async function loadTopology() {
+      const out = document.getElementById("topology-output");
+      if (!out) return;
+      const service = (document.getElementById("topology-service-input")?.value || "").trim();
+      const url = service ? `/api/v1/topology?service=${encodeURIComponent(service)}` : "/api/v1/topology";
+      try {
+        const data = await (await fetch(url)).json();
+        const edgesText = (data.edges || []).map(edge => `<code>${esc(edge.source)} -&gt; ${esc(edge.target)}</code>`).join(", ") || "No dependency edges configured.";
+        let html = `<div>Services: <code>${esc(data.service_count)}</code> | Dependency edges: <code>${esc(data.edge_count)}</code></div><div style="margin-top:6px;">${edgesText}</div>`;
+        if (data.dfg) {
+          html += `<pre style="margin-top:10px;">${esc(data.dfg.summary)}\nCases analyzed: ${esc(data.dfg.cases_analyzed)} | DFG edges: ${esc(data.dfg.dfg_edges)}</pre>`;
+        }
+        out.innerHTML = html;
+      } catch (err) {
+        out.innerHTML = `<span class="badge b-err">Failed to load topology: ${esc(err)}</span>`;
+      }
+    }
+
     async function runAnalyze() {
       const btn = document.getElementById("analyze-btn");
       const out = document.getElementById("analyze-output");
@@ -235,6 +297,13 @@
         const cmdsHtml = (data.evaluated_commands || []).map(item =>
           `<div>${riskBadge(item.risk_level)} <code>${esc(item.command)}</code></div>`
         ).join("");
+        lastAnalyzeContext = {
+          rawLog,
+          serviceName: data.service_name || service || "unknown",
+          errorSignature: data.error_signature || "",
+          rootCause: data.root_cause || "",
+          fixCommands: data.fix_commands || []
+        };
         out.innerHTML = `
           <div>
             <span class="badge b-ok">${esc(data.execution_route)}</span>
@@ -244,6 +313,11 @@
           <p><strong>${esc(data.service_name)}</strong>: ${esc(data.root_cause)}</p>
           <div class="muted">Runbook: <code>${esc(data.runbook_source)}</code></div>
           <div style="margin-top:8px;">${cmdsHtml}</div>
+          <div style="margin-top:10px; display:flex; gap:8px; align-items:center;">
+            <button type="button" onclick="sendFeedback(true)">&#x1F44D; Helpful</button>
+            <button type="button" onclick="sendFeedback(false)" style="background:#334155;color:#e2e8f0;">&#x1F44E; Not Helpful</button>
+            <span id="feedback-output"></span>
+          </div>
         `;
         loadIncidents();
         loadApprovals();
@@ -259,6 +333,7 @@
       loadIncidents();
       loadRunbooks();
       loadApprovals();
+      loadTopology();
     }
 
     refreshAll();

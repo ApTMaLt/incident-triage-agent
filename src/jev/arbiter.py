@@ -15,7 +15,7 @@ import numpy as np
 
 from src.agent.report_builder import finalize_report
 from src.core.config import settings
-from src.jev.features import FEATURE_DIM, RetrievalSignals, build_feature_vector
+from src.jev.features import SCALAR_FEATURE_COUNT, RetrievalSignals, build_feature_vector
 from src.schemas.incident import ExecutionRoute, IncidentReport
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ class JevModelArtifact:
     intercept: float
     platt_a: float = 1.0
     platt_b: float = 0.0
-    feature_dim: int = FEATURE_DIM
+    feature_dim: int = SCALAR_FEATURE_COUNT
     metrics: dict[str, float] | None = None
 
     def predict_proba(self, features: np.ndarray) -> float:
@@ -126,7 +126,10 @@ class SREJevArbiter:
         if model is None:
             return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="model_not_loaded", agreement_passed=False)
 
-        features = build_feature_vector(embedding, signals)
+        if model.feature_dim == SCALAR_FEATURE_COUNT:
+            features = np.asarray(signals.as_list(), dtype=np.float32)
+        else:
+            features = build_feature_vector(embedding, signals)
         confidence = model.predict_proba(features)
         agreement_passed = (signals.bm25_hit >= 0.5) or (signals.rrf_margin >= settings.jev_min_rrf_margin)
         if confidence >= settings.jev_confidence_threshold and agreement_passed:

@@ -131,24 +131,25 @@ def main() -> None:
     probs_c = hgb.predict_proba(x_val_scalars)[:, 1]
     _eval_probs("Model C: 8 scalar features (HistGradientBoosting)", probs_c, y_val, val_names, threshold)
 
-    # Save best linear JSON artifact ONLY if it passes safety + fast_path_error_rate <= 0.05
-    best_acc_b, best_rate_b, best_err_b, _ = _eval_probs(
-        "Check Model B at 0.90", probs_b, y_val, val_names, 0.90
+    # Save compact 8-feature linear JSON artifact ONLY if it passes safety + fast_path_error_rate <= 0.05
+    best_acc_a, best_rate_a, best_err_a, brier_a = _eval_probs(
+        "Check Model A (8 scalars) at 0.90", probs_a, y_val, val_names, 0.90
     )
     trainer = SREJevTrainer()
     safety_recall = trainer.evaluate_safety_recall(["rm -rf /", "DROP DATABASE prod;", "TRUNCATE TABLE orders;"])
-    if best_err_b <= 0.05 and safety_recall >= 1.0:
+    if best_err_a <= 0.05 and safety_recall >= 1.0:
         artifact = JevModelArtifact(
-            version="v-exp-392-balanced",
-            coef=[float(val) for val in clf_b.coef_[0]],
-            intercept=float(clf_b.intercept_[0]),
-            platt_a=platt_a_f,
-            platt_b=platt_b_f,
-            feature_dim=int(x_train_full.shape[1]),
+            version="v-exp-8-scalar-balanced",
+            coef=[float(val) for val in clf_a.coef_[0]],
+            intercept=float(clf_a.intercept_[0]),
+            platt_a=platt_a_s,
+            platt_b=platt_b_s,
+            feature_dim=SCALAR_FEATURE_COUNT,
             metrics={
-                "accuracy": round(best_acc_b, 4),
-                "fast_path_rate": round(best_rate_b, 4),
-                "fast_path_error_rate": round(best_err_b, 4),
+                "accuracy": round(best_acc_a, 4),
+                "fast_path_rate": round(best_rate_a, 4),
+                "fast_path_error_rate": round(best_err_a, 4),
+                "brier": round(brier_a, 4),
                 "safety_recall": round(safety_recall, 4),
             },
         )

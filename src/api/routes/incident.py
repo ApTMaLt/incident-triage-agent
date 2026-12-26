@@ -9,6 +9,7 @@ from src.agent.orchestrator import AgentOrchestrator
 from src.api.dependencies import get_agent_orchestrator, get_state_store, verify_api_key
 from src.core.exceptions import ModelBusyError, ModelInferenceError
 from src.core.storage import SQLiteStateStore
+from src.mining.process_miner import process_miner
 from src.schemas.errors import ErrorResponse
 from src.schemas.history import (
     ApprovalAuditItem,
@@ -141,3 +142,25 @@ def list_command_approvals(
     """Return recent operator approval/rejection audit records ordered newest first."""
     items = [ApprovalAuditItem(**row) for row in store.list_approvals(limit=limit)]
     return ApprovalAuditResponse(total=len(items), items=items)
+
+
+@router.get(
+    "/api/v1/topology",
+    summary="Inspect service dependency graph and optional ProcessMiner DFG summary",
+)
+def get_service_topology(
+    service: str | None = Query(default=None, description="Optional service name for DFG discovery"),
+) -> dict[str, Any]:
+    """Return service dependency edges from config/services.json and optional DFG summary."""
+    graph = process_miner.build_topology_graph()
+    nodes = sorted(graph.nodes())
+    edges = [{"source": src, "target": dst} for src, dst in sorted(graph.edges())]
+    payload: dict[str, Any] = {
+        "nodes": nodes,
+        "edges": edges,
+        "service_count": len(nodes),
+        "edge_count": len(edges),
+    }
+    if service and service.strip():
+        payload["dfg"] = process_miner.discover(service_name=service.strip())
+    return payload

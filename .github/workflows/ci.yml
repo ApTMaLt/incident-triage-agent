@@ -32,6 +32,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate Prometheus alert rules with promtool
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "${{ github.workspace }}/monitoring:/monitoring:ro" \
+            prom/prometheus:latest check rules /monitoring/alerts.yml
+
       - name: Build API Docker image
         run: docker build -t incident-triage-api:ci .
 

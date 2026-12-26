@@ -8,7 +8,7 @@
 
 На входе всегда две сущности:
 1. **Инцидент** — неструктурированный, «грязный» лог ошибки, стектрейс или русскоязычное описание проблемы от дежурного инженера (опционально с подсказкой имени сервиса).
-2. **База знаний и инфраструктура** — набор Markdown-регламентов (`data/runbooks/*.md`, сейчас 22 файла) и декларативная топология сервисов (`config/services.json`, 13 сервисов).
+2. **База знаний и инфраструктура** — набор Markdown-регламентов (`data/runbooks/*.md`, сейчас **100** проверенных файлов / **478** чанков) и декларативная топология сервисов (`config/services.json`, 13 сервисов с `depends_on`).
 
 **Главная задача:** быстро локализовать причину сбоя, проверить реальную доступность сервиса по сети, подобрать *действительно релевантный* регламент (на английском или русском запросе) и вернуть строго валидированный план восстановления (`IncidentReport`), при этом:
 - **не отправлять секреты** из логов в LLM и логи приложения;
@@ -22,31 +22,27 @@
 
 ```mermaid
 flowchart TD
-    User["Инженер / Клиент"] --> TG["Telegram-бот (aiogram 3)"]
-    User --> API["FastAPI REST API (/api/v1/*)"]
+    User["Инженер / Alertmanager / MCP-клиент"] --> TG["Telegram-бот (aiogram 3)"]
+    User --> API["FastAPI REST API (/api/v1/*) + GET /ui"]
+    User --> MCP["MCP-сервер (stdio JSON-RPC 2.0)"]
     TG -->|"API_BASE_URL (Docker Compose)"| API
 
-    API --> MW["Request Context (X-Request-ID)\n+ API Key / Allowlist / Лимит файла"]
+    API --> MW["Request Context (X-Request-ID)\n+ API Key / Allowlist / Лимит файла / /metrics"]
     MW --> SAN["1. Маскирование секретов (LogSanitizer)"]
-    SAN --> SEM["2. Очередь GPU (Semaphore + timeout -> HTTP 429)"]
-    SEM --> CTX["3. Бюджет raw_log (60% голова + 40% хвост)"]
-
-    CTX --> ORCH["4. Автономный ReAct-цикл (AgentOrchestrator)"]
+    SAN --> DEDUP_ALERT["Alertmanager Dedup + История\n(SQLiteStateStore, WAL)"]
+    DEDUP_ALERT --> RAG["2. Гибридный RAG (Dense + BM25 + RRF k=60)\n+ авто-присоединение Remediation"]
+    RAG --> JEV{"3. SRE-Jev (CPU, 8 признаков)\nprob >= 0.90 и согласие RRF/BM25?"}
+    JEV -- "Да (FAST_PATH, <1s, 0 MB VRAM)" --> REP
+    JEV -- "Нет (SLOW_PATH)" --> SEM["4. Очередь GPU (Semaphore + timeout -> HTTP 429)"]
+    SEM --> ORCH["5. Автономный ReAct-цикл (AgentOrchestrator)"]
     ORCH <--> LLM["OpenAICompatibleLLMClient (/v1/chat/completions)\nOllama / llama.cpp / vLLM / SGLang"]
-    ORCH --> PARSE["ToolCallParser (native / raw_decode JSON)"]
-    PARSE --> DEDUP{"Вызов уже был?"}
-    DEDUP -- "Да" --> CACHE["Вернуть кэшированный результат"]
-    DEDUP -- "Нет" --> TOOLS["Инструменты агента:\nLogParser | KnowledgeSearchTool | NetworkDiagnostics"]
+    ORCH --> TOOLS["Инструменты агента:\nLogParser | KnowledgeSearchTool | NetworkDiagnostics | ProcessMiner (DFG)"]
+    TOOLS --> ORCH
 
-    TOOLS --> RET["5. Гибридный RAG (Dense + BM25 + RRF k=60)\n+ авто-присоединение Remediation"]
-    RET --> BUDGET["6. Бюджет контекста ранбука\n(приоритет секции Remediation)"]
-    BUDGET --> ORCH
-    CACHE --> ORCH
-
-    ORCH --> SAFE["7. Пост-цикловая страховка\n(ensure_missing_context)"]
-    SAFE --> GEN["8. Финальный Structured JSON\n(response_format: json_schema)"]
-    GEN --> REP["9. Верификация и Guardrails (ReportBuilder):\nrunbook_relevant + CommandRiskGuardrail"]
-    REP --> OUT["Готовый IncidentReport + agent_steps\n(HTML в Telegram / JSON в API)"]
+    ORCH --> GEN["6. Финальный Structured JSON\n(response_format: json_schema)"]
+    GEN --> REP["7. Верификация и 3-уровневый Safety Net:\nSAFE_READONLY / NEEDS_APPROVAL / DESTRUCTIVE_BLOCKED"]
+    REP --> OUT["IncidentReport + agent_steps\n(GET /ui, Telegram HITL, GET /api/v1/incidents & /approvals)"]
+    OUT --> FB["Operator Feedback (POST /api/v1/feedback)\n-> RunbookSynthesizer + Atomic Shadow Swap"]
 ```
 
 ---
@@ -216,17 +212,16 @@ flowchart TD
 - **MCP-сервер (`src/mcp_server.py`):** stdio JSON-RPC 2.0 интерфейс (`initialize`, `tools/list`, `tools/call`) для подключения `search_knowledge_base`, `check_service_health`, `parse_log_stacktrace` и `discover_process_trace` в Cursor / Claude Desktop.
 - **3-уровневый Safety Net (`src/agent/command_guardrail.py`):** разделяет команды на `SAFE_READONLY`, `NEEDS_APPROVAL` и `DESTRUCTIVE_BLOCKED` (неизвестные → fail-safe `NEEDS_APPROVAL`).
 - **Process Mining и топология (`src/mining/process_miner.py`):** строит граф зависимостей `depends_on` из `config/services.json` и DFG-выжимку из `data/event_logs/historical_traces.csv` на `networkx.DiGraph` (ранний выход в ReAct при наличии `process_trace` + `service_health`).
-- **Каскадный роутер `SRE-Jev` и самообучение (`src/jev/`, `src/mining/runbook_synthesizer.py`):** CPU-классификатор (`scikit-learn` + Platt scaling, безопасные JSON-веса) направляет очевидные совпадения в `FAST_PATH` (`<1s`, 0 MB VRAM), а нетиповые/OOD/near-miss — в `SLOW_PATH`. Подтверждённые решения через `POST /api/v1/feedback` синтезируются в новые `.md`-ранбуки и переобучают модель с **Atomic Shadow Swap** (`safety_recall == 1.0`). Результаты экспериментов: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
-- **Профиль мониторинга (`monitoring/`):** `docker compose --profile monitoring up` поднимает Prometheus, Alertmanager и Grafana с готовым дашбордом.
-- **Веб-дашборд (`GET /ui`):** zero-build HTML/JS панель (`src/api/static/ui.html`) со статусом `SRE-Jev`, формой триажа, историей инцидентов и поиском по каталогу из **100** проверенных ранбуков.
-- **Опциональный Cross-Encoder Reranker (`src/rag/reranker.py`):** при `RERANKER_ENABLED=true` переранжирует top-K кандидатов RRF через CPU ONNX `TextCrossEncoder` (с безопасным fallback на порядок RRF).
+- **Каскадный роутер `SRE-Jev` и самообучение (`src/jev/`, `src/mining/runbook_synthesizer.py`):** CPU-классификатор (`scikit-learn` `LogisticRegression` + Platt scaling, безопасные JSON-веса в `data/jev_models/router_model.json`, без `pickle`). В `v1.2.0` артефакт переведён на компактные **8 скалярных признаков** RRF/BM25/dense/service (`v-exp-8-scalar-balanced`, `feature_dim=8` при сохранении поддержки 392-dim): **`accuracy=0.936`**, **`brier=0.0724`**, **`fast_path_rate=0.618 (68/110)`**, **`fast_path_error_rate=0.000`** (`threshold=0.90`). Подтверждённые решения через `POST /api/v1/feedback` синтезируются в новые `.md`-ранбуки и переобучают модель с **Atomic Shadow Swap** (`safety_recall == 1.0`). Результаты экспериментов: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
+- **Профиль мониторинга (`monitoring/`):** `docker compose --profile monitoring up` поднимает Prometheus, Alertmanager и Grafana с готовым дашбордом и правилами [`monitoring/alerts.yml`](monitoring/alerts.yml) (проверяются `promtool check rules` в CI).
+- **Веб-дашборд (`GET /ui`):** zero-build HTML/JS панель (`src/api/static/ui.html`) со статусом `SRE-Jev`, формой триажа (опциональный `X-API-Key`), кнопками **`👍 Helpful / 👎 Not Helpful`** (`POST /api/v1/feedback`), историей инцидентов (`GET /api/v1/incidents`), таблицей `HITL Approval Audit` (`GET /api/v1/approvals`), панелью топологии и DFG (`GET /api/v1/topology`) и поиском по каталогу из **100** проверенных ранбуков.
+- **Опциональный Cross-Encoder Reranker (`src/rag/reranker.py`):** при `RERANKER_ENABLED=true` переранжирует top-K кандидатов RRF через CPU ONNX `TextCrossEncoder`. Замер `scripts/eval_reranker.py` показал, что англоцентричный `Xenova/ms-marco-MiniLM-L-6-v2` добавляет ~132× задержки (`19.8 ms → 2618.1 ms`) и снижает `Recall@3` (`0.990 → 0.971`) и `MRR` (`0.981 → 0.971`), поэтому по умолчанию `RERANKER_ENABLED=false`.
 
 ### 2. Evaluation ретривера (`scripts/eval_rag.py`)
-Read-only оценка на расширенном датасете `data/benchmark_cases.json` (**32 кейса**: все 22 ранбука, русские парафразы, опечатка `"postgersql remaining conecton slots reserved"` и 5 out-of-domain / near-miss негативов).
-Фактический результат на `22` ранбуках / `88` чанках:
-- **`Recall@1`: `1.000` (`27/27`)**
-- **`Recall@3`: `1.000` (`27/27`)**
-- **`MRR`: `1.000`**
+Фактический результат на полном бенчмарке `data/benchmark_cases.json` (**110 кейсов**: 100/100 ранбуков + 5 OOD/near-miss, **478** чанков):
+- **`Recall@1`: `0.971` (`102/105`)**
+- **`Recall@3`: `0.990` (`104/105`)**
+- **`MRR`: `0.981`** (средняя задержка CPU: `19.8 ms`)
 
 ### 3. End-to-End evaluation с живой LLM (`scripts/eval_e2e.py`)
 Запускается против живого LLM-сервера (`--limit N` для быстрых проверок) и считает:

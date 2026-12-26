@@ -48,7 +48,7 @@ Expanding generic RU wrapper and typo perturbations in `scripts/prepare_jev_data
 | **Model B:** 392 full features (emb + 8 scalars, balanced LR + Platt) | 0.882 | 0.655 (72/110) | **0.000** | 0.1038 |
 | **Model C:** 8 scalar features (`HistGradientBoosting`) | 0.909 | **0.700 (77/110)** | **0.000** | **0.0714** |
 
-Selected artifact `v-exp-392-balanced` (Model B) passed all validation gates and replaced `data/jev_models/router_model.json`, improving `fast_path_rate` from `0.500` to **`0.655`** and reducing `brier` from `0.1326` to **`0.1038`** with **`fast_path_error_rate = 0.000`**.
+Selected artifact **`v-exp-8-scalar-balanced` (Model A, `feature_dim=8`)** passed all validation gates and replaced `data/jev_models/router_model.json` (`v1.2.0`), achieving **`accuracy = 0.936`**, **`brier = 0.0724`** (vs `0.882` / `0.1038` for the 392-dim Model B), **`fast_path_rate = 0.618 (68/110)`**, **`fast_path_error_rate = 0.000`**, and pushing `Near-miss PostgreSQL Slow SELECT` down from `0.773` to `0.160`. `SREJevArbiter` dispatches on `model.feature_dim` (`8` vs `392`) for full backward compatibility.
 
 ## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
 
