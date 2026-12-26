@@ -1,0 +1,32 @@
+groups:
+  - name: incident_triage_alerts
+    rules:
+      - alert: HighInferenceBackpressure
+        expr: increase(inference_errors_total{kind="busy_429"}[5m]) > 3
+        for: 1m
+        labels:
+          severity: warning
+          service: incident-triage-api
+        annotations:
+          summary: "GPU inference queue saturated (HTTP 429)"
+          description: "More than 3 requests hit the GPU backpressure limit in the last 5 minutes."
+
+      - alert: HighRunbookAbstentionRate
+        expr: increase(runbook_abstentions_total[15m]) > 5
+        for: 2m
+        labels:
+          severity: info
+          service: incident-triage-api
+        annotations:
+          summary: "Frequent LLM runbook abstentions detected"
+          description: "More than 5 incidents lacked a relevant runbook in the last 15 minutes; review staging/history."
+
+      - alert: DangerousCommandsDetected
+        expr: increase(dangerous_commands_flagged_total[10m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          service: incident-triage-api
+        annotations:
+          summary: "CommandRiskGuardrail blocked destructive commands"
+          description: "At least one triage report contained a DESTRUCTIVE_BLOCKED command requiring HITL review."

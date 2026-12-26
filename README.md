@@ -160,7 +160,26 @@ docker compose --profile monitoring up --build -d
 ```
 
 ### Встроенный Web Ops Dashboard (`GET /ui`)
-После запуска API откройте `http://localhost:8000/ui` — лёгкая панель без Node/npm-сборки со статусом `SRE-Jev`, формой живого триажа (`POST /api/v1/analyze`), историей инцидентов (`GET /api/v1/incidents`) и поиском по каталогу из **100** проверенных ранбуков.
+После запуска API откройте `http://localhost:8000/ui` — лёгкая панель без Node/npm-сборки со статусом `SRE-Jev`, формой живого триажа (`POST /api/v1/analyze`, с опциональным заголовком `X-API-Key`), кнопкой **Refresh**, историей инцидентов (`GET /api/v1/incidents`), таблицей аудита HITL-подтверждений (`GET /api/v1/approvals`) и поиском по каталогу из **100** проверенных ранбуков.
+
+### Замкнутый контур алертинга (Closed-Loop Demo)
+Файл [`monitoring/alerts.yml`](monitoring/alerts.yml) подключён к Prometheus и Docker Compose (`--profile monitoring`) и определяет 3 правила:
+- `HighInferenceBackpressure` — всплеск ошибок очереди GPU (`busy_429` / `unavailable_503`);
+- `HighRunbookAbstentionRate` — доля отказов от нерелевантных ранбуков;
+- `DangerousCommandsDetected` — срабатывания `CommandRiskGuardrail`.
+
+Проверка сквозного сценария:
+```bash
+docker compose --profile monitoring up --build -d
+# Отправка тестового Alertmanager-вебхука (с X-API-Key, если задан API_KEY):
+curl -X POST http://localhost:8000/api/v1/webhooks/alertmanager \
+  -H "Content-Type: application/json" \
+  -d '{"alerts":[{"status":"firing","fingerprint":"demo-1","labels":{"alertname":"HighInferenceBackpressure","service":"postgresql","severity":"critical"},"annotations":{"summary":"FATAL: remaining connection slots are reserved for non-replication superuser connections"}}]}'
+# Просмотр истории инцидентов и HITL-аудита:
+curl http://localhost:8000/api/v1/incidents?limit=5
+curl http://localhost:8000/api/v1/approvals?limit=5
+```
+Те же данные отображаются в реальном времени в Web Ops Dashboard (`http://localhost:8000/ui`).
 
 ---
 

@@ -57,6 +57,7 @@
         <a href="/docs" target="_blank">Swagger /docs</a>
         <a href="/metrics" target="_blank">/metrics</a>
         <a href="/health" target="_blank">/health</a>
+        <button id="refresh-btn" type="button" onclick="refreshAll()" style="margin-left: 14px; padding: 4px 10px; font-size: 0.85rem;">Refresh</button>
       </div>
     </header>
 
@@ -69,6 +70,7 @@
       <div class="card">
         <h2>Live Incident Triage</h2>
         <input id="service-input" placeholder="Optional service hint (e.g. postgresql, nginx, docker)" />
+        <input id="api-key-input" type="password" placeholder="Optional X-API-Key header (sent only on Analyze)" autocomplete="off" />
         <textarea id="log-input" rows="4" placeholder="Paste raw error log or stacktrace..."></textarea>
         <button id="analyze-btn" onclick="runAnalyze()">Analyze Incident</button>
         <div id="analyze-output" style="margin-top: 10px;"></div>
@@ -95,6 +97,16 @@
             <tbody id="runbooks-body"><tr><td colspan="2" class="muted">Loading...</td></tr></tbody>
           </table>
         </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom: 16px;">
+      <h2>HITL Approval Audit</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Time (UTC)</th><th>Operator</th><th>Decision</th><th>Incident Ref</th><th>Commands</th></tr></thead>
+          <tbody id="approvals-body"><tr><td colspan="5" class="muted">Loading...</td></tr></tbody>
+        </table>
       </div>
     </div>
   </div>
@@ -173,11 +185,34 @@
       }
     }
 
+    async function loadApprovals() {
+      const tbody = document.getElementById("approvals-body");
+      try {
+        const data = await (await fetch("/api/v1/approvals?limit=20")).json();
+        if (!data.items || !data.items.length) {
+          tbody.innerHTML = `<tr><td colspan="5" class="muted">No approval audit records yet.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = data.items.map(item => `
+          <tr>
+            <td class="muted">${esc(item.created_at)}</td>
+            <td><code>${esc(item.operator_id)}</code></td>
+            <td><span class="badge ${item.decision === "approved" ? "b-ok" : "b-err"}">${esc(item.decision)}</span></td>
+            <td><code>${esc(item.incident_ref)}</code></td>
+            <td><code>${esc((item.commands || []).join("; "))}</code></td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" class="muted">Failed: ${esc(err)}</td></tr>`;
+      }
+    }
+
     async function runAnalyze() {
       const btn = document.getElementById("analyze-btn");
       const out = document.getElementById("analyze-output");
       const rawLog = document.getElementById("log-input").value.trim();
       const service = document.getElementById("service-input").value.trim() || null;
+      const apiKey = document.getElementById("api-key-input").value.trim();
       if (rawLog.length < 5) {
         out.innerHTML = `<span class="badge b-warn">Enter at least 5 characters</span>`;
         return;
@@ -185,9 +220,11 @@
       btn.disabled = true;
       out.innerHTML = `<span class="muted">Analyzing...</span>`;
       try {
+        const headers = { "Content-Type": "application/json" };
+        if (apiKey) headers["X-API-Key"] = apiKey;
         const resp = await fetch("/api/v1/analyze", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({ raw_log: rawLog, service })
         });
         const data = await resp.json();
@@ -209,6 +246,7 @@
           <div style="margin-top:8px;">${cmdsHtml}</div>
         `;
         loadIncidents();
+        loadApprovals();
       } catch (err) {
         out.innerHTML = `<span class="badge b-err">${esc(err)}</span>`;
       } finally {
@@ -216,9 +254,14 @@
       }
     }
 
-    loadJevStatus();
-    loadIncidents();
-    loadRunbooks();
+    function refreshAll() {
+      loadJevStatus();
+      loadIncidents();
+      loadRunbooks();
+      loadApprovals();
+    }
+
+    refreshAll();
   </script>
 </body>
 </html>

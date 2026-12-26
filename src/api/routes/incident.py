@@ -11,6 +11,8 @@ from src.core.exceptions import ModelBusyError, ModelInferenceError
 from src.core.storage import SQLiteStateStore
 from src.schemas.errors import ErrorResponse
 from src.schemas.history import (
+    ApprovalAuditItem,
+    ApprovalAuditResponse,
     ApprovalRequest,
     ApprovalResponse,
     IncidentHistoryItem,
@@ -125,3 +127,17 @@ def record_command_approval(
         decision=payload.decision,
         incident_ref=payload.incident_ref,
     )
+
+
+@router.get(
+    "/api/v1/approvals",
+    response_model=ApprovalAuditResponse,
+    summary="List recent HITL command approval audit decisions from SQLite",
+)
+def list_command_approvals(
+    store: Annotated[SQLiteStateStore, Depends(get_state_store)],
+    limit: int = Query(default=20, ge=1, le=200, description="Maximum number of audit records to return"),
+) -> ApprovalAuditResponse:
+    """Return recent operator approval/rejection audit records ordered newest first."""
+    items = [ApprovalAuditItem(**row) for row in store.list_approvals(limit=limit)]
+    return ApprovalAuditResponse(total=len(items), items=items)

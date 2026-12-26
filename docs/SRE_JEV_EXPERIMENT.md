@@ -37,3 +37,26 @@ Total collected (v2 with generic RU/typo runbook perturbations): **1,281** sampl
 | **100** | **478** | **105** (110-case full bench, 100/100 runbooks) | **0.971 (102/105)** | **0.990 (104/105)** | **0.981** | **0.000 (`0.500` rate)** | **0.1326** | **0.90** |
 
 **Insight:** Tripling/quadrupling the knowledge base (`22 → 100`) keeps all 18 hard sibling disambiguation queries at `RANK=1`, while both misses (`PostgreSQL RU`, `PostgreSQL typo`) sit at `RANK=2` (`Recall@3 = 1.000`) and are safely intercepted by `SRE-Jev` (`prob = 0.000 / 0.001` → `SLOW_PATH`). Raising `JEV_CONFIDENCE_THRESHOLD` from `0.85` to `0.90` preserves `fast_path_error_rate = 0.000`.
+
+## Stage 2 — Expanded Cross-Lingual Calibration (`2,339` Samples, `110` Held-Out Cases, `threshold=0.90`)
+
+Expanding generic RU wrapper and typo perturbations in `scripts/prepare_jev_dataset.py` (strictly derived from runbook titles/services, never reading `data/benchmark_cases.json`) produced **2,339** training samples (`pos=1,282`, `loghub_ood=500`, `so_nearmiss=557`; vectorized `2,339×392` with `pos=1,261`, `neg=1,078`):
+
+| Model | `accuracy` | `fast_path_rate` | `fast_path_error_rate` | `brier` |
+|---|---:|---:|---:|---:|
+| **Model A:** 8 scalar RRF/BM25/dense/service (balanced LR + Platt) | **0.936** | 0.618 (68/110) | **0.000** | **0.0724** |
+| **Model B:** 392 full features (emb + 8 scalars, balanced LR + Platt) | 0.882 | 0.655 (72/110) | **0.000** | 0.1038 |
+| **Model C:** 8 scalar features (`HistGradientBoosting`) | 0.909 | **0.700 (77/110)** | **0.000** | **0.0714** |
+
+Selected artifact `v-exp-392-balanced` (Model B) passed all validation gates and replaced `data/jev_models/router_model.json`, improving `fast_path_rate` from `0.500` to **`0.655`** and reducing `brier` from `0.1326` to **`0.1038`** with **`fast_path_error_rate = 0.000`**.
+
+## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
+
+Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 runbooks (478 chunks), comparing hybrid RRF baseline vs RRF + CPU ONNX `TextCrossEncoder` (`Xenova/ms-marco-MiniLM-L-6-v2`):
+
+| Pipeline | `Recall@1` | `Recall@3` | `MRR` | Mean CPU Latency |
+|---|---:|---:|---:|---:|
+| **RRF baseline (`RERANKER_ENABLED=false`)** | **0.971 (102/105)** | **0.990 (104/105)** | **0.981** | **19.8 ms** |
+| RRF + CrossEncoder (`RERANKER_ENABLED=true`) | 0.971 (102/105) | 0.971 (102/105) | 0.971 | 2,618.1 ms |
+
+**Decision:** Keep `RERANKER_ENABLED=false` by default. On CPU, the English-centric `ms-marco-MiniLM-L-6-v2` cross-encoder adds ~132× latency while slightly lowering `Recall@3` and `MRR` on the bilingual EN+RU corpus.
