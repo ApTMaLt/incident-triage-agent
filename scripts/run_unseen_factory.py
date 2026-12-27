@@ -19,6 +19,8 @@ from scripts.run_incident_factory import (
     _recent_logs,
     _wait_healthy,
 )
+from src.agent.readonly_probes import run_readonly_probes
+from src.agent.telemetry_localizer import localize_from_telemetry
 
 UNSEEN_OUT = Path("data/incident_factory/unseen_episodes.jsonl")
 
@@ -49,6 +51,9 @@ def _record_unseen(
     redis_logs = _recent_logs("factory-redis", since_iso)
     prom_during = _prom_snapshot()
     telemetry_delta = _compute_telemetry_delta(prom_before, prom_during, probe_result["status_code"])
+    # Capture strictly read-only diagnostic probe while the fault is still active (before cleanup!).
+    localized = localize_from_telemetry(telemetry_delta)
+    probe_result_ro = run_readonly_probes(localized.root_service).to_dict()
 
     raw_log = "\n".join(
         part for part in (
@@ -78,6 +83,7 @@ def _record_unseen(
         "factory_rollback_ok": rollback_ok,
         "probe": probe_result,
         "telemetry_delta": telemetry_delta,
+        "readonly_probe": probe_result_ro,
         "raw_log": raw_log,
     }
     print(

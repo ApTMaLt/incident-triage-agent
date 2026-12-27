@@ -340,15 +340,22 @@ def test_slow_path_skips_same_service_weak_bm25_and_keeps_authoritative_telemetr
     orchestrator.ollama_client = _FakeLLM()
     with (
         patch("src.agent.orchestrator.search_knowledge_base", return_value=wrong_same_service),
-        patch("src.agent.orchestrator.check_service_health", return_value={"status": "HEALTHY"}),
+        patch("src.agent.orchestrator.check_service_health") as mock_health,
         patch("src.agent.orchestrator.discover_process_trace", return_value={}),
     ):
         report = orchestrator.analyze_incident(
             "ERROR: UndefinedColumn: column note of relation items does not exist",
             telemetry={"app_up": 1.0, "probe_status": 500, "dep_errors_delta": {"postgresql": 1.0}},
+            probe_facts={
+                "service": "postgresql",
+                "status": "ok",
+                "summary": "PostgreSQL config: default_transaction_read_only=off, statement_timeout=0",
+            },
         )
 
+    mock_health.assert_not_called()
     assert report.service_name == "postgresql"
     assert report.runbook_relevant is False
     assert all("Pre-fetched runbook candidate" not in txt for txt in captured_user)
+    assert any("default_transaction_read_only=off" in txt for txt in captured_user)
     assert any("weak lexical match bm25_rank=3" in step for step in report.agent_steps)

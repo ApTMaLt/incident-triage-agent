@@ -21,6 +21,7 @@ from src.agent.prompts import (
     get_system_prompt,
     get_tool_definitions,
 )
+from src.agent.readonly_probes import ProbeResult, format_probe_context
 from src.agent.report_builder import finalize_report
 from src.agent.service_detector import detect_target_service
 from src.agent.telemetry_localizer import (
@@ -239,6 +240,7 @@ class AgentOrchestrator:
         service: str | None = None,
         max_turns: int | None = None,
         telemetry: dict[str, Any] | None = None,
+        probe_facts: ProbeResult | dict[str, Any] | None = None,
     ) -> IncidentReport:
         """Run System-1 SRE-Jev cascade -> System-2 ReAct + Process Mining -> structured IncidentReport."""
         started_at = time.perf_counter()
@@ -290,6 +292,10 @@ class AgentOrchestrator:
             agent_steps.append(
                 f"Telemetry L1 localizer: {telemetry_loc.root_service or 'unknown'} ({telemetry_loc.reason})"
             )
+        probe_ctx = format_probe_context(probe_facts)
+        if probe_ctx and len(messages) > 1 and messages[1].get("role") == "user":
+            messages[1]["content"] = f"{messages[1]['content']}\n\n{probe_ctx}"
+            agent_steps.append("Read-only diagnostic probe facts attached")
 
         if initial_matches:
             top = initial_matches[0]
@@ -366,22 +372,25 @@ class AgentOrchestrator:
                                 f"{messages[1]['content']}\n\nMatched runbook candidate ({matched_runbook}):\n{truncated}"
                             )
                             agent_steps.append(f"Deterministic RAG (service-matched): {matched_runbook}")
+                    telemetry_active = telemetry is not None and telemetry_loc.reason != "no_telemetry"
                     if resolved_service:
-                        try:
-                            service_health = format_socket_badge(check_service_health(resolved_service))
-                        except (RuntimeError, ValueError, OSError):
-                            service_health = None
+                        if not telemetry_active:
+                            try:
+                                service_health = format_socket_badge(check_service_health(resolved_service))
+                            except (RuntimeError, ValueError, OSError):
+                                service_health = None
                         try:
                             trace_res = discover_process_trace(resolved_service)
                             process_trace = str(trace_res.get("summary") or "") or None
                         except (RuntimeError, ValueError, OSError):
                             process_trace = None
+                    health_note = service_health or ("skipped (telemetry active; host TCP unreliable for containers)" if telemetry_active else "not checked")
                     messages[1]["content"] = (
                         f"{messages[1]['content']}\n\n"
                         f"Extracted error lines:\n{retrieval_query}\n"
                         f"Parsed exception: {parsed.get('detected_exception')} — {parsed.get('root_cause_summary')}\n"
                         f"Detected service: {resolved_service or 'unknown'}\n"
-                        f"Service health: {service_health or 'not checked'}"
+                        f"Service health: {health_note}"
                     )
                     agent_steps.append(f"Single-turn evidence gathered (service={resolved_service or 'unknown'})")
             else:

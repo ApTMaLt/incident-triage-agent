@@ -61,10 +61,12 @@ class Settings(BaseSettings):
     max_context_runbook_chars: int = 5000
     max_context_raw_log_chars: int = 6000
 
-    # Network Diagnostic Socket Configuration
+    # Network Diagnostic Socket & Telemetry SLO Configuration
     default_service_host: str = "127.0.0.1"
     socket_timeout: float = 0.5
     demo_mode: bool = False
+    slo_latency_threshold_ms: float = 1000.0
+    slo_latency_baseline_multiplier: float = 5.0
 
     # Read-Only Infrastructure Connectors (optional; return not_configured when unset)
     prometheus_url: str = ""

@@ -77,3 +77,16 @@ def test_collect_live_prometheus_telemetry_parses_connector_series() -> None:
     assert snap["dep_errors_delta"] == {"redis": 2.0}
     assert snap["dep_avg_latency_ms"] == {"redis": 2100.0}
     assert localize_from_telemetry(snap).root_service == "redis"
+
+
+def test_localize_uses_custom_slo_threshold_and_baseline_ratio() -> None:
+    """Custom slo_latency_threshold_ms triggers localization and formats baseline ratio evidence."""
+    loc = localize_from_telemetry(
+        {"app_up": 1.0, "probe_status": 504, "dep_errors_delta": {}, "dep_avg_latency_ms": {"redis": 650.0}},
+        slo_latency_threshold_ms=500.0,
+        baseline_latency_ms={"redis": 20.0},
+    )
+    assert loc.root_service == "redis"
+    assert loc.reason == "dep_latency_spike"
+    assert "baseline=20.0ms" in loc.evidence
+    assert "32.5x" in loc.evidence
