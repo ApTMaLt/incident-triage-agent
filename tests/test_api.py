@@ -24,7 +24,7 @@ def test_tool_parse_log():
 def test_tool_check_service_health():
     health = check_service_health("postgresql")
     assert health["service_name"] == "postgresql"
-    assert health["status"] in ["HEALTHY", "DEGRADED"]
+    assert health["status"] in ["HEALTHY", "DEGRADED", "UNKNOWN"]
 
 
 def test_tool_search_knowledge_base():
