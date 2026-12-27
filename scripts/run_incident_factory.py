@@ -68,20 +68,95 @@ def _recent_logs(container: str, since_iso: str, tail: int = 25) -> str:
     return ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
 
 
+def _query_prom_vector(client: httpx.Client, promql: str) -> list[dict[str, Any]]:
+    try:
+        resp = client.get(f"{PROM_URL}/api/v1/query", params={"query": promql})
+        return list((resp.json().get("data") or {}).get("result") or [])
+    except (httpx.HTTPError, ValueError, KeyError, IndexError):
+        return []
+
+
 def _prom_snapshot() -> dict[str, Any]:
-    snap: dict[str, Any] = {}
+    """Capture per-endpoint and per-dependency RED/USE counters from Prometheus."""
+    snap: dict[str, Any] = {
+        "app_up": 0.0,
+        "error_rate_total": 0.0,
+        "ok_total": 0.0,
+        "endpoint_errors": {},
+        "endpoint_ok": {},
+        "dep_errors": {},
+        "dep_latency_sum": {},
+        "dep_latency_count": {},
+        "dep_inflight": {},
+    }
     with httpx.Client(timeout=3.0) as client:
-        for key, promql in (
-            ("error_rate_total", 'sum(shop_requests_total{status="500"})'),
-            ("ok_total", 'sum(shop_requests_total{status="200"})'),
-        ):
-            try:
-                resp = client.get(f"{PROM_URL}/api/v1/query", params={"query": promql})
-                res = (resp.json().get("data") or {}).get("result") or []
-                snap[key] = float(res[0]["value"][1]) if res else 0.0
-            except (httpx.HTTPError, ValueError, KeyError, IndexError):
-                snap[key] = None
+        up_vec = _query_prom_vector(client, 'up{job="factory-app"}')
+        if up_vec:
+            snap["app_up"] = float(up_vec[0]["value"][1])
+        for item in _query_prom_vector(client, 'sum by (endpoint) (shop_requests_total{status=~"4..|5.."})'):
+            ep = item["metric"].get("endpoint", "unknown")
+            val = float(item["value"][1])
+            snap["endpoint_errors"][ep] = val
+            snap["error_rate_total"] += val
+        for item in _query_prom_vector(client, 'sum by (endpoint) (shop_requests_total{status="200"})'):
+            ep = item["metric"].get("endpoint", "unknown")
+            val = float(item["value"][1])
+            snap["endpoint_ok"][ep] = val
+            snap["ok_total"] += val
+        for item in _query_prom_vector(client, "sum by (dependency) (shop_dependency_errors_total)"):
+            dep = item["metric"].get("dependency", "unknown")
+            snap["dep_errors"][dep] = float(item["value"][1])
+        for item in _query_prom_vector(client, "sum by (dependency) (shop_dependency_duration_seconds_sum)"):
+            dep = item["metric"].get("dependency", "unknown")
+            snap["dep_latency_sum"][dep] = float(item["value"][1])
+        for item in _query_prom_vector(client, "sum by (dependency) (shop_dependency_duration_seconds_count)"):
+            dep = item["metric"].get("dependency", "unknown")
+            snap["dep_latency_count"][dep] = float(item["value"][1])
+        for item in _query_prom_vector(client, "sum by (dependency) (shop_dependency_in_flight)"):
+            dep = item["metric"].get("dependency", "unknown")
+            snap["dep_inflight"][dep] = float(item["value"][1])
     return snap
+
+
+def _compute_telemetry_delta(
+    before: dict[str, Any],
+    during: dict[str, Any],
+    probe_status: int | None,
+) -> dict[str, Any]:
+    """Compute per-dependency and per-endpoint deltas (during - before) for L1 localization."""
+    deps = set(before.get("dep_errors", {})) | set(during.get("dep_errors", {}))
+    deps |= set(before.get("dep_latency_count", {})) | set(during.get("dep_latency_count", {}))
+    deps |= set(during.get("dep_inflight", {}))
+    dep_errors_delta: dict[str, float] = {}
+    dep_avg_latency_ms: dict[str, float] = {}
+    dep_inflight: dict[str, float] = {}
+    for dep in sorted(deps):
+        err_d = max(0.0, float(during["dep_errors"].get(dep, 0.0)) - float(before["dep_errors"].get(dep, 0.0)))
+        if err_d > 0:
+            dep_errors_delta[dep] = round(err_d, 2)
+        cnt_d = max(0.0, float(during["dep_latency_count"].get(dep, 0.0)) - float(before["dep_latency_count"].get(dep, 0.0)))
+        sum_d = max(0.0, float(during["dep_latency_sum"].get(dep, 0.0)) - float(before["dep_latency_sum"].get(dep, 0.0)))
+        if cnt_d > 0:
+            dep_avg_latency_ms[dep] = round((sum_d / cnt_d) * 1000.0, 1)
+        infl = float(during["dep_inflight"].get(dep, 0.0))
+        if infl > 0:
+            dep_inflight[dep] = infl
+
+    endpoints = set(before.get("endpoint_errors", {})) | set(during.get("endpoint_errors", {}))
+    endpoint_errors_delta: dict[str, float] = {}
+    for ep in sorted(endpoints):
+        err_d = max(0.0, float(during["endpoint_errors"].get(ep, 0.0)) - float(before["endpoint_errors"].get(ep, 0.0)))
+        if err_d > 0:
+            endpoint_errors_delta[ep] = round(err_d, 2)
+
+    return {
+        "app_up": during.get("app_up", 1.0),
+        "probe_status": probe_status,
+        "dep_errors_delta": dep_errors_delta,
+        "dep_avg_latency_ms": dep_avg_latency_ms,
+        "dep_inflight": dep_inflight,
+        "endpoint_errors_delta": endpoint_errors_delta,
+    }
 
 
 def _probe(method: str, url: str, **kwargs) -> dict[str, Any]:
@@ -121,12 +196,15 @@ def _record_episode(
     inject_fn()
     time.sleep(0.4)
     probe_result = probe_fn()
-    time.sleep(0.3)
+    # Wait past Prometheus 2s scrape_interval so counter/histogram/in-flight deltas are captured.
+    time.sleep(2.3)
 
     app_logs = _recent_logs("factory-app", since_iso)
     nginx_logs = _recent_logs("factory-nginx", since_iso)
     pg_logs = _recent_logs("factory-postgres", since_iso)
+    redis_logs = _recent_logs("factory-redis", since_iso)
     prom_during = _prom_snapshot()
+    telemetry_delta = _compute_telemetry_delta(prom_before, prom_during, probe_result["status_code"])
 
     # Combine raw telemetry just like an on-call alert bundle (ground truth stays separate!).
     raw_log = "\n".join(
@@ -135,6 +213,7 @@ def _record_episode(
             app_logs[-1000:] if app_logs else "",
             nginx_logs[-500:] if nginx_logs else "",
             pg_logs[-500:] if pg_logs else "",
+            redis_logs[-400:] if redis_logs else "",
         ) if part.strip()
     )
 
@@ -160,6 +239,7 @@ def _record_episode(
         "probe": probe_result,
         "prom_before": prom_before,
         "prom_during": prom_during,
+        "telemetry_delta": telemetry_delta,
         "raw_log": raw_log,
     }
     print(
@@ -284,12 +364,19 @@ def run_suite(repeats: int = 1) -> None:
                 "Delete oversized temporary keys or raise Redis maxmemory / eviction policy",
                 lambda: _docker(
                     "exec", "factory-app", "python", "-c",
-                    "import redis; c=redis.Redis(host='redis',port=6379); "
-                    "fill=lambda sz: [c.set(f'oom:{sz}:{i}','x'*sz) for i in range(80)]; "
-                    "exec('for sz in (100000,10000,1000,100):\\n for i in range(80):\\n  try: c.set(f\"oom:{sz}:{i}\",\"x\"*sz)\\n  except redis.exceptions.OutOfMemoryError: break')",
+                    "import redis\n"
+                    "for sz in (32768, 8192, 2048, 512):\n"
+                    "    c = redis.Redis(host='redis', port=6379)\n"
+                    "    for i in range(200):\n"
+                    "        try:\n"
+                    "            c.set(f'oom:{sz}:{i}', 'x'*sz)\n"
+                    "        except redis.exceptions.ResponseError as e:\n"
+                    "            if 'OOM' in str(e):\n"
+                    "                break\n"
+                    "    c.close()\n",
                 ),
                 lambda: _probe("GET", f"{NGINX_URL}/cache?write=true"),
-                lambda: _docker("exec", "factory-app", "python", "-c", "import redis; c=redis.Redis(host='redis',port=6379); keys=c.keys('oom:*'); keys and c.delete(*keys)"),
+                lambda: _docker("exec", "factory-app", "python", "-c", "import redis; c=redis.Redis(host='redis',port=6379); keys=c.keys('oom:*')+c.keys('tmp:*'); keys and c.delete(*keys)"),
             )
         )
 

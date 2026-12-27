@@ -450,6 +450,186 @@
     "name": "[pos] zookeeper_connection_loss.md"
   },
   {
+    "log": "FATAL: remaining connection slots are reserved for non-replication superuser connections",
+    "service": null,
+    "expected_source": "postgresql_pool_exhaustion.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:postgresql_pool_exhaustion.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] postgresql_pool_exhaustion.md"
+  },
+  {
+    "log": "ERROR: deadlock detected (SQLSTATE 40P01) while updating rows",
+    "service": null,
+    "expected_source": "postgresql_deadlock_detected.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:postgresql_deadlock_detected.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] postgresql_deadlock_detected.md"
+  },
+  {
+    "log": "OOM command not allowed when used memory > 'maxmemory'",
+    "service": null,
+    "expected_source": "redis_oom_maxmemory.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:redis_oom_maxmemory.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] redis_oom_maxmemory.md"
+  },
+  {
+    "log": "java.lang.OutOfMemoryError: GC overhead limit exceeded",
+    "service": null,
+    "expected_source": "jvm_gc_overhead_limit_exceeded.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:jvm_gc_overhead_limit_exceeded.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] jvm_gc_overhead_limit_exceeded.md"
+  },
+  {
+    "log": "sun.security.validator.ValidatorException: PKIX path building failed: unable to find valid certification path",
+    "service": null,
+    "expected_source": "jvm_pkix_path_building_failed.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:jvm_pkix_path_building_failed.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] jvm_pkix_path_building_failed.md"
+  },
+  {
+    "log": "E11000 duplicate key error index dup key: { : null }",
+    "service": null,
+    "expected_source": "mongodb_e11000_duplicate_key_null.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:mongodb_e11000_duplicate_key_null.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] mongodb_e11000_duplicate_key_null.md"
+  },
+  {
+    "log": "mvcc: database space exceeded",
+    "service": null,
+    "expected_source": "etcd_cluster_database_space_exceeded.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:etcd_cluster_database_space_exceeded.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] etcd_cluster_database_space_exceeded.md"
+  },
+  {
+    "log": "SQLSTATE[HY000]: General error: 2006 server has gone away",
+    "service": null,
+    "expected_source": "mysql_error_2006_gone_away.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:mysql_error_2006_gone_away.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] mysql_error_2006_gone_away.md"
+  },
+  {
+    "log": "ERROR 1153 (08S01): Got a packet bigger than 'max_allowed_packet' bytes",
+    "service": null,
+    "expected_source": "mysql_max_allowed_packet.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:mysql_max_allowed_packet.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] mysql_max_allowed_packet.md"
+  },
+  {
+    "log": "kex_exchange_identification: read: Connection reset by peer",
+    "service": null,
+    "expected_source": "ssh_kex_connection_reset.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:ssh_kex_connection_reset.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] ssh_kex_connection_reset.md"
+  },
+  {
+    "log": "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!",
+    "service": null,
+    "expected_source": "ssh_remote_host_key_changed.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:ssh_remote_host_key_changed.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] ssh_remote_host_key_changed.md"
+  },
+  {
+    "log": "Error acquiring the state lock: ConditionalCheckFailedException",
+    "service": null,
+    "expected_source": "terraform_state_lock_error.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:terraform_state_lock_error.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] terraform_state_lock_error.md"
+  },
+  {
+    "log": "HTTP 413 Request Entity Too Large while uploading payload",
+    "service": null,
+    "expected_source": "nginx_413_request_entity_too_large.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:nginx_413_request_entity_too_large.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] nginx_413_request_entity_too_large.md"
+  },
+  {
+    "log": "HTTP 504 Gateway Time-out returned to clients",
+    "service": null,
+    "expected_source": "nginx_504_gateway_timeout.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:nginx_504_gateway_timeout.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] nginx_504_gateway_timeout.md"
+  },
+  {
+    "log": "Back-off restarting failed container; CrashLoopBackOff with empty logs",
+    "service": null,
+    "expected_source": "kubernetes_crashloop_no_logs.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:kubernetes_crashloop_no_logs.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] kubernetes_crashloop_no_logs.md"
+  },
+  {
+    "log": "Pod stuck in ImagePullBackOff or ErrImagePull status",
+    "service": null,
+    "expected_source": "kubernetes_image_pull_backoff.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:kubernetes_image_pull_backoff.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] kubernetes_image_pull_backoff.md"
+  },
+  {
+    "log": "worker_connections are not enough",
+    "service": null,
+    "expected_source": "nginx_worker_connections_not_enough.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:nginx_worker_connections_not_enough.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] nginx_worker_connections_not_enough.md"
+  },
+  {
+    "log": "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
+    "service": null,
+    "expected_source": "nodejs_javascript_heap_oom.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:nodejs_javascript_heap_oom.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] nodejs_javascript_heap_oom.md"
+  },
+  {
+    "log": "ERROR: invalid signature: CommitFailedException: group rebalance timeout",
+    "service": null,
+    "expected_source": "kafka_rebalance_timeout.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:kafka_rebalance_timeout.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] kafka_rebalance_timeout.md"
+  },
+  {
+    "log": "CRITICAL: alarm handler: memory alarm raised on basic.publish",
+    "service": null,
+    "expected_source": "rabbitmq_memory_alarm.md",
+    "label": 1,
+    "source": "runbook_no_svc_eval:rabbitmq_memory_alarm.md",
+    "kind": "pos_no_service_hint",
+    "name": "[no_svc] rabbitmq_memory_alarm.md"
+  },
+  {
     "log": "FATAL: walreceiver could not start WAL streaming: timeline 4 diverges from primary timeline 5",
     "service": "postgresql",
     "label": 0,

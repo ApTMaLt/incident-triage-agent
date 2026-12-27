@@ -1,26 +1,10 @@
 # Backlog: SRE-Jev & SLOW_PATH Improvements
 
-## 1. Обучение `SRE-Jev` с `service-dropout` (без подгонки `JEV_CONFIDENCE_THRESHOLD`)
+## 1. [DONE — `v2.1-scaled-8-dropout`] Обучение `SRE-Jev` с `service-dropout` (без подгонки `JEV_CONFIDENCE_THRESHOLD`)
 
-**Проблема:**
-На живом E2E-тесте эталонный лог `FATAL: remaining connection slots are reserved for non-replication superuser connections` **без** явного слова `postgresql` в тексте получил `service_match=0.0` и уверенность `0.1444` (ушёл в `SLOW_PATH`), тогда как тот же лог со словом `postgresql` уверенно прошёл честный порог `0.90` (`FAST_JEV`).
+**Статус:** Закрыто (Stage 5 в `docs/SRE_JEV_EXPERIMENT.md`). При неизменном `JEV_CONFIDENCE_THRESHOLD=0.90` консервативный dropout (`34` строки) прошёл строгий тройной гейт (`adv_neg_fpr == 0.000`, `adv_hard_neg_fpr == 0.000`, `bench_neg_fpr == 0.000`), снизил вес `service_match` (`+1.3881 → +0.6238`) и поднял `mean_prob` на `pos_no_service_hint` в **2.6×** (`0.216 → 0.561`, `fast: 0/20 → 1/20`). Агрессивный dropout (`179` строк) отклонён гейтом (`adv_neg_fpr = 0.012`, `bench_neg_fpr = 0.125`).
 
-**Корневая причина:**
-В `scripts/prepare_jev_dataset.py` все позитивные примеры (`pos_train`) формируются с заполненным `service = path.stem.split("_")[0]`. Из-за этого модель видит `service_match=1.0` почти на 100% позитивов (стандартизированный коэффициент `+1.3881`) и штрафует реальные сырые логи, в которых имя сервиса опущено.
-
-**План решения:**
-1. В `scripts/prepare_jev_dataset.py` добавить контролируемый `service-dropout` (например, `25–35%` позитивов в train с `service=None`, в первую очередь на примерах, где сигнатура ошибки уникальна и не зависит от имени сервиса).
-2. Добавить отдельный срез `pos_no_service_hint` в `data/jev_adversarial_eval.json` (реальные EN/RU логи без имени сервиса).
-3. Прогнать `python -m scripts.run_jev_ablation` **при неизменном `threshold=0.90`** и сравнить:
-   - рост `fast_path_rate` на `pos_no_service_hint`;
-   - отсутствие регрессии по `neg_fpr` и `hard_neg_fpr` (главный риск: если ослабить `service_match` слишком сильно, вырастут ложные `FAST_PATH` на тяжёлых негативах);
-   - `brier` и `ece` на `GroupKFold(5)`.
-4. Попутно проверить `ServiceDetector` — не заменять ли это более честным детектированием уникальных error-сигнатур из `config/log_parser_rules.json`.
-
-**Критерий готовности:**
-- `JEV_CONFIDENCE_THRESHOLD` остаётся `0.90`;
-- `neg_fpr == 0.000` и `hard_neg_fpr == 0.000` на `data/jev_adversarial_eval.json`;
-- задокументировано сравнение до/после в `docs/SRE_JEV_EXPERIMENT.md`.
+**Следующий структурный шаг (если понадобится ещё выше `fast_path_rate` без имени сервиса):** разделить бинарный `service_match` на два ортогональных признака: `service_unknown` (`detected_service is None`) и `service_mismatch` (`detected_service != runbook_service`).
 
 ---
 

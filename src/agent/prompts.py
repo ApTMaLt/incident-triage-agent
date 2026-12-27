@@ -25,6 +25,14 @@ class PromptLoader:
         return path.read_text(encoding="utf-8").strip()
 
     @staticmethod
+    def load_single_turn_system_prompt() -> str:
+        """Load single-turn system prompt without tool-calling instructions (falls back to default)."""
+        path = settings.system_prompt_path.with_name("system_prompt_single_turn.txt")
+        if path.exists():
+            return path.read_text(encoding="utf-8").strip()
+        return PromptLoader.load_system_prompt()
+
+    @staticmethod
     def load_tool_definitions() -> list[dict[str, Any]]:
         """Load tool calling schema from external JSON file plus configured read-only infra connectors."""
         path = settings.tool_definitions_path
@@ -106,5 +114,6 @@ class PromptLoader:
 
 prompt_loader = PromptLoader()
 get_system_prompt = prompt_loader.load_system_prompt
+get_single_turn_system_prompt = prompt_loader.load_single_turn_system_prompt
 get_tool_definitions = prompt_loader.load_tool_definitions
 get_report_prompt = prompt_loader.load_report_prompt

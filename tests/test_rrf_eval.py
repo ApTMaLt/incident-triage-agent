@@ -154,7 +154,7 @@ def test_error_line_extractor_and_service_aware_rerank():
 
 
 def test_non_incident_gate_keeps_ru_errors_and_metrics_scrape_failures():
-    """Mixed 200 OK + Russian failure or ERROR on GET /metrics must NOT be classified as healthy."""
+    """Mixed 200 OK + Russian failure, scrape error, INFO fault, or WARNING must NOT be classified as healthy."""
     from src.agent.tools.log_parser import extract_high_signal_query, is_healthy_telemetry_only
 
     ru_incident = "GET /health 200 OK\nБаза данных зависла, закончились подключения"
@@ -165,9 +165,88 @@ def test_non_incident_gate_keeps_ru_errors_and_metrics_scrape_failures():
     assert is_healthy_telemetry_only(scrape_err) is False
     assert "scrape GET /metrics failed" in extract_high_signal_query(scrape_err)
 
-    healthy_only = (
+    info_incident = "GET /health 200 OK\nINFO: circuit breaker opened for billing-api"
+    assert is_healthy_telemetry_only(info_incident) is False
+
+    warning_log = (
         'HTTP 200 (18.2 ms): {"ok":true}\n'
-        'INFO: 172.18.0.6 - "GET /orders HTTP/1.0" 200 OK\n'
         "2026-12-27 WARNING factory-app cache miss for key=miss:r1 (fallback to origin)\n"
     )
+    assert is_healthy_telemetry_only(warning_log) is False
+
+    healthy_only = (
+        'HTTP 200 (18.2 ms): {"ok":true}\n'
+        'INFO:     172.18.0.6:48616 - "GET /orders HTTP/1.0" 200 OK\n'
+        "2026-12-27T14:55:03+00:00 status=200 method=GET uri=/orders rt=0.029 upstream=200\n"
+    )
     assert is_healthy_telemetry_only(healthy_only) is True
+
+
+def test_single_turn_uses_tool_free_prompt_and_skips_duplicate_search(monkeypatch):
+    """single_turn mode must use the tool-free system prompt and must not re-query ChromaDB if initial_matches existed."""
+    from unittest.mock import patch
+
+    from src.agent.orchestrator import AgentOrchestrator
+    from src.core.config import settings
+    from src.jev.arbiter import RouteDecision
+
+    monkeypatch.setattr(settings, "agent_mode", "single_turn")
+    monkeypatch.setattr(settings, "jev_enabled", True)
+
+    captured: dict = {}
+    search_calls = 0
+
+    def fake_search(**_kwargs):
+        nonlocal search_calls
+        search_calls += 1
+        return {
+            "status": "found",
+            "matches": [
+                {
+                    "source_file": "nginx_502_bad_gateway.md",
+                    "title": "Nginx 502",
+                    "runbook_content": "Nginx upstream error",
+                    "remediation_content": "Restart upstream",
+                    "distance": 0.3,
+                }
+            ],
+        }
+
+    fake_client = MagicMock()
+
+    def fake_chat(model, messages, **kwargs):
+        captured["messages"] = list(messages)
+        captured["tools"] = kwargs.get("tools")
+        return {
+            "message": {
+                "content": (
+                    '{"service_name":"unknown","error_signature":"OperationalError","root_cause":"DB refused",'
+                    '"severity":"HIGH","remediation_steps":["Check DB"],"fix_commands":[],"runbook_relevant":false}'
+                )
+            }
+        }
+
+    fake_client.chat.side_effect = fake_chat
+    fake_arbiter = MagicMock()
+    fake_arbiter.active_model = MagicMock(feature_dim=8)
+    fake_arbiter.route.return_value = RouteDecision(
+        route="SLOW_PATH",
+        confidence=0.2,
+        agreement_passed=False,
+        reason="low_conf",
+    )
+
+    with (
+        patch("src.agent.orchestrator.get_llm_client", return_value=fake_client),
+        patch("src.agent.orchestrator.search_knowledge_base", side_effect=fake_search),
+        patch("src.agent.orchestrator.check_service_health", return_value={"status": "UNKNOWN"}),
+        patch("src.agent.orchestrator.discover_process_trace", return_value={}),
+    ):
+        orch = AgentOrchestrator(arbiter=fake_arbiter)
+        orch.analyze_incident(raw_log="ERROR: OperationalError: connection refused")
+
+    assert search_calls == 1
+    assert captured["tools"] is None
+    sys_msg = captured["messages"][0]["content"]
+    assert "parse_log_stacktrace" in sys_msg and "отключены" in sys_msg
+    assert "вызови check_service_health" not in sys_msg

@@ -17,11 +17,16 @@ from src.agent.context_builder import (
 )
 from src.agent.prompts import (
     get_report_prompt,
+    get_single_turn_system_prompt,
     get_system_prompt,
     get_tool_definitions,
 )
 from src.agent.report_builder import finalize_report
 from src.agent.service_detector import detect_target_service
+from src.agent.telemetry_localizer import (
+    format_telemetry_context,
+    localize_from_telemetry,
+)
 from src.agent.tool_parser import extract_tool_calls, normalize_tool_arguments
 from src.agent.tools import (
     check_service_health,
@@ -233,14 +238,18 @@ class AgentOrchestrator:
         raw_log: str,
         service: str | None = None,
         max_turns: int | None = None,
+        telemetry: dict[str, Any] | None = None,
     ) -> IncidentReport:
         """Run System-1 SRE-Jev cascade -> System-2 ReAct + Process Mining -> structured IncidentReport."""
         started_at = time.perf_counter()
         turns_limit = max_turns or settings.max_react_turns
         sanitized_log = sanitize_log(raw_log)
-        resolved_service = detect_target_service(sanitized_log, service)
+        text_service = detect_target_service(sanitized_log, service)
+        telemetry_loc = localize_from_telemetry(telemetry, fallback_service=text_service)
+        # Explicit caller `service` wins; otherwise RED telemetry localization beats proxy-biased text regex.
+        resolved_service = service or (telemetry_loc.root_service if telemetry else text_service)
 
-        # Strict non-incident gate: skip LLM only when EVERY line is verified healthy 200/INFO/cache-miss telemetry.
+        # Strict non-incident gate: skip LLM only when EVERY line is verified healthy 200 access telemetry.
         if settings.agent_mode == "single_turn" and is_healthy_telemetry_only(sanitized_log):
             duration = time.perf_counter() - started_at
             metrics_registry.record_inference_duration(duration, route="FAST_NO_INCIDENT")
@@ -266,12 +275,21 @@ class AgentOrchestrator:
             metrics_registry.record_inference_duration(time.perf_counter() - started_at, route="FAST_JEV")
             return fast_report
 
-        messages = prepare_initial_messages(sanitized_log, service, get_system_prompt())
+        system_prompt = (
+            get_single_turn_system_prompt() if settings.agent_mode == "single_turn" else get_system_prompt()
+        )
+        messages = prepare_initial_messages(sanitized_log, service, system_prompt)
         matched_runbook: str | None = None
         initial_service_match = False
         service_health: str | None = None
         process_trace: str | None = None
         agent_steps: list[str] = []
+        telemetry_ctx = format_telemetry_context(telemetry, telemetry_loc)
+        if telemetry_ctx and len(messages) > 1 and messages[1].get("role") == "user":
+            messages[1]["content"] = f"{messages[1]['content']}\n\n{telemetry_ctx}"
+            agent_steps.append(
+                f"Telemetry L1 localizer: {telemetry_loc.root_service or 'unknown'} ({telemetry_loc.reason})"
+            )
 
         if initial_matches:
             top = initial_matches[0]
@@ -322,7 +340,7 @@ class AgentOrchestrator:
                 with log_stage_duration(logger, "deterministic_gather"):
                     retrieval_query = extract_high_signal_query(sanitized_log)
                     parsed = parse_log_stacktrace(retrieval_query)
-                    if matched_runbook is None:
+                    if matched_runbook is None and not initial_matches:
                         search_res = search_knowledge_base(
                             query=retrieval_query,
                             n_results=2,
@@ -367,7 +385,7 @@ class AgentOrchestrator:
                         messages,
                         turns_limit,
                         agent_steps,
-                        service=service,
+                        service=resolved_service,
                         initial_matched_runbook=matched_runbook,
                         initial_service_match=initial_service_match,
                     )

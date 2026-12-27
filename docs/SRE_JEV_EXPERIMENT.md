@@ -172,6 +172,20 @@ Addressing the post-v1.3.0 statistical and modeling audit (including follow-up l
 
 > **Honest limitation:** `pos_unseen_symptom` rows still originate from our 100-runbook corpus, `hard_neg` rows were curated against the known catalog, and `threshold=0.90` was kept after earlier iterations observed `benchmark_cases.json`. Moreover, observing `0/83` false positives only bounds the true `neg_fpr` to **≤ 3.6% (95% CI, Rule of Three: `3/83`)** — not true zero. Real production traffic with operator-labeled incidents remains the true long-term validation source.
 
+## Stage 5 — Service-Dropout Ablation (`v2.1-scaled-8-dropout`, fixed `threshold=0.90`)
+
+To reduce over-reliance on `service_match` without lowering `JEV_CONFIDENCE_THRESHOLD=0.90`, we added a dedicated held-out **`pos_no_service_hint`** slice (**20** realistic EN logs with `service=None` and no service token in text, `aligned_pos=19/20`; total adversarial eval now **152** rows: `68` pos / `84` neg) and tested controlled `service-dropout` on `scripts/prepare_jev_dataset.py` under a strict **triple `0.000` FPR gate** (`adv_neg_fpr == 0.0`, `adv_hard_neg_fpr == 0.0`, `bench_neg_fpr == 0.0`):
+
+| Model (`thr=0.90` fixed) | Dropout Rows | `service_match` Coef | `top1_rrf` Coef | `pos_no_svc` `fast` | `pos_no_svc` `mean_prob` | `adv neg_fpr` | `adv hard_neg_fpr` | `bench neg_fpr` | Saved? |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `v2-scaled-8-hardneg` (before) | `0` | `+1.3881` | `+0.6588` | `0/20 (0.000)` | `0.216` | `0.000` | `0.000` | `0.000` | Baseline |
+| **`v2.1-scaled-8-dropout`** | **`34`** | **`+0.6238`** | **`+0.8995`** | **`1/20 (0.050)`** | **`0.561`** *(×2.6)* | **`0.000`** | **`0.000`** | **`0.000`** | **Yes** |
+| Aggressive EN+RU dropout | `179` | `+0.4584` | `+0.9621` | `5/20 (0.250)` | `0.642` | `0.012` (1 FP) | `0.000` | `0.125` (1 FP) | **Rejected by gate** |
+
+**Key takeaway:** Conservative `service-dropout` (`idx >= 2 and idx % 4 == 0`, EN symptom lines only) keeps **strict `0.000` FPR across all 3 gates** while shifting weight from `service_match` (`+1.3881 → +0.6238`) onto `top1_rrf` (`+0.6588 → +0.8995`) and raising `pos_no_service_hint` `mean_prob` **×2.6** (`0.216 → 0.561`). Pushing dropout harder (`179` rows) broke the gate because the binary `service_match` feature currently collapses two different states: `service_unknown` (`detected_service is None`) and `service_mismatch` (`detected_service != runbook_service`). Splitting those into two features is the clean structural follow-up.
+
+*(Note: `v2.1-scaled-8-dropout` saved to `data/jev_models/router_model.json`: `adv acc=0.928`, `bal_acc=0.920`, `pr_auc=0.979`, `brier=0.0626`, `ece=0.0791`, `fp_prec=1.000`, `neg_fpr=0.000`, `hard_neg_fpr=0.000`; `legacy bench acc=0.927`, `pr_auc=0.997`, `fast=0.645 (71/110)`, `neg_fpr=0.000`.)*
+
 ## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
 
 Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 runbooks (478 chunks), comparing hybrid RRF baseline vs RRF + CPU ONNX `TextCrossEncoder` (`Xenova/ms-marco-MiniLM-L-6-v2`):

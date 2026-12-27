@@ -195,3 +195,93 @@ def test_slow_path_skips_unmatched_prefetch_and_normalizes_ood_service(tmp_path:
         detected_service="postgresql",
     )
     assert kept.service_name == "postgresql"
+
+
+def test_react_mode_passes_detected_resolved_service_to_drift_guardrail(tmp_path: Path, monkeypatch) -> None:
+    """When caller passes service=None, ReAct loop must receive resolved_service so drift guardrail stays active."""
+    monkeypatch.setattr(settings, "jev_enabled", True)
+    monkeypatch.setattr(settings, "jev_confidence_threshold", 0.99)
+    monkeypatch.setattr(settings, "agent_mode", "react")
+
+    arbiter = SREJevArbiter(model_path=tmp_path / "missing.json")
+    arbiter.swap_model(
+        JevModelArtifact(
+            version="test-resolved-8",
+            coef=[0.0] * SCALAR_FEATURE_COUNT,
+            intercept=0.0,
+            platt_a=1.0,
+            platt_b=0.0,
+            feature_dim=SCALAR_FEATURE_COUNT,
+        )
+    )
+    initial_pg = {
+        "matches": [
+            {
+                "source_file": "postgresql_pool_exhaustion.md",
+                "title": "PostgreSQL Pool Exhaustion",
+                "formatted_source": "postgresql_pool_exhaustion.md",
+                "runbook_content": "## Remediation\nRaise max_connections or add PgBouncer",
+                "remediation_content": "## Remediation\nRaise max_connections or add PgBouncer",
+                "bm25_rank": 1,
+            }
+        ]
+    }
+    wrong_redis = {
+        "matches": [
+            {
+                "source_file": "redis_oom_maxmemory.md",
+                "title": "Redis OOM",
+                "formatted_source": "redis_oom_maxmemory.md",
+                "runbook_content": "## Remediation\nIncrease maxmemory",
+                "remediation_content": "## Remediation\nIncrease maxmemory",
+            }
+        ]
+    }
+
+    fake_llm = MagicMock()
+    fake_llm.chat.side_effect = [
+        {
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"function": {"name": "search_knowledge_base", "arguments": {"query": "timeout"}}}],
+            }
+        },
+        {
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [],
+            }
+        },
+        {
+            "message": {
+                "role": "assistant",
+                "content": json.dumps(
+                    {
+                        "service_name": "postgresql",
+                        "error_signature": "PSQLException",
+                        "root_cause": "Pool exhausted.",
+                        "severity": "HIGH",
+                        "remediation_steps": ["Add PgBouncer"],
+                        "fix_commands": [],
+                        "runbook_relevant": True,
+                    }
+                ),
+            }
+        },
+    ]
+
+    orchestrator = AgentOrchestrator(arbiter=arbiter)
+    orchestrator.ollama_client = fake_llm
+    with (
+        patch("src.agent.orchestrator.search_knowledge_base", return_value=initial_pg),
+        patch.object(orchestrator, "_execute_tool", side_effect=lambda name, _args: wrong_redis if name == "search_knowledge_base" else {"status": "UNKNOWN"}),
+    ):
+        report = orchestrator.analyze_incident(
+            "org.postgresql.util.PSQLException: remaining connection slots are reserved",
+            service=None,
+        )
+
+    assert report.runbook_source == "postgresql_pool_exhaustion.md"
+    assert any("Guardrail: kept initial service-matched runbook 'postgresql_pool_exhaustion.md'" in step for step in report.agent_steps)

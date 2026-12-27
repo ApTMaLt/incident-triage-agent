@@ -358,10 +358,41 @@ def main() -> None:
     for name, coef_val, mean_val, scale_val in zip(feat_names, lr.coef_[0], scaler.mean_, scaler.scale_, strict=True):
         print(f"  {name:<16} coef={coef_val:+.4f}  (mean={mean_val:.4f}, scale={scale_val:.4f})")
 
+    # Report pos_no_service_hint slice explicitly for service-dropout verification
+    no_svc_mask = np.array([kind == "pos_no_service_hint" for kind in adv_kinds], dtype=bool)
+    if np.any(no_svc_mask):
+        cur_arbiter = SREJevArbiter(model_path=Path(settings.jev_model_path))
+        if cur_arbiter.active_model is not None and cur_arbiter.active_model.feature_dim == SCALAR_FEATURE_COUNT:
+            cur_probs = np.array(
+                [cur_arbiter.active_model.predict_proba(x_adv_s[i]) for i in np.where(no_svc_mask)[0]]
+            )
+            cur_fast = int(np.sum(cur_probs >= 0.90))
+            print(
+                f"\n[Slice pos_no_service_hint @ thr=0.90] BEFORE ({cur_arbiter.active_model.version}): "
+                f"fast={cur_fast}/{int(no_svc_mask.sum())} ({cur_fast / int(no_svc_mask.sum()):.3f}), "
+                f"mean_prob={float(np.mean(cur_probs)):.3f}"
+            )
+        new_probs = scaled_adv[no_svc_mask]
+        new_labels = y_adv[no_svc_mask]
+        new_fast = int(np.sum(new_probs >= 0.90))
+        new_fp = int(np.sum((new_probs >= 0.90) & (new_labels == 0)))
+        print(
+            f"[Slice pos_no_service_hint @ thr=0.90] AFTER  (scaled+service_dropout): "
+            f"fast={new_fast}/{int(no_svc_mask.sum())} ({new_fast / int(no_svc_mask.sum()):.3f}), "
+            f"false_fast={new_fp}, mean_prob={float(np.mean(new_probs)):.3f}, "
+            f"aligned_pos={int(np.sum(new_labels == 1))}/{int(no_svc_mask.sum())}"
+        )
+
     adv_metrics_90 = evaluate_router_detailed(scaled_adv, y_adv, threshold=0.90, hard_neg_mask=hard_mask)
-    if args.save and adv_metrics_90["neg_fpr"] <= 0.05:
+    bench_metrics_90 = evaluate_router_detailed(scaled_bench, y_bench, threshold=0.90)
+    if (
+        args.save
+        and adv_metrics_90["neg_fpr"] == 0.0
+        and adv_metrics_90["hard_neg_fpr"] == 0.0
+        and bench_metrics_90["neg_fpr"] == 0.0
+    ):
         artifact = JevModelArtifact(
-            version="v2-scaled-8-hardneg",
+            version="v2.1-scaled-8-dropout",
             coef=[float(val) for val in lr.coef_[0]],
             intercept=float(lr.intercept_[0]),
             platt_a=s_a,
@@ -376,7 +407,11 @@ def main() -> None:
         SREJevArbiter(model_path=target).swap_model(artifact)
         print(f"\nSaved {artifact.version} to {target}")
     elif args.save:
-        print(f"\nDid NOT save router_model.json: adversarial neg_fpr={adv_metrics_90['neg_fpr']:.3f} > 0.05")
+        print(
+            f"\nDid NOT save router_model.json: adv_neg_fpr={adv_metrics_90['neg_fpr']:.3f}, "
+            f"adv_hard_neg_fpr={adv_metrics_90['hard_neg_fpr']:.3f}, "
+            f"bench_neg_fpr={bench_metrics_90['neg_fpr']:.3f} (strict 0.000 gate)"
+        )
 
 
 if __name__ == "__main__":

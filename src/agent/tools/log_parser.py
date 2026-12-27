@@ -12,7 +12,11 @@ from src.core.config_schemas import LogParserRulesConfig
 from src.core.exceptions import IncidentTriageError
 
 _NOISE_ACCESS_RE = re.compile(r"(?:\b200 OK\b|\bstatus=200\b|GET /metrics\b|GET /health\b)", re.IGNORECASE)
-_BENIGN_LOG_RE = re.compile(r"(?:\b200 OK\b|\bstatus=200\b|GET /metrics\b|GET /health\b|\bHTTP 200\b|\bINFO:|\bINFO\b.*uploaded payload|cache miss)", re.IGNORECASE)
+_BENIGN_LOG_RE = re.compile(
+    r"(?:\b200 OK\b|\bstatus=200\b|GET /metrics\b|GET /health\b|\bHTTP 200\b|"
+    r"^\s*INFO:\s+(?:\d{1,3}\.){3}\d{1,3}:\d+\s+-\s+\"(?:GET|HEAD)\s+)",
+    re.IGNORECASE,
+)
 _HIGH_SIGNAL_RE = re.compile(
     r"(?:\b(?:FATAL|CRITICAL|ERROR|PANIC|EXCEPTION|OOM|OUTOFMEMORY|TIMEOUT|TIMED OUT|"
     r"REFUSED|RESET|DENIED|FAILED|FAILURE|DEADLOCK|TRACEBACK|CAUSED BY|SCRAPE FAILED)\b|"

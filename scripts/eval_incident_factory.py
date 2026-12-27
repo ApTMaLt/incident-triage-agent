@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 from src.agent.service_detector import detect_target_service
+from src.agent.telemetry_localizer import localize_from_telemetry
 from src.agent.tools import get_vector_store
 from src.agent.tools.log_parser import extract_high_signal_query
 from src.core.config import settings
@@ -75,6 +76,7 @@ def _eval_mode(
     retriever: RunbookRetriever,
     use_extractor: bool,
     use_service_rerank: bool,
+    use_telemetry_l1: bool = False,
 ) -> None:
     total_inc = sum(1 for ep in episodes if ep["is_incident"])
     classic_l1 = 0
@@ -92,7 +94,12 @@ def _eval_mode(
         gt_svc = str(ep["root_service"])
         hint = FAULT_TO_RUNBOOK_HINT.get(ep["fault_type"])
 
-        det_svc = detect_target_service(raw_log)
+        text_svc = detect_target_service(raw_log)
+        det_svc = (
+            localize_from_telemetry(ep.get("telemetry_delta"), fallback_service=text_svc).root_service
+            if use_telemetry_l1
+            else text_svc
+        )
         bm25_res = bm25.score(query)
         bm25_src = str(bm25_res[0].get("metadata", {}).get("source_file", "")) if bm25_res else ""
 
@@ -127,8 +134,9 @@ def _eval_mode(
             fast_cnt += 1
 
     print(f"\n=== {label} (unique scenarios n={len(episodes)}, faults={total_inc}, thr={settings.jev_confidence_threshold}) ===")
+    l1_label = "L1 Telemetry+Topology" if use_telemetry_l1 else "L1 ServiceDetector (text)"
     for name, ok, tot in (
-        ("L1 ServiceDetector (no-leak)", classic_l1, total_inc),
+        (l1_label, classic_l1, total_inc),
         ("L1 BM25-only (independent)", bm25_l1, total_inc),
         ("L1 Hybrid RAG", rag_l1, total_inc),
         ("L3 Exact runbook Top-1", rag_l3, l3_total),
@@ -150,7 +158,8 @@ def main() -> None:
 
     _eval_mode("1. Raw telemetry (no leak)", episodes, bm25, retriever, use_extractor=False, use_service_rerank=False)
     _eval_mode("2. + ErrorLineExtractor", episodes, bm25, retriever, use_extractor=True, use_service_rerank=False)
-    _eval_mode("3. + ErrorLineExtractor + Service-Aware Rerank (uses ServiceDetector!)", episodes, bm25, retriever, use_extractor=True, use_service_rerank=True)
+    _eval_mode("3. + ErrorLineExtractor + Text Service-Aware Rerank", episodes, bm25, retriever, use_extractor=True, use_service_rerank=True)
+    _eval_mode("4. + ErrorLineExtractor + RED Telemetry L1 + Service-Aware Rerank", episodes, bm25, retriever, use_extractor=True, use_service_rerank=True, use_telemetry_l1=True)
 
 
 if __name__ == "__main__":

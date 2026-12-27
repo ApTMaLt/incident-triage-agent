@@ -193,6 +193,30 @@ _EVAL_HARD_NEGATIVES: list[tuple[str, str, str]] = [
     ("terraform", "How to migrate remote state from local backend to encrypted S3 with DynamoDB lock?", "near_miss_en"),
 ]
 
+# Realistic EN/RU incident logs WITHOUT explicit service name in text (tests service-dropout robustness).
+_EVAL_POS_NO_SERVICE_HINT: list[tuple[str, str]] = [
+    ("FATAL: remaining connection slots are reserved for non-replication superuser connections", "postgresql_pool_exhaustion.md"),
+    ("ERROR: deadlock detected (SQLSTATE 40P01) while updating rows", "postgresql_deadlock_detected.md"),
+    ("OOM command not allowed when used memory > 'maxmemory'", "redis_oom_maxmemory.md"),
+    ("java.lang.OutOfMemoryError: GC overhead limit exceeded", "jvm_gc_overhead_limit_exceeded.md"),
+    ("sun.security.validator.ValidatorException: PKIX path building failed: unable to find valid certification path", "jvm_pkix_path_building_failed.md"),
+    ("E11000 duplicate key error index dup key: { : null }", "mongodb_e11000_duplicate_key_null.md"),
+    ("mvcc: database space exceeded", "etcd_cluster_database_space_exceeded.md"),
+    ("SQLSTATE[HY000]: General error: 2006 server has gone away", "mysql_error_2006_gone_away.md"),
+    ("ERROR 1153 (08S01): Got a packet bigger than 'max_allowed_packet' bytes", "mysql_max_allowed_packet.md"),
+    ("kex_exchange_identification: read: Connection reset by peer", "ssh_kex_connection_reset.md"),
+    ("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!", "ssh_remote_host_key_changed.md"),
+    ("Error acquiring the state lock: ConditionalCheckFailedException", "terraform_state_lock_error.md"),
+    ("HTTP 413 Request Entity Too Large while uploading payload", "nginx_413_request_entity_too_large.md"),
+    ("HTTP 504 Gateway Time-out returned to clients", "nginx_504_gateway_timeout.md"),
+    ("Back-off restarting failed container; CrashLoopBackOff with empty logs", "kubernetes_crashloop_no_logs.md"),
+    ("Pod stuck in ImagePullBackOff or ErrImagePull status", "kubernetes_image_pull_backoff.md"),
+    ("worker_connections are not enough", "nginx_worker_connections_not_enough.md"),
+    ("FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory", "nodejs_javascript_heap_oom.md"),
+    ("ERROR: invalid signature: CommitFailedException: group rebalance timeout", "kafka_rebalance_timeout.md"),
+    ("CRITICAL: alarm handler: memory alarm raised on basic.publish", "rabbitmq_memory_alarm.md"),
+]
+
 _NOISE_PREFIXES = (
     "2026-12-26 10:12:34.123 ERROR [worker-1] ",
     "2026-12-26T08:45:01Z CRITICAL prod-node-03 ",
@@ -396,14 +420,19 @@ def build_runbook_positives(runbooks_dir: Path) -> tuple[list[dict], list[dict]]
 
         for idx, cand in enumerate(unique_candidates):
             prefix = _NOISE_PREFIXES[idx % len(_NOISE_PREFIXES)]
+            # Controlled conservative service-dropout on distinct symptom lines (avoid dropping on short/ambiguous titles).
+            drop_service = idx >= 2 and (idx % 4 == 0)
+            train_text = cand
+            if drop_service and train_text.lower().startswith(f"{service} "):
+                train_text = train_text[len(service) + 1 :].lstrip()
             train_records.append(
                 {
-                    "log": f"{prefix}{cand}",
-                    "service": service,
+                    "log": f"{prefix}{train_text}",
+                    "service": None if drop_service else service,
                     "expected_source": path.name,
                     "label": 1,
                     "source": f"runbook:{path.name}",
-                    "kind": "runbook_positive",
+                    "kind": "runbook_positive_no_svc" if drop_service else "runbook_positive",
                 }
             )
 
@@ -467,17 +496,33 @@ def main() -> None:
         for row in combined_train:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-    adversarial_eval = pos_eval + hard_neg_eval + loghub_eval
+    pos_no_svc_eval = [
+        {
+            "log": log_text,
+            "service": None,
+            "expected_source": expected_file,
+            "label": 1,
+            "source": f"runbook_no_svc_eval:{expected_file}",
+            "kind": "pos_no_service_hint",
+            "name": f"[no_svc] {expected_file}",
+        }
+        for log_text, expected_file in _EVAL_POS_NO_SERVICE_HINT
+    ]
+
+    adversarial_eval = pos_eval + pos_no_svc_eval + hard_neg_eval + loghub_eval
     eval_path = project_root / "data" / "jev_adversarial_eval.json"
     eval_path.write_text(json.dumps(adversarial_eval, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    dropout_count = sum(1 for row in pos_train if row.get("service") is None)
     print(
         f"Saved {len(combined_train)} train rows -> {train_path} "
-        f"(pos={len(pos_train)}, loghub={len(loghub_train)}, so={len(so_train)}, hard_neg={len(hard_neg_train)}@w=3.0)"
+        f"(pos={len(pos_train)} [service_dropout={dropout_count}], loghub={len(loghub_train)}, "
+        f"so={len(so_train)}, hard_neg={len(hard_neg_train)}@w=3.0)"
     )
     print(
         f"Saved {len(adversarial_eval)} adversarial eval rows -> {eval_path} "
-        f"(pos={len(pos_eval)}, hard_neg+nearmiss={len(hard_neg_eval)}, unseen_loghub={len(loghub_eval)})"
+        f"(pos={len(pos_eval)}, pos_no_svc={len(pos_no_svc_eval)}, "
+        f"hard_neg+nearmiss={len(hard_neg_eval)}, unseen_loghub={len(loghub_eval)})"
     )
 
 
