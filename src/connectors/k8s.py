@@ -88,7 +88,12 @@ class K8sReadOnlyClient(BaseHttpConnector):
                     params={"fieldSelector": f"involvedObject.name={pod_name}"},
                     headers=headers,
                 )
-                events_data = events_resp.json() if events_resp.status_code == 200 else {}
+                events_error: str | None = None
+                if events_resp.status_code == 200:
+                    events_data = events_resp.json()
+                else:
+                    events_data = {}
+                    events_error = f"HTTP_{events_resp.status_code}"
 
                 selected_container = container
                 container_statuses = (pod_data.get("status") or {}).get("containerStatuses") or []
@@ -112,7 +117,12 @@ class K8sReadOnlyClient(BaseHttpConnector):
                     params=log_params,
                     headers=headers,
                 )
-                raw_logs = logs_resp.text if logs_resp.status_code == 200 else ""
+                logs_error: str | None = None
+                if logs_resp.status_code == 200:
+                    raw_logs = logs_resp.text
+                else:
+                    raw_logs = ""
+                    logs_error = f"HTTP_{logs_resp.status_code}"
         except (httpx.HTTPError, ValueError, OSError) as exc:
             return {
                 "status": "error",
@@ -147,9 +157,9 @@ class K8sReadOnlyClient(BaseHttpConnector):
                 }
             )
 
-        return {
+        result: dict[str, Any] = {
             "status": "ok",
-            "connector": "kubernetes",
+            "connector": self.connector_name,
             "namespace": namespace,
             "pod_name": pod_name,
             "phase": pod_status.get("phase"),
@@ -157,6 +167,11 @@ class K8sReadOnlyClient(BaseHttpConnector):
             "events": events,
             "logs_tail": sanitize_log(raw_logs)[-4000:],
         }
+        if events_error:
+            result["events_error"] = events_error
+        if logs_error:
+            result["logs_error"] = logs_error
+        return result
 
 
 k8s_client = K8sReadOnlyClient()

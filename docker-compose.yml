@@ -6,6 +6,12 @@ services:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     # Optional NVIDIA GPU reservation (uncomment when nvidia-container-toolkit is installed):
     # deploy:
     #   resources:
@@ -28,7 +34,9 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./data:/app/data
+      # Named volume preserves baked-in runbooks/jev_models/event_logs and avoids appuser bind-mount permission errors on Linux.
+      # To bind-mount a host directory instead, run `chown -R 1000:1000 ./data` and replace with `./data:/app/data`.
+      - api_data:/app/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/live', timeout=3)"]
       interval: 15s
@@ -36,7 +44,8 @@ services:
       retries: 3
       start_period: 30s
     depends_on:
-      - ollama
+      ollama:
+        condition: service_healthy
     restart: unless-stopped
 
   bot:
@@ -98,3 +107,4 @@ services:
 
 volumes:
   ollama_data:
+  api_data:

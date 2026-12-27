@@ -171,3 +171,20 @@ def test_feedback_endpoint_synthesis_and_status(tmp_path, monkeypatch):
     status_resp = client.get("/api/v1/jev/status")
     assert status_resp.status_code == 200
     assert status_resp.json()["feedback_count"] == 1
+
+
+def test_jev_artifact_applies_zscore_scaler_and_ignores_yaml_fenced_blocks():
+    """Scaled JevModelArtifact standardizes features and command extractor ignores YAML blocks."""
+    artifact = JevModelArtifact(
+        version="v-scaled-test",
+        coef=[2.0, 0.0],
+        intercept=0.0,
+        scaler_mean=[10.0, 0.0],
+        scaler_scale=[2.0, 1.0],
+        feature_dim=2,
+    )
+    assert round(artifact.predict_proba(np.array([10.0, 0.0], dtype=np.float32)), 4) == 0.5
+    assert artifact.predict_proba(np.array([12.0, 0.0], dtype=np.float32)) > 0.85
+
+    remediation = "```yaml\nreplicas: 3\n```\n```bash\nkubectl get pods\n```"
+    assert SREJevArbiter._extract_commands(remediation) == ["kubectl get pods"]

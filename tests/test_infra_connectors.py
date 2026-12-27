@@ -90,3 +90,21 @@ def test_calling_mcp_connector_tool_exposes_tool_and_reports_not_configured(monk
 
     called = server.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "query_prometheus", "arguments": {"promql": "up"}}})
     assert "not_configured" in called["result"]["content"][0]["text"]
+
+
+def test_inspecting_k8s_pod_surfaces_403_errors_on_events_and_logs() -> None:
+    """When events or logs return HTTP 403, connector reports events_error/logs_error honestly."""
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/events") or request.url.path.endswith("/log"):
+            return httpx.Response(403, text="Forbidden")
+        return httpx.Response(200, json={"status": {"phase": "Running", "containerStatuses": []}})
+
+    res = K8sReadOnlyClient(
+        api_url="https://k8s.local:6443",
+        bearer_token="dummy",
+        transport=httpx.MockTransport(_handler),
+    ).inspect_pod("prod", "api-0")
+    assert res["status"] == "ok"
+    assert res["events_error"] == "HTTP_403"
+    assert res["logs_error"] == "HTTP_403"

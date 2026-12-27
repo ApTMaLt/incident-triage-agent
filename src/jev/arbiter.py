@@ -1,4 +1,4 @@
-"""SRE-Jev calibrated CPU decision arbiter with safe JSON weights and fail-safe SLA timeout."""
+"""SRE-Jev calibrated CPU decision arbiter with safe JSON weights, scaling, and fail-safe SLA timeout."""
 
 import json
 import logging
@@ -20,13 +20,13 @@ from src.schemas.incident import ExecutionRoute, IncidentReport
 
 logger = logging.getLogger(__name__)
 
-_CMD_LINE_RE = re.compile(r"```(?:bash|sh|sql|yaml|kubectl)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+_CMD_LINE_RE = re.compile(r"```(?:bash|sh|shell|console|kubectl)\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 _STEP_RE = re.compile(r"^\s*(?:\d+[\.\)]|-)\s+(.+)$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
 class JevModelArtifact:
-    """JSON-serializable linear + Platt scaling model parameters (no pickle!)."""
+    """JSON-serializable standardized linear + Platt scaling model parameters (no pickle!)."""
 
     version: str
     coef: list[float]
@@ -34,21 +34,35 @@ class JevModelArtifact:
     platt_a: float = 1.0
     platt_b: float = 0.0
     feature_dim: int = SCALAR_FEATURE_COUNT
+    scaler_mean: list[float] | None = None
+    scaler_scale: list[float] | None = None
     metrics: dict[str, float] | None = None
+
+    def _standardize(self, features: np.ndarray) -> np.ndarray:
+        """Apply stored z-score standardization when scaler parameters are present."""
+        if self.scaler_mean is None or self.scaler_scale is None:
+            return features
+        mean = np.asarray(self.scaler_mean, dtype=np.float32)
+        scale = np.asarray(self.scaler_scale, dtype=np.float32)
+        if mean.size != features.size or scale.size != features.size:
+            raise ValueError(f"Scaler dim mismatch: expected {features.size}, got mean={mean.size} scale={scale.size}")
+        safe_scale = np.where(np.abs(scale) < 1e-8, 1.0, scale)
+        return (features - mean) / safe_scale
 
     def predict_proba(self, features: np.ndarray) -> float:
         """Compute calibrated positive probability in [0.0, 1.0] via dot product + Platt sigmoid."""
         weights = np.asarray(self.coef, dtype=np.float32)
         if weights.size != features.size:
             raise ValueError(f"Feature dim mismatch: expected {weights.size}, got {features.size}")
-        raw_logit = float(np.dot(weights, features) + self.intercept)
+        scaled = self._standardize(np.asarray(features, dtype=np.float32))
+        raw_logit = float(np.dot(weights, scaled) + self.intercept)
         calibrated_logit = self.platt_a * raw_logit + self.platt_b
         clamped = max(-30.0, min(30.0, calibrated_logit))
         return 1.0 / (1.0 + math.exp(-clamped))
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize artifact to plain JSON-compatible dictionary."""
-        return {
+        payload: dict[str, Any] = {
             "version": self.version,
             "coef": self.coef,
             "intercept": self.intercept,
@@ -57,11 +71,17 @@ class JevModelArtifact:
             "feature_dim": self.feature_dim,
             "metrics": self.metrics or {},
         }
+        if self.scaler_mean is not None and self.scaler_scale is not None:
+            payload["scaler_mean"] = self.scaler_mean
+            payload["scaler_scale"] = self.scaler_scale
+        return payload
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "JevModelArtifact":
         """Validate and load artifact from JSON dictionary."""
         coef = [float(value) for value in payload["coef"]]
+        raw_mean = payload.get("scaler_mean")
+        raw_scale = payload.get("scaler_scale")
         return cls(
             version=str(payload.get("version", "v1")),
             coef=coef,
@@ -69,6 +89,8 @@ class JevModelArtifact:
             platt_a=float(payload.get("platt_a", 1.0)),
             platt_b=float(payload.get("platt_b", 0.0)),
             feature_dim=int(payload.get("feature_dim", len(coef))),
+            scaler_mean=[float(val) for val in raw_mean] if raw_mean is not None else None,
+            scaler_scale=[float(val) for val in raw_scale] if raw_scale is not None else None,
             metrics={str(key): float(val) for key, val in (payload.get("metrics") or {}).items()},
         )
 
@@ -90,8 +112,22 @@ class SREJevArbiter:
         self._lock = threading.RLock()
         self._model_path = Path(model_path if model_path is not None else settings.jev_model_path)
         self._model: JevModelArtifact | None = None
-        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sre_jev")
+        self._executor: ThreadPoolExecutor | None = None
         self._load_if_exists()
+
+    def _get_executor(self) -> ThreadPoolExecutor:
+        with self._lock:
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sre_jev")
+            return self._executor
+
+    def close(self) -> None:
+        """Shut down background scoring executor if created."""
+        with self._lock:
+            executor = self._executor
+            self._executor = None
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
 
     def _load_if_exists(self) -> None:
         if not self._model_path.exists():
@@ -157,8 +193,17 @@ class SREJevArbiter:
         if not settings.jev_enabled:
             return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="jev_disabled", agreement_passed=False)
 
+        model = self.active_model
+        # Fast inline path for compact 8-dim scalar scoring avoids thread-pool overhead/leaks.
+        if model is not None and model.feature_dim == SCALAR_FEATURE_COUNT and timeout_seconds is None:
+            try:
+                return self._score_sync(embedding, signals)
+            except (ValueError, RuntimeError, TypeError) as exc:
+                logger.warning("SRE-Jev error (%s); failing safe to SLOW_PATH", exc)
+                return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="error_failsafe", agreement_passed=False)
+
         timeout = settings.jev_timeout_seconds if timeout_seconds is None else timeout_seconds
-        future = self._executor.submit(self._score_sync, embedding, signals)
+        future = self._get_executor().submit(self._score_sync, embedding, signals)
         try:
             return future.result(timeout=max(0.01, timeout))
         except (FuturesTimeoutError, TimeoutError):
@@ -182,7 +227,7 @@ class SREJevArbiter:
 
     @staticmethod
     def _extract_commands(remediation_text: str) -> list[str]:
-        """Extract shell commands from fenced blocks, joining trailing backslash continuations."""
+        """Extract shell commands from shell fenced blocks, joining trailing backslash continuations."""
         commands: list[str] = []
         for block in _CMD_LINE_RE.findall(remediation_text):
             current = ""

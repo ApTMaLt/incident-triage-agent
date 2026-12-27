@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import sqlite3
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
@@ -167,14 +168,20 @@ def ingest_alertmanager_webhook(
             outcome = triage_alert_sync(fingerprint, alertname, raw_log, service_hint, orchestrator, store)
             if outcome.status == "analyzed":
                 analyzed_count += 1
+            else:
+                store.delete_fingerprint(fingerprint)
             outcomes.append(outcome)
         else:
-            job_id = store.enqueue_alert(
-                fingerprint=fingerprint,
-                alertname=alertname,
-                raw_log=raw_log,
-                service_hint=service_hint,
-            )
+            try:
+                job_id = store.enqueue_alert(
+                    fingerprint=fingerprint,
+                    alertname=alertname,
+                    raw_log=raw_log,
+                    service_hint=service_hint,
+                )
+            except (sqlite3.Error, OSError):
+                store.delete_fingerprint(fingerprint)
+                raise
             if is_alert_queue_worker_active():
                 wake_alert_queue_worker()
             else:

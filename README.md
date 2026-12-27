@@ -1,6 +1,6 @@
-# AIOps SRE Incident Triage Agent
+# AIOps SRE Incident Triage Agent (`v1.3.0`)
 
-Локальный (on-premise) ИИ-агент для автоматической локализации сбоев, анализа логов, проверки доступности сервисов по TCP и выдачи проверенных команд восстановления на базе локальной LLM и гибридного двуязычного (EN+RU) RAG.
+Локальный (on-premise) **R&D / PoC** ИИ-агент для локализации сбоев, анализа логов, честных TCP-проверок (`DEMO_MODE=false` по умолчанию), опциональных read-only коннекторов Prometheus/Loki/Kubernetes и выдачи проверенных команд восстановления на базе локальной LLM и гибридного двуязычного (EN+RU) RAG.
 
 ![AIOps Incident Triage Agent Demo](docs/aiops_triage_demo.gif)
 
@@ -102,7 +102,10 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `CHUNK_MAX_CHARS` | Макс. размер чанка при индексации ранбука (символов) | `1200` |
 | `CHUNK_OVERLAP_CHARS` | Перекрытие между соседними чанками (символов) | `150` |
 | `MAX_CONTEXT_RUNBOOK_CHARS` | Жёсткий бюджет текста ранбука в промпте LLM (приоритет `Remediation`) | `5000` |
-| `API_KEY` | Опциональный ключ `X-API-Key` для `/analyze`, `/incidents`, `/approvals`, `/topology`, `/runbooks`, `/upload`, `/feedback`, `/webhooks/alertmanager` | *(пусто)* |
+| `API_KEY` | Опциональный ключ `X-API-Key` для защищённых роутов (`/analyze`, `/incidents`, `/approvals`, `/topology`, `/runbooks`, `/drafts`, `/feedback`, `/webhooks/alertmanager`, `/alerts/queue`) | *(пусто)* |
+| `ALLOW_UNAUTHENTICATED` | Fail-closed переключатель: при `false` и пустом `API_KEY` защищённые роуты возвращают `503` | `true` |
+| `DEMO_MODE` | При `false` недоступный TCP-порт честно возвращает `UNKNOWN` без фейковых метрик | `false` |
+| `PROMETHEUS_URL` / `LOKI_URL` / `K8S_API_URL` | Опциональные read-only коннекторы (при пустом URL возвращают `not_configured`) | *(пусто)* |
 | `ALERT_DEDUP_TTL_SECONDS` | TTL-окно дедупликации повторяющихся алертов Alertmanager (сек.) | `300` |
 | `STATE_DB_PATH` | Путь к SQLite БД для дедупликации, истории инцидентов и аудита HITL | `./data/state.db` |
 | `EVENT_LOGS_PATH` | Путь к CSV-журналу событий для Process Mining (DFG) | `./data/event_logs/historical_traces.csv` |
@@ -127,7 +130,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 
 ### Alertmanager Webhook и персистентное состояние (`SQLiteStateStore`)
 `POST /api/v1/webhooks/alertmanager` принимает стандартный JSON-payload Prometheus Alertmanager v4:
-- по умолчанию отвечает **`202 Accepted`** и обрабатывает `firing`-алерты в фоне (`BackgroundTasks`); флаг `?sync=true` включает синхронный режим `200 OK`;
+- по умолчанию отвечает **`202 Accepted`**, ставит задачу в персистентную SQLite-очередь **`alert_queue`** (воркер в `lifespan`, восстановление зависших задач при рестарте, `PRAGMA busy_timeout=5000`, ретраи на `busy`, просмотр счётчиков через `GET /api/v1/alerts/queue`); флаг `?sync=true` включает синхронный режим `200 OK`;
 - после фонового триажа при заданных `TELEGRAM_BOT_TOKEN` и `ALLOWED_TELEGRAM_CHAT_IDS` отправляет best-effort HTML-уведомление в Telegram;
 - алерты со статусом `resolved` игнорируются (`status: "ignored"`);
 - повторяющиеся `firing`-алерты с тем же `fingerprint` в пределах `ALERT_DEDUP_TTL_SECONDS` пропускаются (`status: "deduplicated"`);
@@ -144,9 +147,9 @@ docker compose --profile monitoring up --build -d
 `CommandRiskGuardrail` классифицирует каждую команду на 3 уровня (`SAFE_READONLY` / `NEEDS_APPROVAL` / `DESTRUCTIVE_BLOCKED`; неизвестные команды по fail-safe попадают в `NEEDS_APPROVAL`). Для `NEEDS_APPROVAL` и `DESTRUCTIVE_BLOCKED` Telegram-бот показывает инлайн-кнопки **«✅ Подтвердить» / «❌ Отклонить»** и кнопку **`👍 Помогло`**. Решение оператора записывается в аудит-лог (`approval_audit` / `POST /api/v1/approvals`) — команды **никогда не выполняются автоматически**.
 
 ### Каскадный роутер `SRE-Jev`, Process Mining и самообучение
-- **`SRE-Jev` (`src/jev/`):** калиброванный CPU-классификатор (`scikit-learn` `LogisticRegression` + out-of-fold Platt scaling `StratifiedKFold(5)`, безопасные JSON-веса `v-exp-8-scalar-oof` в `data/jev_models/router_model.json`, `feature_dim=8` с обратной совместимостью под `392`, 0 MB VRAM). `accuracy=0.936`, `brier=0.0728`, `fast_path_rate=0.618`, `fast_path_error_rate=0.000` (`threshold=0.90`). На живом `core20` прогоне: `FAST_JEV` **`9/9` HIT (`0.56 s`)** против `SLOW_REACT_PM` (`86.5 s`, ~154× ускорение). Результаты абляции: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
-- **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий, кэш по `st_mtime_ns`) на `networkx.DiGraph` (4-й инструмент агента и MCP: `discover_process_trace`).
-- **Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и атомарно индексирует новые `.md`-ранбуки; переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap** по `fast_path_error_rate` и `accuracy`).
+- **`SRE-Jev` (`src/jev/`):** калиброванный CPU-классификатор (`StandardScaler` + `LogisticRegression` + out-of-fold Platt scaling `StratifiedKFold(5)`, безопасные JSON-веса `v2-scaled-8-hardneg` в `data/jev_models/router_model.json`, 0 MB VRAM). Обучен на чистом пуле **`2 773`** строк (фильтр по всем 100 ранбукам, 1 068 Loghub OOD, 459 StackOverflow, 213 тяжёлых негативов на известных сервисах). На сбалансированном held-out `data/jev_adversarial_eval.json` (**132** кейса): `acc=0.970`, `bal_acc=0.963`, `pr_auc=0.997`, `brier=0.0227`, `ece=0.0421`, `fast_path_rate=0.265`, `fp_prec=1.000`, `neg_fpr=0.000`, `hard_neg_fpr=0.000`; на legacy `benchmark_cases.json` (**110**): `bal_acc=0.966`, `fast_path_rate=0.664`, `neg_fpr=0.000`. На живом `core20` прогоне: `FAST_JEV` **`9/9` HIT (`0.56 s`)** против `SLOW_REACT_PM` (`86.5 s`, ~154× ускорение). Результаты и честные ограничения: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
+- **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий, кэш по `st_mtime_ns`) на `networkx.DiGraph` (инструмент агента и MCP: `discover_process_trace`).
+- **Draft-first Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/runbooks/drafts`, `POST /api/v1/runbooks/drafts/{name}/promote`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и сохраняет черновики в `data/runbooks_drafts/` (`verified: false`) — в боевую ChromaDB они попадают только после явного `promote`. Переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback --save` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap**).
 
 ### MCP-сервер (Model Context Protocol)
 Файл `src/mcp_server.py` реализует stdio JSON-RPC 2.0 сервер (`initialize`, `tools/list`, `tools/call`) поверх тех же инструментов (`search_knowledge_base`, `check_service_health`, `parse_log_stacktrace`) без внешних зависимостей.
@@ -194,4 +197,4 @@ ruff check .
 pytest -v
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**95** тестов), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
+GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**146** параметризованных проверок в **26** файлах), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).

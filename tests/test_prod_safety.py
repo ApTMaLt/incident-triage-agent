@@ -20,7 +20,11 @@ from src.rag.vector_store import VectorStoreManager
     [
         ("Authorization: Bearer eyJhbGciOi.secret.token", "eyJhbGciOi.secret.token"),
         ("postgresql://admin:s3cr3t@db.internal:5432/app", "s3cr3t"),
+        ("redis://:r3d1sSecret@cache.internal:6379/0", "r3d1sSecret"),
         ("password=my_pass", "my_pass"),
+        ("POSTGRES_PASSWORD=pg_env_secret", "pg_env_secret"),
+        ("DB_PASS=short_env_secret", "short_env_secret"),
+        ("AWS_SECRET_ACCESS_KEY=aws_env_secret_value", "aws_env_secret_value"),
         ("api_key=abc123key", "abc123key"),
         ("AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE"),
         ("token=plainSecret123", "plainSecret123"),
@@ -35,7 +39,11 @@ from src.rag.vector_store import VectorStoreManager
     ids=[
         "bearer",
         "dsn_password",
+        "redis_empty_user_dsn",
         "password_kv",
+        "postgres_password_env",
+        "db_pass_env",
+        "aws_secret_env",
         "api_key_kv",
         "aws_access_key",
         "token_kv",

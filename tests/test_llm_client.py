@@ -105,3 +105,26 @@ def test_chat_raises_timeout_error_on_httpx_timeout():
     )
     with pytest.raises(TimeoutError):
         client.chat(model="qwen2.5-coder:7b", messages=[{"role": "user", "content": "hi"}])
+
+
+def test_chat_surfaces_http_status_and_check_health_avoids_substring_match():
+    """HTTP error preserves status code/body preview and check_health does not match partial prefixes."""
+
+    def _error_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, text="model not found on server")
+
+    err_client = OpenAICompatibleLLMClient(
+        base_url="http://127.0.0.1:8080/v1",
+        transport=httpx.MockTransport(_error_handler),
+    )
+    with pytest.raises(RuntimeError, match="404.*model not found"):
+        err_client.chat(model="missing", messages=[{"role": "user", "content": "hi"}])
+
+    models_client = OpenAICompatibleLLMClient(
+        base_url="http://127.0.0.1:8080/v1",
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(200, json={"data": [{"id": "qwen2.5-coder:7b"}]})
+        ),
+    )
+    assert models_client.check_health("qwen") == (True, False, None)
+    assert models_client.check_health("qwen2.5-coder") == (True, True, None)

@@ -116,6 +116,62 @@ Per-case breakdown:
 
 **Takeaway:** `FAST_JEV` delivered **9/9 hits at `0.56 s` mean latency (~154× faster than `SLOW_REACT_PM` at `86.5 s`)**, and the only completed miss (#97) was a `connection refused` sibling collision (`postgresql` vs `elasticsearch_connection_refused_9200.md`) on `SLOW_REACT_PM`. Case #17 hit Ollama's `120.0 s` read timeout (4 remaining negative/near-miss cases were not reached).
 
+## Stage 4 — Standardized Pipeline, 100-Runbook Filter & Adversarial Evaluation (`v2-scaled-8-hardneg`)
+
+Addressing the post-v1.3.0 statistical and modeling audit:
+1. **Dynamic contamination filter across all 100 runbooks** (`scripts/prepare_jev_dataset.py`): replacing the stale 22-runbook keyword list dropped **98/557** mislabeled StackOverflow questions (`459` clean near-miss kept).
+2. **Hard adversarial negatives on known services:** added **71** distinct `FATAL`/`CRITICAL`/`ERROR` failure modes (upsampled `×3` = `213`) NOT covered by the 100 runbooks, plus **85/15** Loghub split (`1,068` train / `24` unseen eval), yielding **`2,773` training rows** (`pos=1,013`, `neg=1,760` after retriever alignment).
+3. **Balanced held-out adversarial eval (`data/jev_adversarial_eval.json`):** **`132` cases** (`49` unseen runbook symptom positives, `58` held-out EN/RU hard negatives & near-miss queries, `24` unseen Loghub OOD rows — **37.1% positive / 62.9% negative**).
+4. **Leak-free `StandardScaler` + `LogisticRegression` pipeline:** fitting z-score standardization inside every CV fold eliminated L2 crushing of RRF signals (`top1_rrf` coef `+0.046 → +0.648`, `rrf_margin` `+0.125 → +0.358`, `has_exc` `+1.110 → +0.004`).
+
+### 5-Fold `GroupKFold` Regularization Sweep (Grouped by Base Runbook Filename)
+
+| `C` | `bal_acc` | `pr_auc` | `brier` | `hard_neg_fpr` | `fast_rate` |
+|---:|---:|---:|---:|---:|---:|
+| **0.1 (selected)** | **0.970** | **0.993** | 0.0240 | **0.013** | 0.329 |
+| 0.5 | 0.970 | 0.993 | 0.0230 | 0.019 | 0.341 |
+| 1.0 | 0.970 | 0.993 | 0.0229 | 0.019 | 0.341 |
+| 2.0 | 0.970 | 0.993 | 0.0228 | 0.019 | 0.342 |
+
+### Held-Out Model Comparison (`threshold=0.90`)
+
+| Model | Eval Set | `acc` | `bal_acc` | `pr_auc` | `brier` | `ece` | `fast_rate` | `fp_prec` | `neg_fpr` | `hard_neg_fpr` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `Dummy always-1` | adversarial (132) | 0.371 | 0.500 | 0.371 | 0.6288 | 0.6288 | 1.000 | 0.371 | **1.000** | **1.000** |
+| `Dummy always-1` | legacy bench (110) | **0.927** | 0.500 | 0.927 | 0.0727 | 0.0727 | 1.000 | 0.927 | **1.000** | **1.000** |
+| Baseline Unscaled 8-scalar LR | adversarial (132) | 0.955 | 0.947 | 0.994 | 0.0282 | 0.0472 | 0.258 | 1.000 | 0.000 | 0.000 |
+| **Model A: Scaled 8-scalar LR (`v2-scaled-8-hardneg`)** | **adversarial (132)** | **0.970** | **0.963** | **0.997** | **0.0227** | **0.0421** | **0.265** | **1.000** | **0.000** | **0.000** |
+| **Model A: Scaled 8-scalar LR (`v2-scaled-8-hardneg`)** | **legacy bench (110)** | **0.936** | **0.966** | **0.998** | **0.0672** | 0.1202 | **0.664** | **1.000** | **0.000** | **0.000** |
+| Model B: Scaled 392-dim LR | adversarial (132) | 0.909 | 0.907 | 0.966 | 0.0638 | 0.0504 | 0.295 | 0.974 | 0.012 | 0.017 |
+| Model C: 8-scalar HGB (`sample_weight` + OOF Platt) | adversarial (132) | 0.977 | 0.974 | 0.994 | 0.0264 | 0.0488 | 0.258 | 1.000 | 0.000 | 0.000 |
+
+### Threshold Sweep (`v2-scaled-8-hardneg` on Adversarial Eval)
+
+| Threshold | `fast_rate` | `fp_prec` | `neg_fpr` | `hard_neg_fpr` |
+|---:|---:|---:|---:|---:|
+| 0.50 | 0.356 | 0.979 | 0.012 | 0.017 |
+| 0.65 | 0.311 | 1.000 | 0.000 | 0.000 |
+| 0.75 | 0.303 | 1.000 | 0.000 | 0.000 |
+| 0.80 | 0.295 | 1.000 | 0.000 | 0.000 |
+| 0.85 | 0.295 | 1.000 | 0.000 | 0.000 |
+| **0.90 (default)** | **0.265** | **1.000** | **0.000** | **0.000** |
+| 0.95 | 0.182 | 1.000 | 0.000 | 0.000 |
+
+### Standardized Coefficients (`data/jev_models/router_model.json`)
+
+| Feature | Standardized Coef | Train Mean | Train Scale |
+|---|---:|---:|---:|
+| `top1_rrf` | **`+0.6475`** | 0.0285 | 0.0065 |
+| `top2_rrf` | `+0.2551` | 0.0226 | 0.0071 |
+| `rrf_margin` | **`+0.3575`** | 0.0058 | 0.0067 |
+| `top1_dense_sim` | `+2.9862` | 0.6244 | 0.1930 |
+| `bm25_hit` | `+0.2161` | 0.7804 | 0.4140 |
+| `service_match` | `+1.3861` | 0.5171 | 0.4997 |
+| `has_fatal_keyword` | `+0.5564` | 0.1338 | 0.3404 |
+| `has_exception_token` | **`+0.0035`** | 0.0519 | 0.2219 |
+
+> **Honest limitation:** `pos_unseen_symptom` rows still originate from our 100-runbook corpus and `hard_neg` rows were curated against the known catalog. This is much stronger than the legacy `105/5` split, but real production traffic with operator-labeled incidents remains the true long-term validation source.
+
 ## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
 
 Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 runbooks (478 chunks), comparing hybrid RRF baseline vs RRF + CPU ONNX `TextCrossEncoder` (`Xenova/ms-marco-MiniLM-L-6-v2`):

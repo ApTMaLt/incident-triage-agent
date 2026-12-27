@@ -31,6 +31,7 @@ class SQLiteStateStore:
             self._db_path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
             conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=5000")
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(
                 """
@@ -102,6 +103,13 @@ class SQLiteStateStore:
             )
             conn.commit()
             return False
+
+    def delete_fingerprint(self, fingerprint: str) -> None:
+        """Release a single deduplication fingerprint (e.g., when triage or enqueue failed)."""
+        with self._lock:
+            conn = self._get_connection()
+            conn.execute("DELETE FROM alert_dedup WHERE fingerprint = ?", (fingerprint,))
+            conn.commit()
 
     def clear_fingerprints(self) -> None:
         """Remove all alert deduplication records (used in tests)."""

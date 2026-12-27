@@ -102,6 +102,10 @@ def wake_alert_queue_worker() -> None:
 
 
 def wait_for_alert_queue_wakeup(timeout: float) -> None:
-    """Wait until a new alert is enqueued or timeout elapses, then clear the event."""
+    """Wait until a new alert is enqueued or timeout elapses."""
     _queue_wakeup_event.wait(timeout)
+
+
+def clear_alert_queue_wakeup() -> None:
+    """Clear wakeup flag before draining so enqueues during processing are never lost."""
     _queue_wakeup_event.clear()

@@ -46,7 +46,10 @@ def test_checking_closed_port_returns_unknown_without_fake_metrics_unless_demo_m
         ("psql -c 'UPDATE users SET admin=true'", RiskLevel.NEEDS_APPROVAL),
         ("ALTER SYSTEM SET max_connections = 500;", RiskLevel.NEEDS_APPROVAL),
         ("ls /tmp && echo done", RiskLevel.NEEDS_APPROVAL),
+        ("ls\nreboot", RiskLevel.NEEDS_APPROVAL),
         ("cat /etc/hosts > /tmp/out", RiskLevel.NEEDS_APPROVAL),
+        ("curl -I -X DELETE https://api.internal/resource", RiskLevel.NEEDS_APPROVAL),
+        ('psql -c "SELECT 1" -c "\\! id"', RiskLevel.DESTRUCTIVE_BLOCKED),
         ("df -h", RiskLevel.SAFE_READONLY),
     ],
 )

@@ -5,7 +5,7 @@ import shlex
 
 from src.schemas.incident import RiskLevel, SafeCommandItem
 
-_SHELL_COMPOSITION_RE = re.compile(r"(?:;|&&|\|\||\|`|`|\$\(|>>?|\|)")
+_SHELL_COMPOSITION_RE = re.compile(r"(?:[\r\n]|;|&&|\|\||\|`|`|\$\(|>>?|\|)")
 
 
 class CommandRiskGuardrail:
@@ -27,6 +27,7 @@ class CommandRiskGuardrail:
             "Pipes remote script to interpreter",
         ),
         (re.compile(r"\b(?:sh|bash|zsh)\s+-c\b", re.IGNORECASE), "Executes arbitrary inline shell command"),
+        (re.compile(r"\bpsql\b.*\\!", re.IGNORECASE), "Executes shell escape inside psql"),
         (re.compile(r"\bchmod\s+-R\s+777\b", re.IGNORECASE), "Opens recursive world-writable permissions"),
         (re.compile(r"\bflushall\b", re.IGNORECASE), "Flushes all Redis databases"),
         (re.compile(r"\bkubectl\s+delete\s+namespace\b", re.IGNORECASE), "Deletes Kubernetes namespace"),
@@ -44,6 +45,10 @@ class CommandRiskGuardrail:
         (re.compile(r"\bkubectl\s+(?:scale|rollout|delete|apply|patch)\b", re.IGNORECASE), "Modifies cluster state"),
         (re.compile(r"\bflushdb\b", re.IGNORECASE), "Flushes Redis database"),
         (re.compile(r"\bkill\s+-9\b", re.IGNORECASE), "Force-kills process"),
+        (
+            re.compile(r"\bcurl\b.*(?:-X|--request)\s*(?:DELETE|POST|PUT|PATCH)\b", re.IGNORECASE),
+            "Sends mutating HTTP request via curl",
+        ),
     )
 
     _READONLY_PATTERNS: tuple[re.Pattern[str], ...] = (

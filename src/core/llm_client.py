@@ -82,6 +82,11 @@ class OpenAICompatibleLLMClient:
             data = response.json()
         except httpx.TimeoutException as exc:
             raise TimeoutError(f"LLM request timed out after {self.timeout}s") from exc
+        except httpx.HTTPStatusError as exc:
+            body_preview = exc.response.text.strip().replace("\n", " ")[:240]
+            raise RuntimeError(
+                f"LLM HTTP {exc.response.status_code}: {body_preview or exc.response.reason_phrase}"
+            ) from exc
         except httpx.HTTPError as exc:
             raise RuntimeError(f"LLM HTTP error: {exc.__class__.__name__}") from exc
 
@@ -93,7 +98,6 @@ class OpenAICompatibleLLMClient:
     def check_health(self, model_name: str | None = None) -> tuple[bool, bool, str | None]:
         """Query GET {base_url}/models to verify server reachability and model availability."""
         target = model_name or settings.effective_llm_model
-        target_base = target.split(":")[0].lower()
         url = f"{self.base_url}/models"
         try:
             client = self._get_client()
@@ -106,8 +110,11 @@ class OpenAICompatibleLLMClient:
                 for entry in entries
                 if isinstance(entry, dict)
             ]
+            target_lower = target.lower()
+            has_tag = ":" in target
             model_found = any(
-                model_id == target or (target_base and target_base in model_id.lower())
+                model_id.lower() == target_lower
+                or (not has_tag and model_id.split(":", 1)[0].lower() == target_lower)
                 for model_id in model_ids
             )
             return True, model_found, None

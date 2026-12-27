@@ -31,8 +31,11 @@ def get_state_store() -> SQLiteStateStore:
     return state_store
 
 
-def verify_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
-    """Verify X-API-Key header on protected endpoints (supports fail-closed mode when ALLOW_UNAUTHENTICATED=false)."""
+def verify_api_key(
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> None:
+    """Verify X-API-Key or Authorization Bearer header on protected endpoints."""
     expected = settings.api_key.strip()
     if not expected:
         if not settings.allow_unauthenticated:
@@ -41,7 +44,10 @@ def verify_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Key
                 detail="API authentication is required (API_KEY is empty and ALLOW_UNAUTHENTICATED=false).",
             )
         return
-    if not x_api_key or not hmac.compare_digest(x_api_key, expected):
+    provided = x_api_key
+    if not provided and authorization and authorization.lower().startswith("bearer "):
+        provided = authorization[7:].strip()
+    if not provided or not hmac.compare_digest(provided, expected):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing X-API-Key header.",

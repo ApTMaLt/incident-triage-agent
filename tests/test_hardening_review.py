@@ -34,6 +34,7 @@ def test_calling_protected_endpoint_without_api_key_returns_401(
     assert resp.status_code == 401
     if method == "GET" and path == "/api/v1/topology":
         assert api_client.get(path, headers={"X-API-Key": "prod-secret-key"}).status_code == 200
+        assert api_client.get(path, headers={"Authorization": "Bearer prod-secret-key"}).status_code == 200
 
 
 def _get_duration_count() -> int:

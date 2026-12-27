@@ -1,0 +1,1108 @@
+[
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [airflow] The scheduler does not appear to be running. Last heartbeat was received ... seconds ago",
+    "service": "airflow",
+    "expected_source": "airflow_scheduler_heartbeat_timeout.md",
+    "label": 1,
+    "source": "runbook_eval:airflow_scheduler_heartbeat_timeout.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] airflow_scheduler_heartbeat_timeout.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [clickhouse] Connection refused when connecting to ClickHouse HTTP (8123) or native TCP (9000) port.",
+    "service": "clickhouse",
+    "expected_source": "clickhouse_connection_refused.md",
+    "label": 1,
+    "source": "runbook_eval:clickhouse_connection_refused.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] clickhouse_connection_refused.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [clickhouse] DB::Exception: Table is in readonly mode (ZooKeeper path /clickhouse/tables/... is lost)",
+    "service": "clickhouse",
+    "expected_source": "clickhouse_readonly_replica.md",
+    "label": 1,
+    "source": "runbook_eval:clickhouse_readonly_replica.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] clickhouse_readonly_replica.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [consul] [ERR] consul: error getting server health from \"server-1\": No cluster leader",
+    "service": "consul",
+    "expected_source": "consul_raft_leader_election_failed.md",
+    "label": 1,
+    "source": "runbook_eval:consul_raft_leader_election_failed.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] consul_raft_leader_election_failed.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [dns] dial tcp: lookup api.internal on 10.96.0.10:53: no such host",
+    "service": "dns",
+    "expected_source": "dns_resolution_servfail.md",
+    "label": 1,
+    "source": "runbook_eval:dns_resolution_servfail.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] dns_resolution_servfail.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [docker] Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+    "service": "docker",
+    "expected_source": "docker_daemon_not_running.md",
+    "label": 1,
+    "source": "runbook_eval:docker_daemon_not_running.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] docker_daemon_not_running.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [docker] Container stops abruptly with exited with code 137 (128 + 9, SIGKILL).",
+    "service": "docker",
+    "expected_source": "docker_exit_code_137.md",
+    "label": 1,
+    "source": "runbook_eval:docker_exit_code_137.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] docker_exit_code_137.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [docker] Error response from daemon: driver failed programming external connectivity ... Bind for 0.0.0.0:<port> failed: port is already allocated.",
+    "service": "docker",
+    "expected_source": "docker_port_already_allocated.md",
+    "label": 1,
+    "source": "runbook_eval:docker_port_already_allocated.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] docker_port_already_allocated.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [docker] Got permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock.",
+    "service": "docker",
+    "expected_source": "docker_socket_permission_denied.md",
+    "label": 1,
+    "source": "runbook_eval:docker_socket_permission_denied.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] docker_socket_permission_denied.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [elasticsearch] Failed to connect to localhost port 9200: Connection refused",
+    "service": "elasticsearch",
+    "expected_source": "elasticsearch_connection_refused_9200.md",
+    "label": 1,
+    "source": "runbook_eval:elasticsearch_connection_refused_9200.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] elasticsearch_connection_refused_9200.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [elasticsearch] Cluster health stays yellow or red with unassigned primary/replica shards.",
+    "service": "elasticsearch",
+    "expected_source": "elasticsearch_unassigned_shards.md",
+    "label": 1,
+    "source": "runbook_eval:elasticsearch_unassigned_shards.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] elasticsearch_unassigned_shards.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [etcd] etcdserver: mvcc: database space exceeded",
+    "service": "etcd",
+    "expected_source": "etcd_cluster_database_space_exceeded.md",
+    "label": 1,
+    "source": "runbook_eval:etcd_cluster_database_space_exceeded.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] etcd_cluster_database_space_exceeded.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [git] You are in 'detached HEAD' state and new commits are not attached to any named branch.",
+    "service": "git",
+    "expected_source": "git_detached_head.md",
+    "label": 1,
+    "source": "runbook_eval:git_detached_head.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] git_detached_head.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [haproxy] 503 Service Unavailable: No server is available to handle this request",
+    "service": "haproxy",
+    "expected_source": "haproxy_backend_servers_down.md",
+    "label": 1,
+    "source": "runbook_eval:haproxy_backend_servers_down.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] haproxy_backend_servers_down.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [jvm] java.lang.OutOfMemoryError: GC overhead limit exceeded",
+    "service": "jvm",
+    "expected_source": "jvm_gc_overhead_limit_exceeded.md",
+    "label": 1,
+    "source": "runbook_eval:jvm_gc_overhead_limit_exceeded.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] jvm_gc_overhead_limit_exceeded.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [jvm] sun.security.validator.ValidatorException: PKIX path building failed: unable to find valid certification path to requested target",
+    "service": "jvm",
+    "expected_source": "jvm_pkix_path_building_failed.md",
+    "label": 1,
+    "source": "runbook_eval:jvm_pkix_path_building_failed.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] jvm_pkix_path_building_failed.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [kafka] kafka.common.InvalidMessageSizeException: invalid message size",
+    "service": "kafka",
+    "expected_source": "kafka_invalid_message_size.md",
+    "label": 1,
+    "source": "runbook_eval:kafka_invalid_message_size.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] kafka_invalid_message_size.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [kafka] Producer or consumer logs UNKNOWN_TOPIC_OR_PARTITION: This server does not host this topic-partition immediately after topic creation.",
+    "service": "kafka",
+    "expected_source": "kafka_unknown_topic_or_partition.md",
+    "label": 1,
+    "source": "runbook_eval:kafka_unknown_topic_or_partition.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] kafka_unknown_topic_or_partition.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [kubernetes] Pod cycles in CrashLoopBackOff with empty or very short logs.",
+    "service": "kubernetes",
+    "expected_source": "kubernetes_crashloop_no_logs.md",
+    "label": 1,
+    "source": "runbook_eval:kubernetes_crashloop_no_logs.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] kubernetes_crashloop_no_logs.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [kubernetes] Back-off restarting failed container in Pod events; current container log is blank because it just restarted.",
+    "service": "kubernetes",
+    "expected_source": "kubernetes_debug_previous_logs.md",
+    "label": 1,
+    "source": "runbook_eval:kubernetes_debug_previous_logs.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] kubernetes_debug_previous_logs.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [kubernetes] Pod stays in ImagePullBackOff or ErrImagePull status.",
+    "service": "kubernetes",
+    "expected_source": "kubernetes_image_pull_backoff.md",
+    "label": 1,
+    "source": "runbook_eval:kubernetes_image_pull_backoff.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] kubernetes_image_pull_backoff.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [kubernetes] The connection to the server localhost:8080 was refused - did you specify the right host or port?",
+    "service": "kubernetes",
+    "expected_source": "kubernetes_kubectl_localhost_8080_refused.md",
+    "label": 1,
+    "source": "runbook_eval:kubernetes_kubectl_localhost_8080_refused.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] kubernetes_kubectl_localhost_8080_refused.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [kubernetes] Node status is NotReady in kubectl get nodes",
+    "service": "kubernetes",
+    "expected_source": "kubernetes_node_not_ready.md",
+    "label": 1,
+    "source": "runbook_eval:kubernetes_node_not_ready.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] kubernetes_node_not_ready.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [kubernetes] Pod stuck in Pending state.",
+    "service": "kubernetes",
+    "expected_source": "kubernetes_unbound_pvc.md",
+    "label": 1,
+    "source": "runbook_eval:kubernetes_unbound_pvc.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] kubernetes_unbound_pvc.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [linux] Failed to start <service>.service: Unit <service>.service not found.",
+    "service": "linux",
+    "expected_source": "linux_systemd_unit_not_found.md",
+    "label": 1,
+    "source": "runbook_eval:linux_systemd_unit_not_found.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] linux_systemd_unit_not_found.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [linux] No space left on device on an XFS filesystem even though df -h shows plenty of free disk space.",
+    "service": "linux",
+    "expected_source": "linux_xfs_inode64_enospc.md",
+    "label": 1,
+    "source": "runbook_eval:linux_xfs_inode64_enospc.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] linux_xfs_inode64_enospc.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [mongodb] E11000 duplicate key error index dup key: { : null }",
+    "service": "mongodb",
+    "expected_source": "mongodb_e11000_duplicate_key_null.md",
+    "label": 1,
+    "source": "runbook_eval:mongodb_e11000_duplicate_key_null.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] mongodb_e11000_duplicate_key_null.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [mongodb] mongod exits on startup complaining that /data/db does not exist or permission is denied.",
+    "service": "mongodb",
+    "expected_source": "mongodb_missing_data_db.md",
+    "label": 1,
+    "source": "runbook_eval:mongodb_missing_data_db.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] mongodb_missing_data_db.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [mysql] SQLSTATE[HY000]: General error: 2006 MySQL server has gone away",
+    "service": "mysql",
+    "expected_source": "mysql_error_2006_gone_away.md",
+    "label": 1,
+    "source": "runbook_eval:mysql_error_2006_gone_away.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] mysql_error_2006_gone_away.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [mysql] ERROR 1153 (08S01): Got a packet bigger than 'max_allowed_packet' bytes",
+    "service": "mysql",
+    "expected_source": "mysql_max_allowed_packet.md",
+    "label": 1,
+    "source": "runbook_eval:mysql_max_allowed_packet.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] mysql_max_allowed_packet.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [nginx] HTTP 403 Forbidden with error log: directory index of \"<path>\" is forbidden.",
+    "service": "nginx",
+    "expected_source": "nginx_403_directory_index_forbidden.md",
+    "label": 1,
+    "source": "runbook_eval:nginx_403_directory_index_forbidden.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] nginx_403_directory_index_forbidden.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [nginx] [error] recv() failed (104: Connection reset by peer) while reading response header from upstream",
+    "service": "nginx",
+    "expected_source": "nginx_502_bad_gateway.md",
+    "label": 1,
+    "source": "runbook_eval:nginx_502_bad_gateway.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] nginx_502_bad_gateway.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [nginx] HTTP 504 Gateway Time-out returned to clients.",
+    "service": "nginx",
+    "expected_source": "nginx_504_gateway_timeout.md",
+    "label": 1,
+    "source": "runbook_eval:nginx_504_gateway_timeout.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] nginx_504_gateway_timeout.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [nginx] SSL_do_handshake() failed (SSL: error:...:alert handshake failure) while SSL handshaking to upstream when reverse-proxying HTTPS hosts.",
+    "service": "nginx",
+    "expected_source": "nginx_ssl_handshake_sni.md",
+    "label": 1,
+    "source": "runbook_eval:nginx_ssl_handshake_sni.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] nginx_ssl_handshake_sni.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [nginx] worker_connections are not enough or too many open files in Nginx error logs.",
+    "service": "nginx",
+    "expected_source": "nginx_worker_connections_not_enough.md",
+    "label": 1,
+    "source": "runbook_eval:nginx_worker_connections_not_enough.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] nginx_worker_connections_not_enough.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [nodejs] FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
+    "service": "nodejs",
+    "expected_source": "nodejs_javascript_heap_oom.md",
+    "label": 1,
+    "source": "runbook_eval:nodejs_javascript_heap_oom.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] nodejs_javascript_heap_oom.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [postgresql] ERROR: deadlock detected (SQLSTATE 40P01)",
+    "service": "postgresql",
+    "expected_source": "postgresql_deadlock_detected.md",
+    "label": 1,
+    "source": "runbook_eval:postgresql_deadlock_detected.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] postgresql_deadlock_detected.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [postgresql] ERROR: out of shared memory",
+    "service": "postgresql",
+    "expected_source": "postgresql_out_of_shared_memory_locks.md",
+    "label": 1,
+    "source": "runbook_eval:postgresql_out_of_shared_memory_locks.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] postgresql_out_of_shared_memory_locks.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [postgresql] ERROR: permission denied for schema public (common on PostgreSQL 15+ after upgrading or creating a new application role).",
+    "service": "postgresql",
+    "expected_source": "postgresql_permission_denied_schema_public.md",
+    "label": 1,
+    "source": "runbook_eval:postgresql_permission_denied_schema_public.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] postgresql_permission_denied_schema_public.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [postgresql] FATAL: role \"<username>\" does not exist",
+    "service": "postgresql",
+    "expected_source": "postgresql_role_does_not_exist.md",
+    "label": 1,
+    "source": "runbook_eval:postgresql_role_does_not_exist.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] postgresql_role_does_not_exist.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [prometheus] Target shows DOWN in Prometheus UI with error context deadline exceeded.",
+    "service": "prometheus",
+    "expected_source": "prometheus_scrape_deadline_exceeded.md",
+    "label": 1,
+    "source": "runbook_eval:prometheus_scrape_deadline_exceeded.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] prometheus_scrape_deadline_exceeded.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [python] requests.exceptions.SSLError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate",
+    "service": "python",
+    "expected_source": "python_requests_ssl_local_issuer.md",
+    "label": 1,
+    "source": "runbook_eval:python_requests_ssl_local_issuer.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] python_requests_ssl_local_issuer.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [rabbitmq] operation basic.publish caused a connection exception connection_forced: \"alarm handler: memory alarm raised\"",
+    "service": "rabbitmq",
+    "expected_source": "rabbitmq_memory_alarm.md",
+    "label": 1,
+    "source": "runbook_eval:rabbitmq_memory_alarm.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] rabbitmq_memory_alarm.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [redis] Error connecting to Redis on 127.0.0.1:6379 (Errno::ECONNREFUSED) when running inside Docker Compose or Kubernetes.",
+    "service": "redis",
+    "expected_source": "redis_docker_localhost_econnrefused.md",
+    "label": 1,
+    "source": "runbook_eval:redis_docker_localhost_econnrefused.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] redis_docker_localhost_econnrefused.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [redis] OOM command not allowed when used memory > 'maxmemory'",
+    "service": "redis",
+    "expected_source": "redis_oom_maxmemory.md",
+    "label": 1,
+    "source": "runbook_eval:redis_oom_maxmemory.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] redis_oom_maxmemory.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [ssh] kex_exchange_identification: read: Connection reset by peer immediately after opening an SSH connection.",
+    "service": "ssh",
+    "expected_source": "ssh_kex_connection_reset.md",
+    "label": 1,
+    "source": "runbook_eval:ssh_kex_connection_reset.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] ssh_kex_connection_reset.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [ssh] WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! and SSH refuses to connect.",
+    "service": "ssh",
+    "expected_source": "ssh_remote_host_key_changed.md",
+    "label": 1,
+    "source": "runbook_eval:ssh_remote_host_key_changed.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] ssh_remote_host_key_changed.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [terraform] Error acquiring the state lock: ConditionalCheckFailedException (with a Lock Info ID).",
+    "service": "terraform",
+    "expected_source": "terraform_state_lock_error.md",
+    "label": 1,
+    "source": "runbook_eval:terraform_state_lock_error.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] terraform_state_lock_error.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [vault] http: server gave HTTP response to HTTPS client when running vault status or vault kv get.",
+    "service": "vault",
+    "expected_source": "vault_http_to_https_mismatch.md",
+    "label": 1,
+    "source": "runbook_eval:vault_http_to_https_mismatch.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] vault_http_to_https_mismatch.md"
+  },
+  {
+    "log": "2026-12-27T09:15:00Z ERROR [zookeeper] org.apache.zookeeper.KeeperException$ConnectionLossException (KeeperErrorCode = ConnectionLoss) when reading or creating znodes.",
+    "service": "zookeeper",
+    "expected_source": "zookeeper_connection_loss.md",
+    "label": 1,
+    "source": "runbook_eval:zookeeper_connection_loss.md",
+    "kind": "pos_unseen_symptom",
+    "name": "[pos] zookeeper_connection_loss.md"
+  },
+  {
+    "log": "FATAL: walreceiver could not start WAL streaming: timeline 4 diverges from primary timeline 5",
+    "service": "postgresql",
+    "label": 0,
+    "source": "hard_neg_eval:postgresql",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] postgresql: FATAL: walreceiver could not start WAL stream"
+  },
+  {
+    "log": "ERROR: canceling statement due to conflict with recovery on read replica reporting-02",
+    "service": "postgresql",
+    "label": 0,
+    "source": "hard_neg_eval:postgresql",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] postgresql: ERROR: canceling statement due to conflict wi"
+  },
+  {
+    "log": "CRITICAL: autovacuum wraparound protection imminent on table audit_log (age 1.9B xids)",
+    "service": "postgresql",
+    "label": 0,
+    "source": "hard_neg_eval:postgresql",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] postgresql: CRITICAL: autovacuum wraparound protection im"
+  },
+  {
+    "log": "ERROR: pgBouncer server_login_retry exhausted due to TLS client cert CN mismatch",
+    "service": "postgresql",
+    "label": 0,
+    "source": "hard_neg_eval:postgresql",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] postgresql: ERROR: pgBouncer server_login_retry exhausted"
+  },
+  {
+    "log": "FATAL: логическая репликация остановлена из-за конфликта уникального ключа на подписчике",
+    "service": "postgresql",
+    "label": 0,
+    "source": "hard_neg_eval:postgresql",
+    "kind": "hard_neg_ru",
+    "name": "[hard_neg_ru] postgresql: FATAL: логическая репликация остановлена из-з"
+  },
+  {
+    "log": "Ошибка PostgreSQL: сбой восстановления WAL из Barman из-за нехватки прав на бакет",
+    "service": "postgresql",
+    "label": 0,
+    "source": "hard_neg_eval:postgresql",
+    "kind": "hard_neg_ru",
+    "name": "[hard_neg_ru] postgresql: Ошибка PostgreSQL: сбой восстановления WAL из"
+  },
+  {
+    "log": "FATAL: MirrorMaker2 CheckpointConnector failed with DuplicateOffsetException across DC1-DC2",
+    "service": "kafka",
+    "label": 0,
+    "source": "hard_neg_eval:kafka",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] kafka: FATAL: MirrorMaker2 CheckpointConnector faile"
+  },
+  {
+    "log": "ERROR: LeaderEpochMismatchException fetching compacted changelog topic state-store-0",
+    "service": "kafka",
+    "label": 0,
+    "source": "hard_neg_eval:kafka",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] kafka: ERROR: LeaderEpochMismatchException fetching "
+  },
+  {
+    "log": "CRITICAL: Kafka Connect Debezium MySQL binlog position purged before connector resumed",
+    "service": "kafka",
+    "label": 0,
+    "source": "hard_neg_eval:kafka",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] kafka: CRITICAL: Kafka Connect Debezium MySQL binlog"
+  },
+  {
+    "log": "Ошибка Kafka: истечение сертификата mTLS у продюсера billing-producer в prod",
+    "service": "kafka",
+    "label": 0,
+    "source": "hard_neg_eval:kafka",
+    "kind": "hard_neg_ru",
+    "name": "[hard_neg_ru] kafka: Ошибка Kafka: истечение сертификата mTLS у пр"
+  },
+  {
+    "log": "CRITICAL: сплит-брейн кворума KRaft после потери сетевого канала между стойками",
+    "service": "kafka",
+    "label": 0,
+    "source": "hard_neg_eval:kafka",
+    "kind": "hard_neg_ru",
+    "name": "[hard_neg_ru] kafka: CRITICAL: сплит-брейн кворума KRaft после пот"
+  },
+  {
+    "log": "ERROR: BUSY Redis is busy running a script; KILL timed out on Lua lock release",
+    "service": "redis",
+    "label": 0,
+    "source": "hard_neg_eval:redis",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] redis: ERROR: BUSY Redis is busy running a script; K"
+  },
+  {
+    "log": "CRITICAL: Redis Streams XREADGROUP pending entries list grew over 2M unacked messages",
+    "service": "redis",
+    "label": 0,
+    "source": "hard_neg_eval:redis",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] redis: CRITICAL: Redis Streams XREADGROUP pending en"
+  },
+  {
+    "log": "ERROR: TLS renegotiation rejected by Redis Cluster node 10.0.4.19:16379",
+    "service": "redis",
+    "label": 0,
+    "source": "hard_neg_eval:redis",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] redis: ERROR: TLS renegotiation rejected by Redis Cl"
+  },
+  {
+    "log": "Ошибка Redis: потерян кворум Sentinel при переключении мастера в регионе eu-west",
+    "service": "redis",
+    "label": 0,
+    "source": "hard_neg_eval:redis",
+    "kind": "hard_neg_ru",
+    "name": "[hard_neg_ru] redis: Ошибка Redis: потерян кворум Sentinel при пер"
+  },
+  {
+    "log": "ERROR: upstream sent invalid chunked response while streaming SSE notifications",
+    "service": "nginx",
+    "label": 0,
+    "source": "hard_neg_eval:nginx",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] nginx: ERROR: upstream sent invalid chunked response"
+  },
+  {
+    "log": "CRITICAL: ModSecurity CRS rule 942100 blocked legitimate GraphQL payload with 403",
+    "service": "nginx",
+    "label": 0,
+    "source": "hard_neg_eval:nginx",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] nginx: CRITICAL: ModSecurity CRS rule 942100 blocked"
+  },
+  {
+    "log": "ERROR: gRPC trailer status mismatch between nginx ingress and envoy sidecar",
+    "service": "nginx",
+    "label": 0,
+    "source": "hard_neg_eval:nginx",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] nginx: ERROR: gRPC trailer status mismatch between n"
+  },
+  {
+    "log": "Ошибка Nginx: истёк OCSP stapling ответ для шлюза payments-api.prod",
+    "service": "nginx",
+    "label": 0,
+    "source": "hard_neg_eval:nginx",
+    "kind": "hard_neg_ru",
+    "name": "[hard_neg_ru] nginx: Ошибка Nginx: истёк OCSP stapling ответ для ш"
+  },
+  {
+    "log": "ERROR: KubeletCertificateRotationError: CSR pending approval for worker-node-11",
+    "service": "kubernetes",
+    "label": 0,
+    "source": "hard_neg_eval:kubernetes",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] kubernetes: ERROR: KubeletCertificateRotationError: CSR p"
+  },
+  {
+    "log": "CRITICAL: PodDisruptionBudget blocked cluster autoscaler drain on stateful workload",
+    "service": "kubernetes",
+    "label": 0,
+    "source": "hard_neg_eval:kubernetes",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] kubernetes: CRITICAL: PodDisruptionBudget blocked cluster"
+  },
+  {
+    "log": "ERROR: ExternalSecretsOperator failed syncing Vault SecretStore token refresh",
+    "service": "kubernetes",
+    "label": 0,
+    "source": "hard_neg_eval:kubernetes",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] kubernetes: ERROR: ExternalSecretsOperator failed syncing"
+  },
+  {
+    "log": "CRITICAL: сбой Calico BGP peering привел к потере маршрутизации между нодами",
+    "service": "kubernetes",
+    "label": 0,
+    "source": "hard_neg_eval:kubernetes",
+    "kind": "hard_neg_ru",
+    "name": "[hard_neg_ru] kubernetes: CRITICAL: сбой Calico BGP peering привел к по"
+  },
+  {
+    "log": "Ошибка Kubernetes: InitContainer завис на проверке DNS-политики CiliumNetworkPolicy",
+    "service": "kubernetes",
+    "label": 0,
+    "source": "hard_neg_eval:kubernetes",
+    "kind": "hard_neg_ru",
+    "name": "[hard_neg_ru] kubernetes: Ошибка Kubernetes: InitContainer завис на про"
+  },
+  {
+    "log": "ERROR: Buildx multi-platform attestation export failed with RegistryManifestV2Error",
+    "service": "docker",
+    "label": 0,
+    "source": "hard_neg_eval:docker",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] docker: ERROR: Buildx multi-platform attestation expo"
+  },
+  {
+    "log": "CRITICAL: cgroup v2 freezer race left container stuck in paused state after checkpoint",
+    "service": "docker",
+    "label": 0,
+    "source": "hard_neg_eval:docker",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] docker: CRITICAL: cgroup v2 freezer race left contain"
+  },
+  {
+    "log": "Ошибка Docker: повреждён слой overlay2 после сбоя питания на ноде ci-runner-04",
+    "service": "docker",
+    "label": 0,
+    "source": "hard_neg_eval:docker",
+    "kind": "hard_neg_ru",
+    "name": "[hard_neg_ru] docker: Ошибка Docker: повреждён слой overlay2 после "
+  },
+  {
+    "log": "ERROR: MapperParsingException: failed to parse field latency_ms as long (got object)",
+    "service": "elasticsearch",
+    "label": 0,
+    "source": "hard_neg_eval:elasticsearch",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] elasticsearch: ERROR: MapperParsingException: failed to pars"
+  },
+  {
+    "log": "CRITICAL: ClusterBlockException: license expired disabling cross-cluster replication",
+    "service": "elasticsearch",
+    "label": 0,
+    "source": "hard_neg_eval:elasticsearch",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] elasticsearch: CRITICAL: ClusterBlockException: license expi"
+  },
+  {
+    "log": "ERROR: SearchPhaseExecutionException: shard failed due to corrupted Lucene segments_8a",
+    "service": "elasticsearch",
+    "label": 0,
+    "source": "hard_neg_eval:elasticsearch",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] elasticsearch: ERROR: SearchPhaseExecutionException: shard f"
+  },
+  {
+    "log": "ERROR: Code: 241 MEMORY_LIMIT_EXCEEDED? No: Code: 164 READONLY_SETTING profile locked",
+    "service": "clickhouse",
+    "label": 0,
+    "source": "hard_neg_eval:clickhouse",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] clickhouse: ERROR: Code: 241 MEMORY_LIMIT_EXCEEDED? No: C"
+  },
+  {
+    "log": "CRITICAL: Code: 999 KEEPER_EXCEPTION session flap during distributed DDL ON CLUSTER",
+    "service": "clickhouse",
+    "label": 0,
+    "source": "hard_neg_eval:clickhouse",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] clickhouse: CRITICAL: Code: 999 KEEPER_EXCEPTION session "
+  },
+  {
+    "log": "Ошибка ClickHouse: TOO_MANY_SIMULTANEOUS_QUERIES на аналитической ноде ch-05",
+    "service": "clickhouse",
+    "label": 0,
+    "source": "hard_neg_eval:clickhouse",
+    "kind": "hard_neg_ru",
+    "name": "[hard_neg_ru] clickhouse: Ошибка ClickHouse: TOO_MANY_SIMULTANEOUS_QUER"
+  },
+  {
+    "log": "ERROR: CursorNotFoundError during long-running aggregation batch on analytics shard",
+    "service": "mongodb",
+    "label": 0,
+    "source": "hard_neg_eval:mongodb",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] mongodb: ERROR: CursorNotFoundError during long-runnin"
+  },
+  {
+    "log": "CRITICAL: WiredTiger cache eviction stuck after unindexed regex full collection scan",
+    "service": "mongodb",
+    "label": 0,
+    "source": "hard_neg_eval:mongodb",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] mongodb: CRITICAL: WiredTiger cache eviction stuck aft"
+  },
+  {
+    "log": "ERROR: ConsumerDeliveryAckTimeoutError: worker held unacked message longer than 30m",
+    "service": "rabbitmq",
+    "label": 0,
+    "source": "hard_neg_eval:rabbitmq",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] rabbitmq: ERROR: ConsumerDeliveryAckTimeoutError: worke"
+  },
+  {
+    "log": "CRITICAL: Erlang VM distribution partition detected between rabbit@node1 and rabbit@node3",
+    "service": "rabbitmq",
+    "label": 0,
+    "source": "hard_neg_eval:rabbitmq",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] rabbitmq: CRITICAL: Erlang VM distribution partition de"
+  },
+  {
+    "log": "ERROR: PkceVerificationFailedError: code_challenge mismatch from mobile OAuth client",
+    "service": "keycloak",
+    "label": 0,
+    "source": "hard_neg_eval:keycloak",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] keycloak: ERROR: PkceVerificationFailedError: code_chal"
+  },
+  {
+    "log": "CRITICAL: LDAP federation sync failed with PartialResultsException timeout",
+    "service": "keycloak",
+    "label": 0,
+    "source": "hard_neg_eval:keycloak",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] keycloak: CRITICAL: LDAP federation sync failed with Pa"
+  },
+  {
+    "log": "ERROR: ShamirReconciliationError: invalid recovery key share submitted during rekey",
+    "service": "vault",
+    "label": 0,
+    "source": "hard_neg_eval:vault",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] vault: ERROR: ShamirReconciliationError: invalid rec"
+  },
+  {
+    "log": "CRITICAL: AuditDeviceBlockedError: syslog audit socket stalled halting all Vault writes",
+    "service": "vault",
+    "label": 0,
+    "source": "hard_neg_eval:vault",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] vault: CRITICAL: AuditDeviceBlockedError: syslog aud"
+  },
+  {
+    "log": "ERROR: snapshot corruption checksum mismatch while restoring backup into member-02",
+    "service": "etcd",
+    "label": 0,
+    "source": "hard_neg_eval:etcd",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] etcd: ERROR: snapshot corruption checksum mismatch "
+  },
+  {
+    "log": "ERROR: DigestMismatchException between zxid epochs during follower sync",
+    "service": "zookeeper",
+    "label": 0,
+    "source": "hard_neg_eval:zookeeper",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] zookeeper: ERROR: DigestMismatchException between zxid e"
+  },
+  {
+    "log": "ERROR: TriggererProcessCrashError: async deferrable sensor leaked aiohttp sockets",
+    "service": "airflow",
+    "label": 0,
+    "source": "hard_neg_eval:airflow",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] airflow: ERROR: TriggererProcessCrashError: async defe"
+  },
+  {
+    "log": "ERROR: AlertmanagerClusterGossipTimeoutError splitting notification deduplication ring",
+    "service": "prometheus",
+    "label": 0,
+    "source": "hard_neg_eval:prometheus",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] prometheus: ERROR: AlertmanagerClusterGossipTimeoutError "
+  },
+  {
+    "log": "ERROR: DriftDetectedError: manually modified IAM trust policy conflicts with plan",
+    "service": "terraform",
+    "label": 0,
+    "source": "hard_neg_eval:terraform",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] terraform: ERROR: DriftDetectedError: manually modified "
+  },
+  {
+    "log": "ERROR: OpenSSL ERR_OSSL_EVP_UNSUPPORTED building legacy webpack bundle on Node 20",
+    "service": "nodejs",
+    "label": 0,
+    "source": "hard_neg_eval:nodejs",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] nodejs: ERROR: OpenSSL ERR_OSSL_EVP_UNSUPPORTED build"
+  },
+  {
+    "log": "ERROR: Kerberos GSSAPI ticket expired forwarding SSH agent to prod bastion",
+    "service": "ssh",
+    "label": 0,
+    "source": "hard_neg_eval:ssh",
+    "kind": "hard_neg_en",
+    "name": "[hard_neg_en] ssh: ERROR: Kerberos GSSAPI ticket expired forward"
+  },
+  {
+    "log": "How do I configure pg_stat_statements track_planning for slow SELECT queries?",
+    "service": "postgresql",
+    "label": 0,
+    "source": "hard_neg_eval:postgresql",
+    "kind": "near_miss_en",
+    "name": "[near_miss_en] postgresql: How do I configure pg_stat_statements track_p"
+  },
+  {
+    "log": "Как правильно настроить партиционирование таблицы orders по месяцам в PostgreSQL 16?",
+    "service": "postgresql",
+    "label": 0,
+    "source": "hard_neg_eval:postgresql",
+    "kind": "near_miss_ru",
+    "name": "[near_miss_ru] postgresql: Как правильно настроить партиционирование таб"
+  },
+  {
+    "log": "What is the recommended cleanup.policy=compact retention strategy for user profiles?",
+    "service": "kafka",
+    "label": 0,
+    "source": "hard_neg_eval:kafka",
+    "kind": "near_miss_en",
+    "name": "[near_miss_en] kafka: What is the recommended cleanup.policy=compac"
+  },
+  {
+    "log": "Difference between volatile-lru and allkeys-lfu eviction policies in Redis 7",
+    "service": "redis",
+    "label": 0,
+    "source": "hard_neg_eval:redis",
+    "kind": "near_miss_en",
+    "name": "[near_miss_en] redis: Difference between volatile-lru and allkeys-l"
+  },
+  {
+    "log": "How to configure topologySpreadConstraints for multi-AZ stateless deployments?",
+    "service": "kubernetes",
+    "label": 0,
+    "source": "hard_neg_eval:kubernetes",
+    "kind": "near_miss_en",
+    "name": "[near_miss_en] kubernetes: How to configure topologySpreadConstraints fo"
+  },
+  {
+    "log": "Как настроить rate limiting по JWT claim в Nginx Ingress Controller?",
+    "service": "nginx",
+    "label": 0,
+    "source": "hard_neg_eval:nginx",
+    "kind": "near_miss_ru",
+    "name": "[near_miss_ru] nginx: Как настроить rate limiting по JWT claim в Ng"
+  },
+  {
+    "log": "Best practices for multi-stage Dockerfile layer caching in GitHub Actions",
+    "service": "docker",
+    "label": 0,
+    "source": "hard_neg_eval:docker",
+    "kind": "near_miss_en",
+    "name": "[near_miss_en] docker: Best practices for multi-stage Dockerfile lay"
+  },
+  {
+    "log": "How to calculate 99th percentile latency using histogram_quantile over 5m window?",
+    "service": "prometheus",
+    "label": 0,
+    "source": "hard_neg_eval:prometheus",
+    "kind": "near_miss_en",
+    "name": "[near_miss_en] prometheus: How to calculate 99th percentile latency usin"
+  },
+  {
+    "log": "Как выбрать ORDER BY ключ для таблицы логов в ClickHouse MergeTree?",
+    "service": "clickhouse",
+    "label": 0,
+    "source": "hard_neg_eval:clickhouse",
+    "kind": "near_miss_ru",
+    "name": "[near_miss_ru] clickhouse: Как выбрать ORDER BY ключ для таблицы логов в"
+  },
+  {
+    "log": "How to migrate remote state from local backend to encrypted S3 with DynamoDB lock?",
+    "service": "terraform",
+    "label": 0,
+    "source": "hard_neg_eval:terraform",
+    "kind": "near_miss_en",
+    "name": "[near_miss_en] terraform: How to migrate remote state from local backen"
+  },
+  {
+    "log": "Jul 23 11:46:41 combo sshd(pam_unix)[15385]: authentication failure; logname= uid=0 euid=0 tty=NODEVssh ruser= rhost=85.44.47.166  user=root",
+    "service": "linux",
+    "label": 0,
+    "source": "loghub:Linux:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Linux: Jul 23 11:46:41 combo sshd(pam_unix)[153"
+  },
+  {
+    "log": "Jul 24 08:31:59 combo sshd(pam_unix)[22189]: authentication failure; logname= uid=0 euid=0 tty=NODEVssh ruser= rhost=203.251.225.101  user=root",
+    "service": "linux",
+    "label": 0,
+    "source": "loghub:Linux:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Linux: Jul 24 08:31:59 combo sshd(pam_unix)[221"
+  },
+  {
+    "log": "Jul 26 07:03:17 combo sshd(pam_unix)[28862]: authentication failure; logname= uid=0 euid=0 tty=NODEVssh ruser= rhost=207.243.167.114  user=root",
+    "service": "linux",
+    "label": 0,
+    "source": "loghub:Linux:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Linux: Jul 26 07:03:17 combo sshd(pam_unix)[288"
+  },
+  {
+    "log": "[Mon Dec 05 13:44:38 2005] [error] mod_jk child workerEnv in error state 6",
+    "service": "apache",
+    "label": 0,
+    "source": "loghub:Apache:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Apache: [Mon Dec 05 13:44:38 2005] [error] mod_j"
+  },
+  {
+    "log": "[Mon Dec 05 16:02:02 2005] [error] mod_jk child workerEnv in error state 6",
+    "service": "apache",
+    "label": 0,
+    "source": "loghub:Apache:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Apache: [Mon Dec 05 16:02:02 2005] [error] mod_j"
+  },
+  {
+    "log": "[Mon Dec 05 17:46:06 2005] [error] mod_jk child workerEnv in error state 6",
+    "service": "apache",
+    "label": 0,
+    "source": "loghub:Apache:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Apache: [Mon Dec 05 17:46:06 2005] [error] mod_j"
+  },
+  {
+    "log": "2015-07-29 19:29:41,298 - WARN  [RecvWorker:188978561024:QuorumCnxManager$RecvWorker@765] - Interrupting SendWorker",
+    "service": "zookeeper",
+    "label": 0,
+    "source": "loghub:Zookeeper:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Zookeeper: 2015-07-29 19:29:41,298 - WARN  [RecvWor"
+  },
+  {
+    "log": "2015-07-29 19:32:58,464 - WARN  [SendWorker:188978561024:QuorumCnxManager$SendWorker@679] - Interrupted while waiting for message on queue",
+    "service": "zookeeper",
+    "label": 0,
+    "source": "loghub:Zookeeper:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Zookeeper: 2015-07-29 19:32:58,464 - WARN  [SendWor"
+  },
+  {
+    "log": "2015-07-29 19:35:12,186 - WARN  [RecvWorker:188978561024:QuorumCnxManager$RecvWorker@762] - Connection broken for id 188978561024, my id = 3, error =",
+    "service": "zookeeper",
+    "label": 0,
+    "source": "loghub:Zookeeper:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Zookeeper: 2015-07-29 19:35:12,186 - WARN  [RecvWor"
+  },
+  {
+    "log": "nova-compute.log.1.2017-05-16_13:55:31 2017-05-16 00:12:45.352 2931 WARNING nova.virt.libvirt.imagecache [req-addc1839-2ed5-4778-b57e-5854eb7b8b09 - - - - -] Unknown base file: /var/lib/nova/instances/_base/a489c868f0c37da93b76227c91bb03908ac0e742",
+    "service": "openstack",
+    "label": 0,
+    "source": "loghub:OpenStack:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen OpenStack: nova-compute.log.1.2017-05-16_13:55:31 2"
+  },
+  {
+    "log": "nova-compute.log.1.2017-05-16_13:55:31 2017-05-16 00:13:25.620 2931 WARNING nova.virt.libvirt.imagecache [req-addc1839-2ed5-4778-b57e-5854eb7b8b09 - - - - -] Unknown base file: /var/lib/nova/instances/_base/a489c868f0c37da93b76227c91bb03908ac0e742",
+    "service": "openstack",
+    "label": 0,
+    "source": "loghub:OpenStack:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen OpenStack: nova-compute.log.1.2017-05-16_13:55:31 2"
+  },
+  {
+    "log": "nova-compute.log.1.2017-05-16_13:55:31 2017-05-16 00:13:30.649 2931 WARNING nova.virt.libvirt.imagecache [req-addc1839-2ed5-4778-b57e-5854eb7b8b09 - - - - -] Unknown base file: /var/lib/nova/instances/_base/a489c868f0c37da93b76227c91bb03908ac0e742",
+    "service": "openstack",
+    "label": 0,
+    "source": "loghub:OpenStack:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen OpenStack: nova-compute.log.1.2017-05-16_13:55:31 2"
+  },
+  {
+    "log": "081111 075114 23523 INFO dfs.DataNode$PacketResponder: PacketResponder 1 for block blk_703049809255765647 terminating",
+    "service": "hdfs",
+    "label": 0,
+    "source": "loghub:HDFS:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen HDFS: 081111 075114 23523 INFO dfs.DataNode$Pa"
+  },
+  {
+    "log": "081111 083426 35 INFO dfs.FSNamesystem: BLOCK* NameSystem.addStoredBlock: blockMap updated: 10.251.123.33:50010 is added to blk_1447281351164457761 size 67108864",
+    "service": "hdfs",
+    "label": 0,
+    "source": "loghub:HDFS:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen HDFS: 081111 083426 35 INFO dfs.FSNamesystem: "
+  },
+  {
+    "log": "- 1131484346 2005.11.08 R63-M0-N6-C:J13-U01 2005-11-08-13.12.26.089394 R63-M0-N6-C:J13-U01 RAS KERNEL INFO 19220208 floating point alignment exceptions",
+    "service": "bgl",
+    "label": 0,
+    "source": "loghub:BGL:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen BGL: - 1131484346 2005.11.08 R63-M0-N6-C:J13-"
+  },
+  {
+    "log": "APPRES 1132613769 2005.11.21 R66-M1-N8-I:J18-U01 2005-11-21-14.56.09.042983 R66-M1-N8-I:J18-U01 RAS APP FATAL ciod: Error reading message prefix on CioStream socket to 172.16.96.116:41587, Connection reset by peer",
+    "service": "bgl",
+    "label": 0,
+    "source": "loghub:BGL:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen BGL: APPRES 1132613769 2005.11.21 R66-M1-N8-I"
+  },
+  {
+    "log": "2015-10-18 18:10:26,044 WARN [LeaseRenewer:msrabi@msra-sa-41:9000] org.apache.hadoop.hdfs.LeaseRenewer: Failed to renew lease for [DFSClient_NONMAPREDUCE_1537864556_1] for 328 seconds.  Will retry shortly ...",
+    "service": "hadoop",
+    "label": 0,
+    "source": "loghub:Hadoop:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Hadoop: 2015-10-18 18:10:26,044 WARN [LeaseRenew"
+  },
+  {
+    "log": "[07.27 05:05:54] chrome.exe *64 - qa.sockets.stackexchange.com:443 error : Could not connect to proxy proxy.cse.cuhk.edu.hk:5070 - connection attempt failed with error 10061",
+    "service": "proxifier",
+    "label": 0,
+    "source": "loghub:Proxifier:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Proxifier: [07.27 05:05:54] chrome.exe *64 - qa.soc"
+  },
+  {
+    "log": "[07.27 05:07:06] chrome.exe *64 - 16.client-channel.google.com:443 error : Could not connect to proxy proxy.cse.cuhk.edu.hk:5070 - connection attempt failed with error 10061",
+    "service": "proxifier",
+    "label": 0,
+    "source": "loghub:Proxifier:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Proxifier: [07.27 05:07:06] chrome.exe *64 - 16.cli"
+  },
+  {
+    "log": "Jul  7 16:24:10 authorMacBook-Pro locationd[82]: PBRequester failed with Error Error Domain=NSURLErrorDomain Code=-1009 \"The Internet connection appears to be offline.\" UserInfo={NSUnderlyingError=0x7fb7f0035dc0 {Error Domain=kCFErrorDomainCFNetwork Code=-1009 \"The Internet connection appears to be offline.\" UserInfo={NSErrorFailingURLStringKey=https://gs-loc.apple.com/clls/wloc, NSErrorFailingURL",
+    "service": "mac",
+    "label": 0,
+    "source": "loghub:Mac:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Mac: Jul  7 16:24:10 authorMacBook-Pro locati"
+  },
+  {
+    "log": "Jul  7 21:23:11 calvisitor-10-105-160-85 com.apple.WebKit.WebContent[38826]: <<<< MediaValidator >>>> mv_ValidateRFC4281CodecId: Unrecognized codec 1.(null). Failed codec specific check.",
+    "service": "mac",
+    "label": 0,
+    "source": "loghub:Mac:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen Mac: Jul  7 21:23:11 calvisitor-10-105-160-85"
+  },
+  {
+    "log": "240969 Interconnect-0N03 switch_module error 1079031627 1 Linkerror event interval expired",
+    "service": "hpc",
+    "label": 0,
+    "source": "loghub:HPC:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen HPC: 240969 Interconnect-0N03 switch_module e"
+  },
+  {
+    "log": "305441 Interconnect-1N00 switch_module error 1082037026 1 Linkerror event interval expired",
+    "service": "hpc",
+    "label": 0,
+    "source": "loghub:HPC:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen HPC: 305441 Interconnect-1N00 switch_module e"
+  },
+  {
+    "log": "426750 Interconnect-1N00 switch_module error 1095346268 1 Linkerror event interval expired",
+    "service": "hpc",
+    "label": 0,
+    "source": "loghub:HPC:ood_log_unseen",
+    "kind": "ood_log_unseen",
+    "name": "Loghub unseen HPC: 426750 Interconnect-1N00 switch_module e"
+  }
+]

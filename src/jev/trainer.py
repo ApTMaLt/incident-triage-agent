@@ -1,7 +1,8 @@
-"""SRE-Jev trainer using scikit-learn LogisticRegression + Platt scaling and Atomic Shadow Swap."""
+"""SRE-Jev trainer with StandardScaler pipeline, leak-free OOF Platt calibration, and Atomic Shadow Swap."""
 
 import json
 import os
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,10 +10,15 @@ from typing import Any
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import average_precision_score, balanced_accuracy_score, brier_score_loss
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from src.jev.arbiter import JevModelArtifact, SREJevArbiter
 from src.jev.features import FEATURE_DIM
+
+_feedback_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -26,8 +32,87 @@ class TrainingResult:
     reason: str
 
 
+def compute_ece(labels: np.ndarray, probs: np.ndarray, bins: int = 10) -> float:
+    """Compute Expected Calibration Error across equal-width probability bins."""
+    if len(labels) == 0:
+        return 0.0
+    clipped = np.clip(probs, 0.0, 1.0)
+    edges = np.linspace(0.0, 1.0, bins + 1)
+    total = float(len(labels))
+    ece = 0.0
+    for idx in range(bins):
+        low, high = edges[idx], edges[idx + 1]
+        mask = (clipped >= low) & (clipped <= high if idx == bins - 1 else clipped < high)
+        if np.any(mask):
+            ece += (float(np.sum(mask)) / total) * abs(float(np.mean(labels[mask])) - float(np.mean(clipped[mask])))
+    return ece
+
+
+def evaluate_router_detailed(
+    probs: np.ndarray,
+    labels: np.ndarray,
+    threshold: float = 0.90,
+    hard_neg_mask: np.ndarray | None = None,
+) -> dict[str, float]:
+    """Return balanced, safety-oriented router metrics including FPR on negatives and PR-AUC."""
+    labels_arr = np.asarray(labels, dtype=int)
+    probs_arr = np.asarray(probs, dtype=np.float32)
+    if len(labels_arr) == 0:
+        return {
+            "accuracy": 1.0,
+            "balanced_accuracy": 1.0,
+            "pr_auc": 1.0,
+            "brier": 0.0,
+            "ece": 0.0,
+            "fast_path_rate": 0.0,
+            "fast_path_precision": 1.0,
+            "fast_path_error_rate": 0.0,
+            "neg_fpr": 0.0,
+            "hard_neg_fpr": 0.0,
+        }
+
+    preds_half = (probs_arr >= 0.5).astype(int)
+    accuracy = float(np.mean(preds_half == labels_arr))
+    has_both = len(np.unique(labels_arr)) >= 2
+    balanced_acc = float(balanced_accuracy_score(labels_arr, preds_half)) if has_both else accuracy
+    pr_auc = float(average_precision_score(labels_arr, probs_arr)) if has_both else 0.0
+    brier = float(brier_score_loss(labels_arr, np.clip(probs_arr, 0.0, 1.0)))
+    ece = compute_ece(labels_arr, probs_arr)
+
+    fast_mask = probs_arr >= threshold
+    fast_rate = float(np.mean(fast_mask))
+    if np.any(fast_mask):
+        fast_errors = float(np.sum(labels_arr[fast_mask] == 0))
+        fast_count = float(np.sum(fast_mask))
+        fast_error_rate = fast_errors / fast_count
+        fast_precision = 1.0 - fast_error_rate
+    else:
+        fast_error_rate = 0.0
+        fast_precision = 1.0
+
+    neg_mask = labels_arr == 0
+    neg_fpr = float(np.mean(fast_mask[neg_mask])) if np.any(neg_mask) else 0.0
+    if hard_neg_mask is not None and np.any(hard_neg_mask & neg_mask):
+        hard_neg_fpr = float(np.mean(fast_mask[hard_neg_mask & neg_mask]))
+    else:
+        hard_neg_fpr = neg_fpr
+
+    return {
+        "accuracy": round(accuracy, 4),
+        "balanced_accuracy": round(balanced_acc, 4),
+        "pr_auc": round(pr_auc, 4),
+        "brier": round(brier, 4),
+        "ece": round(ece, 4),
+        "fast_path_rate": round(fast_rate, 4),
+        "fast_path_precision": round(fast_precision, 4),
+        "fast_path_error_rate": round(fast_error_rate, 4),
+        "neg_fpr": round(neg_fpr, 4),
+        "hard_neg_fpr": round(hard_neg_fpr, 4),
+    }
+
+
 class SREJevTrainer:
-    """Trains calibrated SRE-Jev weights with out-of-fold Platt scaling and Atomic Shadow Swap."""
+    """Trains calibrated SRE-Jev weights with StandardScaler + out-of-fold Platt scaling."""
 
     @staticmethod
     def _fit_platt_scaling(logits: np.ndarray, labels: np.ndarray, sample_weights: np.ndarray) -> tuple[float, float]:
@@ -42,16 +127,22 @@ class SREJevTrainer:
         labels: np.ndarray,
         sample_weights: np.ndarray | None = None,
         version: str | None = None,
+        regularization_c: float = 1.0,
     ) -> JevModelArtifact:
-        """Fit LogisticRegression + leak-free out-of-fold Platt calibration and export safe JSON artifact."""
+        """Fit StandardScaler + balanced LogisticRegression + leak-free OOF Platt calibration."""
         weights = (
             np.ones(len(labels), dtype=np.float32)
             if sample_weights is None
             else np.asarray(sample_weights, dtype=np.float32)
         )
         labels_arr = np.asarray(labels, dtype=int)
-        base_clf = LogisticRegression(max_iter=1000)
-        base_clf.fit(features, labels_arr, sample_weight=weights)
+        pipeline = make_pipeline(
+            StandardScaler(),
+            LogisticRegression(C=regularization_c, class_weight="balanced", max_iter=1000),
+        )
+        pipeline.fit(features, labels_arr, logisticregression__sample_weight=weights)
+        scaler: StandardScaler = pipeline.named_steps["standardscaler"]
+        base_clf: LogisticRegression = pipeline.named_steps["logisticregression"]
 
         _, class_counts = np.unique(labels_arr, return_counts=True)
         min_count = int(class_counts.min()) if len(class_counts) >= 2 else 0
@@ -59,12 +150,15 @@ class SREJevTrainer:
             n_splits = min(5, min_count)
             cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
             oof_logits = cross_val_predict(
-                LogisticRegression(max_iter=1000),
+                make_pipeline(
+                    StandardScaler(),
+                    LogisticRegression(C=regularization_c, class_weight="balanced", max_iter=1000),
+                ),
                 features,
                 labels_arr,
                 cv=cv,
                 method="decision_function",
-                params={"sample_weight": weights},
+                params={"logisticregression__sample_weight": weights},
             )
             platt_a, platt_b = self._fit_platt_scaling(oof_logits, labels_arr, weights)
         else:
@@ -78,6 +172,8 @@ class SREJevTrainer:
             platt_a=platt_a,
             platt_b=platt_b,
             feature_dim=int(features.shape[1]) if features.ndim == 2 else FEATURE_DIM,
+            scaler_mean=[float(val) for val in scaler.mean_],
+            scaler_scale=[float(val) for val in scaler.scale_],
         )
 
     @staticmethod
@@ -91,16 +187,8 @@ class SREJevTrainer:
         if len(val_labels) == 0:
             return 1.0, 0.0
         probs = np.array([artifact.predict_proba(row) for row in val_features], dtype=np.float32)
-        preds = (probs >= 0.5).astype(int)
-        accuracy = float(np.mean(preds == val_labels))
-
-        fast_mask = probs >= threshold
-        if np.any(fast_mask):
-            fast_errors = np.sum(val_labels[fast_mask] == 0)
-            fast_path_error_rate = float(fast_errors / np.sum(fast_mask))
-        else:
-            fast_path_error_rate = 0.0
-        return accuracy, fast_path_error_rate
+        metrics = evaluate_router_detailed(probs, val_labels, threshold=threshold)
+        return metrics["accuracy"], metrics["fast_path_error_rate"]
 
     @staticmethod
     def save_artifact_atomic(artifact: JevModelArtifact, target_path: Path) -> None:
@@ -123,7 +211,10 @@ class SREJevTrainer:
     ) -> TrainingResult:
         """Train candidate model, gate on router validation metrics, and swap under RLock."""
         candidate = self.train_artifact(train_features, train_labels, sample_weights=sample_weights)
-        accuracy, fp_error_rate = self.evaluate_router(candidate, val_features, val_labels, threshold=threshold)
+        probs = np.array([candidate.predict_proba(row) for row in val_features], dtype=np.float32)
+        metrics = evaluate_router_detailed(probs, val_labels, threshold=threshold)
+        accuracy = metrics["accuracy"]
+        fp_error_rate = metrics["fast_path_error_rate"]
 
         baseline_accuracy = 0.0
         if arbiter.active_model is not None and arbiter.active_model.metrics:
@@ -153,10 +244,9 @@ class SREJevTrainer:
             platt_a=candidate.platt_a,
             platt_b=candidate.platt_b,
             feature_dim=candidate.feature_dim,
-            metrics={
-                "accuracy": round(accuracy, 4),
-                "fast_path_error_rate": round(fp_error_rate, 4),
-            },
+            scaler_mean=candidate.scaler_mean,
+            scaler_scale=candidate.scaler_scale,
+            metrics=metrics,
         )
         self.save_artifact_atomic(finalized, arbiter.model_path)
         arbiter.swap_model(finalized)
@@ -170,10 +260,10 @@ class SREJevTrainer:
 
 
 def append_feedback_jsonl(feedback_path: str | Path, record: dict[str, Any]) -> None:
-    """Append a single feedback record to JSONL dataset."""
+    """Append a single feedback record to JSONL dataset under a thread lock."""
     path = Path(feedback_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
+    with _feedback_lock, path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 

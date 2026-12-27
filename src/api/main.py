@@ -1,6 +1,7 @@
 """FastAPI REST API application entry point for AI SRE Incident Triage Agent."""
 
 import logging
+import sqlite3
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -20,7 +21,8 @@ from src.api.routes import (
     ui_router,
     webhooks_router,
 )
-from src.api.routes.webhooks import (
+from src.api.webhook_worker import (
+    clear_alert_queue_wakeup,
     process_one_queued_alert,
     set_alert_queue_worker_active,
     wait_for_alert_queue_wakeup,
@@ -66,9 +68,10 @@ async def lifespan(_application: FastAPI):
         set_alert_queue_worker_active(True)
         try:
             while not stop_event.is_set():
+                clear_alert_queue_wakeup()
                 try:
                     status_label = process_one_queued_alert(orchestrator, store)
-                except (RuntimeError, ValueError, OSError) as exc:
+                except (RuntimeError, ValueError, OSError, sqlite3.Error) as exc:
                     logger.warning("Alert queue worker error: %s", exc)
                     status_label = "empty"
                 if status_label == "busy":
@@ -87,6 +90,9 @@ async def lifespan(_application: FastAPI):
     close_fn = getattr(orchestrator.ollama_client, "close", None)
     if callable(close_fn):
         close_fn()
+    from src.jev.arbiter import jev_arbiter
+
+    jev_arbiter.close()
     logger.info("Shutting down AIOps Triage API.")
 
 
