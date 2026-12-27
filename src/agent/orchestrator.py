@@ -21,6 +21,7 @@ from src.agent.prompts import (
     get_tool_definitions,
 )
 from src.agent.report_builder import finalize_report
+from src.agent.service_detector import detect_target_service
 from src.agent.tool_parser import extract_tool_calls, normalize_tool_arguments
 from src.agent.tools import (
     check_service_health,
@@ -231,7 +232,10 @@ class AgentOrchestrator:
         started_at = time.perf_counter()
         turns_limit = max_turns or settings.max_react_turns
         sanitized_log = sanitize_log(raw_log)
-        fast_report, jev_confidence, initial_matches = self._try_fast_path(sanitized_log, service, started_at)
+        resolved_service = detect_target_service(sanitized_log, service)
+        fast_report, jev_confidence, initial_matches = self._try_fast_path(
+            sanitized_log, resolved_service, started_at
+        )
         if fast_report is not None:
             metrics_registry.record_inference_duration(time.perf_counter() - started_at, route="FAST_JEV")
             return fast_report
@@ -245,29 +249,38 @@ class AgentOrchestrator:
 
         if initial_matches:
             top = initial_matches[0]
-            top_source = str(top.get("source_file") or "runbook.md")
-            matched_runbook = str(
-                top.get("formatted_source")
-                or runbook_service.format_source(top_source, top.get("runbook_content", ""))
-            )
-            initial_service_match = self._matches_service(top, service)
-            truncated = truncate_runbook_context(
-                str(top.get("runbook_content", "")),
-                remediation_content=str(top.get("remediation_content", "")),
-            )
-            prefetched_block = (
-                f"\n\nPre-fetched runbook candidate from raw log ({matched_runbook}):\n{truncated}\n"
-                "Evaluate whether it matches the incident. Only call search_knowledge_base if you need "
-                "a different runbook, and keep exact service name and error signature tokens."
-            )
-            if len(messages) > 1 and messages[1].get("role") == "user":
-                messages[1]["content"] = f"{messages[1]['content']}{prefetched_block}"
+            top_service_match = self._matches_service(top, resolved_service)
+            has_bm25_hit = top.get("bm25_rank") is not None
+            # Structural gate (no magic threshold): only anchor SLOW_PATH when detected service matches the candidate.
+            # Bare BM25 hits can fire on English stop-words in non-SRE queries (e.g. "how", "do", "with").
+            if top_service_match:
+                top_source = str(top.get("source_file") or "runbook.md")
+                matched_runbook = str(
+                    top.get("formatted_source")
+                    or runbook_service.format_source(top_source, top.get("runbook_content", ""))
+                )
+                initial_service_match = top_service_match
+                truncated = truncate_runbook_context(
+                    str(top.get("runbook_content", "")),
+                    remediation_content=str(top.get("remediation_content", "")),
+                )
+                prefetched_block = (
+                    f"\n\nPre-fetched runbook candidate from raw log ({matched_runbook}):\n{truncated}\n"
+                    "Evaluate whether it matches the incident. Only call search_knowledge_base if you need "
+                    "a different runbook, and keep exact service name and error signature tokens."
+                )
+                if len(messages) > 1 and messages[1].get("role") == "user":
+                    messages[1]["content"] = f"{messages[1]['content']}{prefetched_block}"
+                else:
+                    messages.append({"role": "user", "content": prefetched_block.strip()})
+                agent_steps.append(
+                    f"Pre-fetched RAG candidate reused on SLOW_PATH: {matched_runbook} "
+                    f"(service_match={initial_service_match}, bm25_hit={has_bm25_hit})"
+                )
             else:
-                messages.append({"role": "user", "content": prefetched_block.strip()})
-            agent_steps.append(
-                f"Pre-fetched RAG candidate reused on SLOW_PATH: {matched_runbook} "
-                f"(service_match={initial_service_match})"
-            )
+                agent_steps.append(
+                    "Pre-fetched RAG candidate skipped on SLOW_PATH (no service match)"
+                )
 
         acquired = _inference_semaphore.acquire(timeout=settings.inference_queue_timeout_seconds)
         if not acquired:
@@ -297,12 +310,15 @@ class AgentOrchestrator:
                 service_health,
                 agent_steps,
                 process_mining_insight=process_trace,
+                detected_service=resolved_service,
             )
+            duration = time.perf_counter() - started_at
+            metrics_registry.record_inference_duration(duration, route="SLOW_REACT_PM")
             return report.model_copy(
                 update={
                     "execution_route": ExecutionRoute.SLOW_REACT_PM,
                     "jev_confidence": round(jev_confidence, 4),
-                    "processing_time_sec": round(time.perf_counter() - started_at, 4),
+                    "processing_time_sec": round(duration, 4),
                 }
             )
         except (RuntimeError, ValueError, KeyError, json.JSONDecodeError, OSError, TimeoutError) as exc:
@@ -312,5 +328,4 @@ class AgentOrchestrator:
                 details={"model": self.model_name},
             ) from exc
         finally:
-            metrics_registry.record_inference_duration(time.perf_counter() - started_at, route="SLOW_REACT_PM")
             _inference_semaphore.release()

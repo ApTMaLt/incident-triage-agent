@@ -11,8 +11,8 @@ def get_bot_orchestrator() -> AgentOrchestrator:
     global _bot_orchestrator
     if _bot_orchestrator is None:
         _bot_orchestrator = AgentOrchestrator(
-            model_name=settings.ollama_model,
-            ollama_host=settings.ollama_host,
+            model_name=settings.effective_llm_model,
+            ollama_host=settings.effective_llm_base_url,
         )
     return _bot_orchestrator
 

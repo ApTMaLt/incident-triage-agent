@@ -55,6 +55,7 @@ class ReportBuilder:
         service_health_str: str | None,
         agent_steps: list[str] | None = None,
         process_mining_insight: str | None = None,
+        detected_service: str | None = None,
     ) -> IncidentReport:
         """Validate and enrich report dictionary into IncidentReport object."""
         report_data["severity"] = self.resolve_severity(report_data.get("severity", "HIGH"))
@@ -71,6 +72,10 @@ class ReportBuilder:
         else:
             report_data["runbook_source"] = matched_runbook_source
             report_data["runbook_relevant"] = True
+
+        # Avoid leaking a hallucinated service name when the candidate was rejected and no service was detected.
+        if not report_data["runbook_relevant"] and detected_service is None:
+            report_data["service_name"] = "unknown"
 
         if service_health_str:
             report_data["service_health"] = service_health_str

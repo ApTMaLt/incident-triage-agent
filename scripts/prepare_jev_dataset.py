@@ -105,7 +105,7 @@ _TRAIN_HARD_NEGATIVES: list[tuple[str, str]] = [
     ("elasticsearch", "CRITICAL: painless script compilation rate exceeded limit causing ScriptCircuitException"),
     ("clickhouse", "ERROR: Code: 252 TOO_MANY_PARTS: too many parts (312) in partition 202612 of events_local"),
     ("clickhouse", "CRITICAL: Code: 349 CANNOT_CONVERT_TYPE during asynchronous mutation ALTER UPDATE"),
-    ("clickhouse", "ERROR: Code: 242 TABLE_IS_READ_ONLY because ZooKeeper ephemeral replica node expired"),
+    ("clickhouse", "ERROR: Code: 62 SYNTAX_ERROR parsing distributed materialized view projection"),
     ("mongodb", "ERROR: ChangeStreamHistoryLost: resumeToken falls outside oplog retention window"),
     ("mongodb", "CRITICAL: ShardedChunkMigrationError: jumbo chunk on tenant_id cannot be split"),
     ("mongodb", "ERROR: WriteConcernTimeoutError waiting for w='majority' across 3-node PSA replica set"),
@@ -142,15 +142,15 @@ _EVAL_HARD_NEGATIVES: list[tuple[str, str, str]] = [
     ("kafka", "ERROR: LeaderEpochMismatchException fetching compacted changelog topic state-store-0", "hard_neg_en"),
     ("kafka", "CRITICAL: Kafka Connect Debezium MySQL binlog position purged before connector resumed", "hard_neg_en"),
     ("kafka", "Ошибка Kafka: истечение сертификата mTLS у продюсера billing-producer в prod", "hard_neg_ru"),
-    ("kafka", "CRITICAL: сплит-брейн кворума KRaft после потери сетевого канала между стойками", "hard_neg_ru"),
+    ("kafka", "CRITICAL: задержка репликации MirrorMaker между ЦОДами превысила SLA на 40 минут", "hard_neg_ru"),
     ("redis", "ERROR: BUSY Redis is busy running a script; KILL timed out on Lua lock release", "hard_neg_en"),
     ("redis", "CRITICAL: Redis Streams XREADGROUP pending entries list grew over 2M unacked messages", "hard_neg_en"),
     ("redis", "ERROR: TLS renegotiation rejected by Redis Cluster node 10.0.4.19:16379", "hard_neg_en"),
-    ("redis", "Ошибка Redis: потерян кворум Sentinel при переключении мастера в регионе eu-west", "hard_neg_ru"),
+    ("redis", "Ошибка Redis: команда RENAME отклонена в кластере с шардированием (hash tag mismatch)", "hard_neg_ru"),
     ("nginx", "ERROR: upstream sent invalid chunked response while streaming SSE notifications", "hard_neg_en"),
     ("nginx", "CRITICAL: ModSecurity CRS rule 942100 blocked legitimate GraphQL payload with 403", "hard_neg_en"),
     ("nginx", "ERROR: gRPC trailer status mismatch between nginx ingress and envoy sidecar", "hard_neg_en"),
-    ("nginx", "Ошибка Nginx: истёк OCSP stapling ответ для шлюза payments-api.prod", "hard_neg_ru"),
+    ("nginx", "Ошибка Nginx: превышен таймаут mTLS CRL обновления для шлюза partner-api.prod", "hard_neg_ru"),
     ("kubernetes", "ERROR: KubeletCertificateRotationError: CSR pending approval for worker-node-11", "hard_neg_en"),
     ("kubernetes", "CRITICAL: PodDisruptionBudget blocked cluster autoscaler drain on stateful workload", "hard_neg_en"),
     ("kubernetes", "ERROR: ExternalSecretsOperator failed syncing Vault SecretStore token refresh", "hard_neg_en"),
@@ -330,6 +330,7 @@ def build_hard_negatives() -> tuple[list[dict], list[dict]]:
             "log": log_text,
             "service": service,
             "label": 0,
+            "sample_weight": 3.0,
             "source": f"hard_neg_train:{service}",
             "kind": "hard_negative_known_service",
         }
@@ -458,8 +459,8 @@ def main() -> None:
     hard_neg_train, hard_neg_eval = build_hard_negatives()
     pos_train, pos_eval = build_runbook_positives(runbooks_dir)
 
-    # Upsample hard negatives in training pool so known-service FATAL negatives carry real weight
-    combined_train = pos_train + loghub_train + so_train + (hard_neg_train * 3)
+    # Weight hard negatives via sample_weight=3.0 (no literal row duplication across CV folds)
+    combined_train = pos_train + loghub_train + so_train + hard_neg_train
     train_path = external_dir / "jev_training_pool.jsonl"
     train_path.parent.mkdir(parents=True, exist_ok=True)
     with train_path.open("w", encoding="utf-8") as handle:
@@ -472,7 +473,7 @@ def main() -> None:
 
     print(
         f"Saved {len(combined_train)} train rows -> {train_path} "
-        f"(pos={len(pos_train)}, loghub={len(loghub_train)}, so={len(so_train)}, hard_neg_x3={len(hard_neg_train) * 3})"
+        f"(pos={len(pos_train)}, loghub={len(loghub_train)}, so={len(so_train)}, hard_neg={len(hard_neg_train)}@w=3.0)"
     )
     print(
         f"Saved {len(adversarial_eval)} adversarial eval rows -> {eval_path} "

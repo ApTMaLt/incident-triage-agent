@@ -167,7 +167,7 @@ class SREJevArbiter:
         else:
             features = build_feature_vector(embedding, signals)
         confidence = model.predict_proba(features)
-        agreement_passed = (signals.bm25_hit >= 0.5) or (signals.rrf_margin >= settings.jev_min_rrf_margin)
+        agreement_passed = (signals.bm25_hit >= 0.5) or (signals.rrf_margin >= settings.effective_min_rrf_margin)
         if confidence >= settings.jev_confidence_threshold and agreement_passed:
             return RouteDecision(
                 route="FAST_PATH",

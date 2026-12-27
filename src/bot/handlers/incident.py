@@ -233,7 +233,9 @@ async def handle_command_approval(callback: types.CallbackQuery):
         return
 
     message_id = callback.message.message_id
-    flagged_commands = incident_bot_service.get_cached_dangerous_commands(message_id) or []
+    cached_dangerous = incident_bot_service.get_cached_dangerous_commands(message_id)
+    flagged_commands = cached_dangerous or []
+    cache_missing = cached_dangerous is None
     try:
         await incident_bot_service.record_approval_decision(
             operator_id=operator_id,
@@ -247,6 +249,7 @@ async def handle_command_approval(callback: types.CallbackQuery):
         return
 
     badge = "✅ ПОДТВЕРЖДЕНО оператором" if decision == "approved" else "❌ ОТКЛОНЕНО оператором"
+    cache_note = " (⚠️ кэш команд истёк после рестарта — записан пустой список)." if cache_missing else ""
     remaining_kb = build_copy_keyboard(
         message_id,
         incident_bot_service.get_cached_commands(message_id) or [],
@@ -255,7 +258,7 @@ async def handle_command_approval(callback: types.CallbackQuery):
     with contextlib.suppress(TelegramBadRequest, TelegramAPIError):
         await callback.message.edit_reply_markup(reply_markup=remaining_kb)
     await callback.message.reply(
-        f"{badge} (<code>{html.escape(operator_id)}</code>). Команды автоматически не выполняются.",
+        f"{badge} (<code>{html.escape(operator_id)}</code>).{cache_note} Команды автоматически не выполняются.",
         parse_mode=ParseMode.HTML,
     )
 

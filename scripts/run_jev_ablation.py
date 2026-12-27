@@ -101,25 +101,41 @@ def _fit_scaled_lr(
     x_train: np.ndarray,
     y_train: np.ndarray,
     sample_weights: np.ndarray,
-    regularization_c: float = 1.0,
+    groups: list[str] | None = None,
+    regularization_c: float = 0.1,
 ) -> tuple[object, float, float]:
     pipe = make_pipeline(
         StandardScaler(),
         LogisticRegression(C=regularization_c, class_weight="balanced", max_iter=1000),
     )
     pipe.fit(x_train, y_train, logisticregression__sample_weight=sample_weights)
-    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
-    oof = cross_val_predict(
-        make_pipeline(
-            StandardScaler(),
-            LogisticRegression(C=regularization_c, class_weight="balanced", max_iter=1000),
-        ),
-        x_train,
-        y_train,
-        cv=cv,
-        method="decision_function",
-        params={"logisticregression__sample_weight": sample_weights},
-    )
+    if groups is not None:
+        cv = GroupKFold(n_splits=5)
+        oof = cross_val_predict(
+            make_pipeline(
+                StandardScaler(),
+                LogisticRegression(C=regularization_c, class_weight="balanced", max_iter=1000),
+            ),
+            x_train,
+            y_train,
+            groups=groups,
+            cv=cv,
+            method="decision_function",
+            params={"logisticregression__sample_weight": sample_weights},
+        )
+    else:
+        cv_strat = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+        oof = cross_val_predict(
+            make_pipeline(
+                StandardScaler(),
+                LogisticRegression(C=regularization_c, class_weight="balanced", max_iter=1000),
+            ),
+            x_train,
+            y_train,
+            cv=cv_strat,
+            method="decision_function",
+            params={"logisticregression__sample_weight": sample_weights},
+        )
     platt_a, platt_b = _fit_platt(oof, y_train, sample_weights)
     return pipe, platt_a, platt_b
 
@@ -128,18 +144,31 @@ def _fit_calibrated_hgb(
     x_train: np.ndarray,
     y_train: np.ndarray,
     sample_weights: np.ndarray,
+    groups: list[str] | None = None,
 ) -> tuple[HistGradientBoostingClassifier, float, float]:
     hgb = HistGradientBoostingClassifier(max_depth=4, max_iter=200, learning_rate=0.05, random_state=42)
     hgb.fit(x_train, y_train, sample_weight=sample_weights)
-    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
-    oof_probs = cross_val_predict(
-        HistGradientBoostingClassifier(max_depth=4, max_iter=200, learning_rate=0.05, random_state=42),
-        x_train,
-        y_train,
-        cv=cv,
-        method="predict_proba",
-        params={"sample_weight": sample_weights},
-    )[:, 1]
+    if groups is not None:
+        cv = GroupKFold(n_splits=5)
+        oof_probs = cross_val_predict(
+            HistGradientBoostingClassifier(max_depth=4, max_iter=200, learning_rate=0.05, random_state=42),
+            x_train,
+            y_train,
+            groups=groups,
+            cv=cv,
+            method="predict_proba",
+            params={"sample_weight": sample_weights},
+        )[:, 1]
+    else:
+        cv_strat = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+        oof_probs = cross_val_predict(
+            HistGradientBoostingClassifier(max_depth=4, max_iter=200, learning_rate=0.05, random_state=42),
+            x_train,
+            y_train,
+            cv=cv_strat,
+            method="predict_proba",
+            params={"sample_weight": sample_weights},
+        )[:, 1]
     eps = 1e-6
     clipped = np.clip(oof_probs, eps, 1.0 - eps)
     oof_logits = np.log(clipped / (1.0 - clipped))
@@ -296,20 +325,20 @@ def main() -> None:
     unscaled_adv = _apply_platt(unscaled_clf.decision_function(x_adv_s), u_a, u_b)
     _print_report("Baseline: Unscaled 8-scalar LR [adversarial]", unscaled_adv, y_adv, adv_names, adv_kinds, 0.90)
 
-    scaled_pipe, s_a, s_b = _fit_scaled_lr(x_train_s, y_train, w_train, regularization_c=best_c)
+    scaled_pipe, s_a, s_b = _fit_scaled_lr(x_train_s, y_train, w_train, groups=train_groups, regularization_c=best_c)
     scaled_adv = _apply_platt(scaled_pipe.decision_function(x_adv_s), s_a, s_b)
     scaled_bench = _apply_platt(scaled_pipe.decision_function(x_bench_s), s_a, s_b)
-    _print_report("Model A: Scaled 8-scalar LR + OOF Platt [adversarial]", scaled_adv, y_adv, adv_names, adv_kinds, 0.90, show_errors=True)
-    _print_report("Model A: Scaled 8-scalar LR + OOF Platt [legacy bench]", scaled_bench, y_bench, bench_names, bench_kinds, 0.90, show_errors=True)
+    _print_report("Model A: Scaled 8-scalar LR + GroupKFold Platt [adversarial]", scaled_adv, y_adv, adv_names, adv_kinds, 0.90, show_errors=True)
+    _print_report("Model A: Scaled 8-scalar LR + GroupKFold Platt [legacy bench]", scaled_bench, y_bench, bench_names, bench_kinds, 0.90, show_errors=True)
 
-    full_pipe, f_a, f_b = _fit_scaled_lr(x_train_full, y_train, w_train, regularization_c=0.1)
+    full_pipe, f_a, f_b = _fit_scaled_lr(x_train_full, y_train, w_train, groups=train_groups, regularization_c=0.1)
     full_adv = _apply_platt(full_pipe.decision_function(x_adv_full), f_a, f_b)
-    _print_report("Model B: Scaled 392-dim LR + OOF Platt [adversarial]", full_adv, y_adv, adv_names, adv_kinds, 0.90)
+    _print_report("Model B: Scaled 392-dim LR + GroupKFold Platt [adversarial]", full_adv, y_adv, adv_names, adv_kinds, 0.90)
 
-    hgb, h_a, h_b = _fit_calibrated_hgb(x_train_s, y_train, w_train)
+    hgb, h_a, h_b = _fit_calibrated_hgb(x_train_s, y_train, w_train, groups=train_groups)
     raw_hgb_adv = np.clip(hgb.predict_proba(x_adv_s)[:, 1], 1e-6, 1.0 - 1e-6)
     hgb_adv = _apply_platt(np.log(raw_hgb_adv / (1.0 - raw_hgb_adv)), h_a, h_b)
-    _print_report("Model C: 8-scalar HGB + sample_weight + OOF Platt [adversarial]", hgb_adv, y_adv, adv_names, adv_kinds, 0.90)
+    _print_report("Model C: 8-scalar HGB + sample_weight + GroupKFold Platt [adversarial]", hgb_adv, y_adv, adv_names, adv_kinds, 0.90)
 
     # 3. Threshold sweep for winning compact Model A on adversarial eval
     print("\n--- Threshold sweep: Model A (Scaled 8-scalar LR) on adversarial eval ---")

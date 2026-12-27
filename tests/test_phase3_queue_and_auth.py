@@ -27,6 +27,17 @@ def test_enqueueing_and_recovering_alert_transitions_through_queue_states(state_
     state_store.mark_alert_done(reclaimed["id"])
     assert state_store.get_alert_queue_counts()["done"] == 1
 
+    # Retention keeps pending rows and trims older finished jobs.
+    done_second = state_store.enqueue_alert("fp-2", "HighMem", "RAM 99%", "api")
+    claimed_second = state_store.claim_next_pending_alert()
+    assert claimed_second is not None and claimed_second["id"] == done_second
+    state_store.mark_alert_done(done_second)
+    state_store.enqueue_alert("fp-pending", "DiskWarn", "Disk 85%", "api")
+    deleted = state_store.prune_old_records(max_rows=1)
+    assert deleted["alert_queue"] == 1
+    counts = state_store.get_alert_queue_counts()
+    assert counts["done"] == 1 and counts["pending"] == 1
+
 
 def test_posting_alertmanager_webhook_returns_202_and_persists_done_job(api_client, state_store, monkeypatch) -> None:
     """Async Alertmanager webhook returns 202 and records completed job in alert_queue."""

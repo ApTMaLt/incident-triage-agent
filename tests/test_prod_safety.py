@@ -64,6 +64,12 @@ def test_sanitizing_log_with_secret_redacts_value_and_keeps_signature(raw_text: 
     assert "PSQLException:" in sanitized
 
 
+def test_sanitizing_log_keeps_benign_pass_substrings_intact() -> None:
+    """Words like bypass=true and compass=north must not be falsely redacted."""
+    raw = "bypass=true compass=north status=ok"
+    assert LogSanitizer().sanitize(raw) == raw
+
+
 def test_finalizing_report_with_destructive_commands_flags_them_in_guardrail() -> None:
     """Safe commands stay clean while destructive commands are recorded in dangerous_commands."""
     commands = [

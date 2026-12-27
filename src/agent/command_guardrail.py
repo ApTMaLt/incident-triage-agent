@@ -49,6 +49,10 @@ class CommandRiskGuardrail:
             re.compile(r"\bcurl\b.*(?:-X|--request)\s*(?:DELETE|POST|PUT|PATCH)\b", re.IGNORECASE),
             "Sends mutating HTTP request via curl",
         ),
+        (
+            re.compile(r"\bcurl\b.*(?:\s-[dFT]\b|\s--(?:data|data-raw|data-binary|data-urlencode|form|upload-file)\b)", re.IGNORECASE),
+            "Sends request body or upload via curl",
+        ),
     )
 
     _READONLY_PATTERNS: tuple[re.Pattern[str], ...] = (

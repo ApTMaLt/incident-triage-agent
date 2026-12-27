@@ -114,3 +114,82 @@ def test_slow_path_reuses_initial_candidate_and_blocks_unrelated_overwrite(tmp_p
     assert report.runbook_source == "kafka_consumer_rebalance.md"
     assert any("Pre-fetched RAG candidate reused" in step for step in report.agent_steps)
     assert any("Guardrail: kept initial service-matched runbook" in step for step in report.agent_steps)
+
+
+def test_slow_path_skips_unmatched_prefetch_and_normalizes_ood_service(tmp_path: Path, monkeypatch) -> None:
+    """When candidate lacks service_match and BM25 hit, SLOW_PATH skips pre-fetch and clears hallucinated service."""
+    from src.agent.report_builder import finalize_report
+
+    monkeypatch.setattr(settings, "jev_enabled", True)
+    monkeypatch.setattr(settings, "jev_confidence_threshold", 0.90)
+    arbiter = SREJevArbiter(model_path=tmp_path / "missing.json")
+    arbiter.swap_model(
+        JevModelArtifact(
+            version="test-low",
+            coef=[0.0] * SCALAR_FEATURE_COUNT,
+            intercept=-5.0,
+            feature_dim=SCALAR_FEATURE_COUNT,
+        )
+    )
+    weak_match = {
+        "matches": [
+            {
+                "source_file": "docker_disk_space_out.md",
+                "title": "Docker Disk Full",
+                "formatted_source": "docker_disk_space_out.md",
+                "runbook_content": "Docker overlay2 disk full",
+                "remediation_content": "df -h",
+                "bm25_rank": None,
+            }
+        ]
+    }
+    captured_messages: list[dict] = []
+
+    class _FakeLLM:
+        def chat(self, *, messages, **_kwargs):
+            captured_messages.extend(messages)
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "service_name": "docker",
+                            "error_signature": "chocolate cake recipe",
+                            "root_cause": "Not an infrastructure incident.",
+                            "severity": "LOW",
+                            "remediation_steps": ["Ask a bakery"],
+                            "fix_commands": [],
+                            "runbook_relevant": False,
+                        }
+                    ),
+                }
+            }
+
+    orchestrator = AgentOrchestrator(arbiter=arbiter)
+    orchestrator.ollama_client = _FakeLLM()
+    with patch("src.agent.orchestrator.search_knowledge_base", return_value=weak_match):
+        report = orchestrator.analyze_incident("How do I bake a chocolate cake with strawberries?")
+
+    assert report.runbook_relevant is False
+    assert report.service_name == "unknown"
+    assert any("Pre-fetched RAG candidate skipped" in step for step in report.agent_steps)
+    assert all(
+        "Pre-fetched runbook candidate" not in str(msg.get("content", ""))
+        for msg in captured_messages
+        if msg.get("role") == "user"
+    )
+
+    # Also verify ReportBuilder preserves service_name when a real service WAS detected
+    kept = finalize_report(
+        {
+            "service_name": "postgresql",
+            "error_signature": "custom error",
+            "root_cause": "Unknown cause",
+            "severity": "HIGH",
+            "runbook_relevant": False,
+        },
+        matched_runbook_source="postgresql_pool_exhaustion.md",
+        service_health_str=None,
+        detected_service="postgresql",
+    )
+    assert kept.service_name == "postgresql"

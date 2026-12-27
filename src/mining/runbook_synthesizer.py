@@ -1,6 +1,7 @@
 """Synthesizes structured Markdown runbooks from confirmed SLOW_PATH resolutions."""
 
 import hashlib
+import os
 import re
 from pathlib import Path
 
@@ -48,7 +49,7 @@ class RunbookSynthesizer:
         safe_service = sanitize_log(service_name)
         safe_signature = sanitize_log(error_signature)
         safe_root_cause = sanitize_log(root_cause)
-        safe_steps = [sanitize_log(step) for step in remediation_steps]
+        safe_steps = [re.sub(r"```[\s\S]*?```", "[inline code omitted]", sanitize_log(step)).strip() for step in remediation_steps]
         safe_commands = self._sanitize_commands(fix_commands)
 
         title = f"Auto: {safe_service} - {safe_signature[:80] or 'resolved incident'}"
@@ -102,7 +103,9 @@ class RunbookSynthesizer:
             fix_commands=fix_commands,
         )
         target_path = target_dir / filename
-        target_path.write_text(content, encoding="utf-8")
+        tmp_path = target_path.with_suffix(".md.tmp")
+        tmp_path.write_text(content, encoding="utf-8")
+        os.replace(tmp_path, target_path)
         return filename
 
     def synthesize_and_index(

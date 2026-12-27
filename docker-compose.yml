@@ -83,6 +83,8 @@ services:
       - "9093:9093"
     volumes:
       - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      # When API_KEY is enabled, mount a read-only secret file matching alertmanager.yml:
+      # - ./monitoring/api_key:/etc/alertmanager/api_key:ro
     depends_on:
       api:
         condition: service_healthy

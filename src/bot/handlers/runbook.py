@@ -15,6 +15,7 @@ from src.bot.document_handlers import (
     route_json_payload,
 )
 from src.bot.handlers.incident import incident_bot_service, process_incident_log
+from src.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,11 @@ async def handle_document(message: types.Message):
 
     raw_filename = doc.file_name or "document"
     filename = raw_filename.lower()
+
+    if doc.file_size is not None and doc.file_size > settings.max_upload_bytes:
+        limit_mb = settings.max_upload_bytes / (1024 * 1024)
+        await message.answer(f"⚠️ Файл слишком большой (лимит {limit_mb:.1f} МБ).")
+        return
 
     if message.bot:
         await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)

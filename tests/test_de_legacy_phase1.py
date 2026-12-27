@@ -49,6 +49,7 @@ def test_checking_closed_port_returns_unknown_without_fake_metrics_unless_demo_m
         ("ls\nreboot", RiskLevel.NEEDS_APPROVAL),
         ("cat /etc/hosts > /tmp/out", RiskLevel.NEEDS_APPROVAL),
         ("curl -I -X DELETE https://api.internal/resource", RiskLevel.NEEDS_APPROVAL),
+        ('curl -I -d "a=b" https://api.internal/resource', RiskLevel.NEEDS_APPROVAL),
         ('psql -c "SELECT 1" -c "\\! id"', RiskLevel.DESTRUCTIVE_BLOCKED),
         ("df -h", RiskLevel.SAFE_READONLY),
     ],

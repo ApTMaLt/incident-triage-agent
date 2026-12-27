@@ -38,6 +38,9 @@ def configure_logging(level: str = "INFO") -> None:
             if not any(isinstance(flt, RequestIdLogFilter) for flt in handler.filters):
                 handler.addFilter(RequestIdLogFilter())
     root_logger.setLevel(level)
+    # Prevent httpx/httpcore from logging raw Telegram Bot API URLs containing bot tokens.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 @contextmanager

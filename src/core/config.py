@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     chroma_collection_name: str = "incident_runbooks"
     fastembed_cache_dir: Path = PROJECT_ROOT / "data" / "fastembed_cache"
     embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-    cosine_threshold: float = 0.55
+    cosine_threshold: float | None = None
     rrf_k: int = 60
     reranker_enabled: bool = False
     reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
@@ -90,7 +90,8 @@ class Settings(BaseSettings):
     jev_feedback_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "feedback_dataset.jsonl")
     jev_timeout_seconds: float = 2.0
     jev_confidence_threshold: float = 0.90
-    jev_min_rrf_margin: float = 0.004
+    # 0.0 => derive theoretical single-rank RRF gap 1/(rrf_k+1) - 1/(rrf_k+2) dynamically.
+    jev_min_rrf_margin: float = 0.0
 
     # API CORS Origins & Bot HTTP Client Target
     api_base_url: str = ""
@@ -119,6 +120,13 @@ class Settings(BaseSettings):
         """Return configured LLM model name or fall back to OLLAMA_MODEL."""
         explicit = self.llm_model.strip()
         return explicit if explicit else self.ollama_model
+
+    @property
+    def effective_min_rrf_margin(self) -> float:
+        """Return explicit RRF margin override or theoretical single-rank gap for active rrf_k."""
+        if self.jev_min_rrf_margin > 0:
+            return self.jev_min_rrf_margin
+        return (1.0 / (self.rrf_k + 1)) - (1.0 / (self.rrf_k + 2))
 
     @property
     def parsed_allowed_chat_ids(self) -> set[int]:

@@ -530,12 +530,12 @@
     "name": "[hard_neg_ru] kafka: Ошибка Kafka: истечение сертификата mTLS у пр"
   },
   {
-    "log": "CRITICAL: сплит-брейн кворума KRaft после потери сетевого канала между стойками",
+    "log": "CRITICAL: задержка репликации MirrorMaker между ЦОДами превысила SLA на 40 минут",
     "service": "kafka",
     "label": 0,
     "source": "hard_neg_eval:kafka",
     "kind": "hard_neg_ru",
-    "name": "[hard_neg_ru] kafka: CRITICAL: сплит-брейн кворума KRaft после пот"
+    "name": "[hard_neg_ru] kafka: CRITICAL: задержка репликации MirrorMaker меж"
   },
   {
     "log": "ERROR: BUSY Redis is busy running a script; KILL timed out on Lua lock release",
@@ -562,12 +562,12 @@
     "name": "[hard_neg_en] redis: ERROR: TLS renegotiation rejected by Redis Cl"
   },
   {
-    "log": "Ошибка Redis: потерян кворум Sentinel при переключении мастера в регионе eu-west",
+    "log": "Ошибка Redis: команда RENAME отклонена в кластере с шардированием (hash tag mismatch)",
     "service": "redis",
     "label": 0,
     "source": "hard_neg_eval:redis",
     "kind": "hard_neg_ru",
-    "name": "[hard_neg_ru] redis: Ошибка Redis: потерян кворум Sentinel при пер"
+    "name": "[hard_neg_ru] redis: Ошибка Redis: команда RENAME отклонена в клас"
   },
   {
     "log": "ERROR: upstream sent invalid chunked response while streaming SSE notifications",
@@ -594,12 +594,12 @@
     "name": "[hard_neg_en] nginx: ERROR: gRPC trailer status mismatch between n"
   },
   {
-    "log": "Ошибка Nginx: истёк OCSP stapling ответ для шлюза payments-api.prod",
+    "log": "Ошибка Nginx: превышен таймаут mTLS CRL обновления для шлюза partner-api.prod",
     "service": "nginx",
     "label": 0,
     "source": "hard_neg_eval:nginx",
     "kind": "hard_neg_ru",
-    "name": "[hard_neg_ru] nginx: Ошибка Nginx: истёк OCSP stapling ответ для ш"
+    "name": "[hard_neg_ru] nginx: Ошибка Nginx: превышен таймаут mTLS CRL обнов"
   },
   {
     "log": "ERROR: KubeletCertificateRotationError: CSR pending approval for worker-node-11",

@@ -15,6 +15,7 @@ from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from src.core.config import settings
 from src.jev.arbiter import JevModelArtifact, SREJevArbiter
 from src.jev.features import FEATURE_DIM
 
@@ -51,10 +52,11 @@ def compute_ece(labels: np.ndarray, probs: np.ndarray, bins: int = 10) -> float:
 def evaluate_router_detailed(
     probs: np.ndarray,
     labels: np.ndarray,
-    threshold: float = 0.90,
+    threshold: float | None = None,
     hard_neg_mask: np.ndarray | None = None,
 ) -> dict[str, float]:
     """Return balanced, safety-oriented router metrics including FPR on negatives and PR-AUC."""
+    active_threshold = settings.jev_confidence_threshold if threshold is None else threshold
     labels_arr = np.asarray(labels, dtype=int)
     probs_arr = np.asarray(probs, dtype=np.float32)
     if len(labels_arr) == 0:
@@ -79,7 +81,7 @@ def evaluate_router_detailed(
     brier = float(brier_score_loss(labels_arr, np.clip(probs_arr, 0.0, 1.0)))
     ece = compute_ece(labels_arr, probs_arr)
 
-    fast_mask = probs_arr >= threshold
+    fast_mask = probs_arr >= active_threshold
     fast_rate = float(np.mean(fast_mask))
     if np.any(fast_mask):
         fast_errors = float(np.sum(labels_arr[fast_mask] == 0))
@@ -127,7 +129,7 @@ class SREJevTrainer:
         labels: np.ndarray,
         sample_weights: np.ndarray | None = None,
         version: str | None = None,
-        regularization_c: float = 1.0,
+        regularization_c: float = 0.1,
     ) -> JevModelArtifact:
         """Fit StandardScaler + balanced LogisticRegression + leak-free OOF Platt calibration."""
         weights = (
@@ -181,13 +183,14 @@ class SREJevTrainer:
         artifact: JevModelArtifact,
         val_features: np.ndarray,
         val_labels: np.ndarray,
-        threshold: float = 0.85,
+        threshold: float | None = None,
     ) -> tuple[float, float]:
         """Return (accuracy, fast_path_error_rate) on held-out validation samples."""
         if len(val_labels) == 0:
             return 1.0, 0.0
+        active_threshold = settings.jev_confidence_threshold if threshold is None else threshold
         probs = np.array([artifact.predict_proba(row) for row in val_features], dtype=np.float32)
-        metrics = evaluate_router_detailed(probs, val_labels, threshold=threshold)
+        metrics = evaluate_router_detailed(probs, val_labels, threshold=active_threshold)
         return metrics["accuracy"], metrics["fast_path_error_rate"]
 
     @staticmethod
@@ -206,33 +209,40 @@ class SREJevTrainer:
         val_features: np.ndarray,
         val_labels: np.ndarray,
         sample_weights: np.ndarray | None = None,
-        threshold: float = 0.85,
+        threshold: float | None = None,
         max_fast_path_error_rate: float = 0.05,
     ) -> TrainingResult:
         """Train candidate model, gate on router validation metrics, and swap under RLock."""
+        active_threshold = settings.jev_confidence_threshold if threshold is None else threshold
         candidate = self.train_artifact(train_features, train_labels, sample_weights=sample_weights)
         probs = np.array([candidate.predict_proba(row) for row in val_features], dtype=np.float32)
-        metrics = evaluate_router_detailed(probs, val_labels, threshold=threshold)
-        accuracy = metrics["accuracy"]
+        metrics = evaluate_router_detailed(probs, val_labels, threshold=active_threshold)
+        bal_accuracy = metrics["balanced_accuracy"]
+        neg_fpr = metrics["neg_fpr"]
         fp_error_rate = metrics["fast_path_error_rate"]
 
-        baseline_accuracy = 0.0
+        baseline_bal_accuracy = 0.0
         if arbiter.active_model is not None and arbiter.active_model.metrics:
-            baseline_accuracy = float(arbiter.active_model.metrics.get("accuracy", 0.0))
+            baseline_bal_accuracy = float(
+                arbiter.active_model.metrics.get(
+                    "balanced_accuracy",
+                    arbiter.active_model.metrics.get("accuracy", 0.0),
+                )
+            )
 
-        if fp_error_rate > max_fast_path_error_rate:
+        if neg_fpr > max_fast_path_error_rate or fp_error_rate > max_fast_path_error_rate:
             return TrainingResult(
                 swapped=False,
                 version=candidate.version,
-                accuracy=round(accuracy, 4),
+                accuracy=round(bal_accuracy, 4),
                 fast_path_error_rate=round(fp_error_rate, 4),
                 reason="fast_path_error_rate_exceeded",
             )
-        if accuracy < baseline_accuracy:
+        if bal_accuracy < baseline_bal_accuracy:
             return TrainingResult(
                 swapped=False,
                 version=candidate.version,
-                accuracy=round(accuracy, 4),
+                accuracy=round(bal_accuracy, 4),
                 fast_path_error_rate=round(fp_error_rate, 4),
                 reason="accuracy_regression",
             )
@@ -253,7 +263,7 @@ class SREJevTrainer:
         return TrainingResult(
             swapped=True,
             version=finalized.version,
-            accuracy=round(accuracy, 4),
+            accuracy=round(bal_accuracy, 4),
             fast_path_error_rate=round(fp_error_rate, 4),
             reason="shadow_swap_accepted",
         )

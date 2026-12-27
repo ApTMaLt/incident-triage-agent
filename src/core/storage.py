@@ -111,6 +111,27 @@ class SQLiteStateStore:
             conn.execute("DELETE FROM alert_dedup WHERE fingerprint = ?", (fingerprint,))
             conn.commit()
 
+    def prune_old_records(self, max_rows: int = 5000) -> dict[str, int]:
+        """Trim incident_history, approval_audit, and finished alert_queue rows to bounded retention."""
+        limit = max(1, int(max_rows))
+        deleted: dict[str, int] = {}
+        with self._lock:
+            conn = self._get_connection()
+            for table, where_clause in (
+                ("incident_history", ""),
+                ("approval_audit", ""),
+                ("alert_queue", "WHERE status IN ('done', 'failed')"),
+            ):
+                cur = conn.execute(
+                    f"DELETE FROM {table} WHERE id NOT IN ("
+                    f"SELECT id FROM {table} {where_clause} ORDER BY id DESC LIMIT ?"
+                    f") {('AND ' + where_clause[6:]) if where_clause else ''}",
+                    (limit,),
+                )
+                deleted[table] = int(cur.rowcount or 0)
+            conn.commit()
+        return deleted
+
     def clear_fingerprints(self) -> None:
         """Remove all alert deduplication records (used in tests)."""
         with self._lock:
