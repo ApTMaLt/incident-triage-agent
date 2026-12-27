@@ -51,6 +51,12 @@ def test_checking_closed_port_returns_unknown_without_fake_metrics_unless_demo_m
         ("curl -I -X DELETE https://api.internal/resource", RiskLevel.NEEDS_APPROVAL),
         ('curl -I -d "a=b" https://api.internal/resource', RiskLevel.NEEDS_APPROVAL),
         ('psql -c "SELECT 1" -c "\\! id"', RiskLevel.DESTRUCTIVE_BLOCKED),
+        ("psql -c \"COPY (SELECT 1) TO PROGRAM 'id'\"", RiskLevel.DESTRUCTIVE_BLOCKED),
+        ('psql -c "SELECT pg_reload_conf()"', RiskLevel.NEEDS_APPROVAL),
+        ('psql -c "SELECT * FROM pg_stat_activity"', RiskLevel.SAFE_READONLY),
+        ("kubectl get secret db-creds -o yaml", RiskLevel.NEEDS_APPROVAL),
+        ("sudo cat /etc/shadow", RiskLevel.NEEDS_APPROVAL),
+        ("tail -f /var/log/syslog", RiskLevel.NEEDS_APPROVAL),
         ("df -h", RiskLevel.SAFE_READONLY),
     ],
 )

@@ -22,6 +22,7 @@ def test_slow_path_reuses_initial_candidate_and_blocks_unrelated_overwrite(tmp_p
     """SLOW_PATH must retain service-matched initial Kafka runbook against unrelated JVM follow-up query."""
     monkeypatch.setattr(settings, "jev_enabled", True)
     monkeypatch.setattr(settings, "jev_confidence_threshold", 0.99)
+    monkeypatch.setattr(settings, "agent_mode", "react")
 
     arbiter = SREJevArbiter(model_path=tmp_path / "missing.json")
     arbiter.swap_model(
@@ -122,6 +123,7 @@ def test_slow_path_skips_unmatched_prefetch_and_normalizes_ood_service(tmp_path:
 
     monkeypatch.setattr(settings, "jev_enabled", True)
     monkeypatch.setattr(settings, "jev_confidence_threshold", 0.90)
+    monkeypatch.setattr(settings, "agent_mode", "react")
     arbiter = SREJevArbiter(model_path=tmp_path / "missing.json")
     arbiter.swap_model(
         JevModelArtifact(

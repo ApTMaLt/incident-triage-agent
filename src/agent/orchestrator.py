@@ -29,6 +29,7 @@ from src.agent.tools import (
     parse_log_stacktrace,
     search_knowledge_base,
 )
+from src.agent.tools.log_parser import extract_high_signal_query, has_failure_signal
 from src.connectors import k8s_inspect_pod, query_loki_logs, query_prometheus
 from src.core.config import settings
 from src.core.exceptions import ModelBusyError, ModelInferenceError
@@ -187,7 +188,12 @@ class AgentOrchestrator:
         if not settings.jev_enabled or self.arbiter.active_model is None:
             return None, 0.0, []
         try:
-            search_res = search_knowledge_base(query=sanitized_log[:800], n_results=2)
+            retrieval_query = extract_high_signal_query(sanitized_log)
+            search_res = search_knowledge_base(
+                query=retrieval_query,
+                n_results=2,
+                preferred_service=service,
+            )
             matches = list(search_res.get("matches") or [])
             if not matches:
                 return None, 0.0, []
@@ -196,8 +202,8 @@ class AgentOrchestrator:
             else:
                 from src.agent.tools import get_vector_store
 
-                embedding = get_vector_store().generate_embeddings([sanitized_log[:800]])[0]
-            signals = extract_retrieval_signals(sanitized_log, matches, detected_service=service)
+                embedding = get_vector_store().generate_embeddings([retrieval_query])[0]
+            signals = extract_retrieval_signals(retrieval_query, matches, detected_service=service)
             decision = self.arbiter.route(embedding, signals)
             if decision.route != "FAST_PATH":
                 return None, decision.confidence, matches
@@ -233,6 +239,28 @@ class AgentOrchestrator:
         turns_limit = max_turns or settings.max_react_turns
         sanitized_log = sanitize_log(raw_log)
         resolved_service = detect_target_service(sanitized_log, service)
+
+        # Deterministic non-incident gate (no magic threshold): skip LLM on logs with zero failure signals.
+        if settings.agent_mode == "single_turn" and not has_failure_signal(sanitized_log):
+            # Only apply when log looks like multi-line telemetry / HTTP access logs with 200 OK noise.
+            if "200 OK" in sanitized_log or "status=200" in sanitized_log:
+                duration = time.perf_counter() - started_at
+                metrics_registry.record_inference_duration(duration, route="FAST_NO_INCIDENT")
+                return IncidentReport(
+                    service_name=resolved_service or "none",
+                    error_signature="No error or 4xx/5xx failure signal detected",
+                    root_cause="All observed log/HTTP lines appear healthy (no failure signals detected).",
+                    severity="LOW",
+                    remediation_steps=["No action needed; system appears within SLO."],
+                    fix_commands=[],
+                    runbook_source="Не найден в базе знаний (эвристический анализ)",
+                    runbook_relevant=False,
+                    execution_route=ExecutionRoute.SLOW_REACT_PM,
+                    jev_confidence=0.0,
+                    processing_time_sec=round(duration, 4),
+                    agent_steps=["Deterministic gate: healthy telemetry (no ERROR/FATAL/4xx/5xx signal)"],
+                )
+
         fast_report, jev_confidence, initial_matches = self._try_fast_path(
             sanitized_log, resolved_service, started_at
         )
@@ -289,19 +317,63 @@ class AgentOrchestrator:
                 details={"queue_timeout_seconds": settings.inference_queue_timeout_seconds},
             )
         try:
-            with log_stage_duration(logger, "react_loop"):
-                matched_runbook, service_health, process_trace = self._run_tool_calling_loop(
-                    messages,
-                    turns_limit,
-                    agent_steps,
-                    service=service,
-                    initial_matched_runbook=matched_runbook,
-                    initial_service_match=initial_service_match,
-                )
-            with log_stage_duration(logger, "ensure_missing_context"):
-                matched_runbook, service_health = ensure_missing_context(
-                    messages, sanitized_log, service, matched_runbook, service_health, agent_steps
-                )
+            if settings.agent_mode == "single_turn":
+                with log_stage_duration(logger, "deterministic_gather"):
+                    retrieval_query = extract_high_signal_query(sanitized_log)
+                    parsed = parse_log_stacktrace(retrieval_query)
+                    if not initial_matches:
+                        search_res = search_knowledge_base(
+                            query=retrieval_query,
+                            n_results=2,
+                            preferred_service=resolved_service,
+                        )
+                        cand_list = list(search_res.get("matches") or [])
+                        if cand_list and self._matches_service(cand_list[0], resolved_service):
+                            top_src = str(cand_list[0].get("source_file") or "runbook.md")
+                            matched_runbook = str(
+                                cand_list[0].get("formatted_source")
+                                or runbook_service.format_source(top_src, cand_list[0].get("runbook_content", ""))
+                            )
+                            truncated = truncate_runbook_context(
+                                str(cand_list[0].get("runbook_content", "")),
+                                remediation_content=str(cand_list[0].get("remediation_content", "")),
+                            )
+                            messages[1]["content"] = (
+                                f"{messages[1]['content']}\n\nMatched runbook candidate ({matched_runbook}):\n{truncated}"
+                            )
+                            agent_steps.append(f"Deterministic RAG (service-matched): {matched_runbook}")
+                    if resolved_service:
+                        try:
+                            service_health = format_socket_badge(check_service_health(resolved_service))
+                        except (RuntimeError, ValueError, OSError):
+                            service_health = None
+                        try:
+                            trace_res = discover_process_trace(resolved_service)
+                            process_trace = str(trace_res.get("summary") or "") or None
+                        except (RuntimeError, ValueError, OSError):
+                            process_trace = None
+                    messages[1]["content"] = (
+                        f"{messages[1]['content']}\n\n"
+                        f"Extracted error lines:\n{retrieval_query}\n"
+                        f"Parsed exception: {parsed.get('detected_exception')} — {parsed.get('root_cause_summary')}\n"
+                        f"Detected service: {resolved_service or 'unknown'}\n"
+                        f"Service health: {service_health or 'not checked'}"
+                    )
+                    agent_steps.append(f"Single-turn evidence gathered (service={resolved_service or 'unknown'})")
+            else:
+                with log_stage_duration(logger, "react_loop"):
+                    matched_runbook, service_health, process_trace = self._run_tool_calling_loop(
+                        messages,
+                        turns_limit,
+                        agent_steps,
+                        service=service,
+                        initial_matched_runbook=matched_runbook,
+                        initial_service_match=initial_service_match,
+                    )
+                with log_stage_duration(logger, "ensure_missing_context"):
+                    matched_runbook, service_health = ensure_missing_context(
+                        messages, sanitized_log, service, matched_runbook, service_health, agent_steps
+                    )
             with log_stage_duration(logger, "structured_report"):
                 report_data = self._request_structured_report(messages)
             report = finalize_report(

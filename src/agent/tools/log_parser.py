@@ -11,6 +11,14 @@ from src.core.config import settings
 from src.core.config_schemas import LogParserRulesConfig
 from src.core.exceptions import IncidentTriageError
 
+_NOISE_ACCESS_RE = re.compile(r"(?:\b200 OK\b|\bstatus=200\b|GET /metrics\b|GET /health\b)", re.IGNORECASE)
+_HIGH_SIGNAL_RE = re.compile(
+    r"(?:\b(?:FATAL|CRITICAL|ERROR|PANIC|EXCEPTION|OOM|OUTOFMEMORY|TIMEOUT|TIMED OUT|"
+    r"REFUSED|RESET|DENIED|FAILED|FAILURE|DEADLOCK|TRACEBACK|CAUSED BY)\b|"
+    r"\bHTTP\s+(?:[45]\d{2}|None)\b|\bReadTimeout\b|\bConnectTimeout\b|\bstatus=[45]\d{2}\b|\b[45]\d{2}\s+(?:Bad Gateway|Gateway Time-?out|Request Entity Too Large|Internal Server Error)\b)",
+    re.IGNORECASE,
+)
+
 
 class LogParser:
     """Declarative parser for cleaning stacktraces and extracting error signatures."""
@@ -85,6 +93,31 @@ class LogParser:
         ]
         return "\n".join(stripped[: self._max_stacktrace_lines])
 
+    def has_failure_signal(self, raw_log: str) -> bool:
+        """Return True if at least one non-noise line contains a failure, exception, or 4xx/5xx signal."""
+        return any(
+            _HIGH_SIGNAL_RE.search(line) and not _NOISE_ACCESS_RE.search(line)
+            for line in raw_log.splitlines()
+            if line.strip()
+        )
+
+    def extract_high_signal_query(self, raw_log: str, max_chars: int = 600) -> str:
+        """Keep failure/error lines and strip noisy 200 OK /metrics lines before RAG retrieval."""
+        lines = [line.strip() for line in raw_log.splitlines() if line.strip()]
+        if len(lines) <= 1:
+            return raw_log.strip()[:max_chars]
+        signal_lines = [
+            line
+            for line in lines
+            if _HIGH_SIGNAL_RE.search(line) and not _NOISE_ACCESS_RE.search(line)
+        ]
+        if not signal_lines:
+            # Drop obvious 200/metrics lines even if no explicit error keyword matched
+            non_noise = [line for line in lines if not _NOISE_ACCESS_RE.search(line)]
+            signal_lines = non_noise or lines
+        joined = "\n".join(signal_lines)
+        return joined[:max_chars]
+
     def parse(self, raw_log: str) -> dict[str, Any]:
         """Clean raw log, strip boilerplate timestamps/thread ids, and extract exception class and root cause."""
         cleaned_log = raw_log.strip()
@@ -99,3 +132,5 @@ class LogParser:
 
 log_parser = LogParser()
 parse_log_stacktrace = log_parser.parse
+extract_high_signal_query = log_parser.extract_high_signal_query
+has_failure_signal = log_parser.has_failure_signal

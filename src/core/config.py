@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     inference_queue_timeout_seconds: float = 5.0
     max_concurrent_inferences: int = 1
     max_react_turns: int = 5
+    # "single_turn" gathers evidence deterministically then runs 1 LLM synthesis call; "react" uses multi-turn tool calling.
+    agent_mode: str = "single_turn"
 
     # ChromaDB & RAG Configuration
     runbooks_dir: Path = PROJECT_ROOT / "data" / "runbooks"

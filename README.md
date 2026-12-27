@@ -146,8 +146,8 @@ docker compose --profile monitoring up --build -d
 ### Human-in-the-loop (HITL) и 3-уровневый Safety Net
 `CommandRiskGuardrail` классифицирует каждую команду на 3 уровня (`SAFE_READONLY` / `NEEDS_APPROVAL` / `DESTRUCTIVE_BLOCKED`; неизвестные команды по fail-safe попадают в `NEEDS_APPROVAL`). Для `NEEDS_APPROVAL` и `DESTRUCTIVE_BLOCKED` Telegram-бот показывает инлайн-кнопки **«✅ Подтвердить» / «❌ Отклонить»** и кнопку **`👍 Помогло`**. Решение оператора записывается в аудит-лог (`approval_audit` / `POST /api/v1/approvals`) — команды **никогда не выполняются автоматически**.
 
-### Каскадный роутер `SRE-Jev`, Process Mining и самообучение
-- **`SRE-Jev` (`src/jev/`):** калиброванный CPU-классификатор (`StandardScaler` + `LogisticRegression` + out-of-fold Platt scaling `GroupKFold(5)`, безопасные JSON-веса `v2-scaled-8-hardneg` в `data/jev_models/router_model.json`, 0 MB VRAM). Обучен на чистом пуле **`2 631`** уникальных строк (фильтр по всем 100 ранбукам, 1 068 Loghub OOD, 459 StackOverflow, 71 тяжёлый негатив с `sample_weight=3.0`). На сбалансированном held-out `data/jev_adversarial_eval.json` (**132** кейса; `49` pos / `83` neg после ретривера): `acc=0.977`, `bal_acc=0.969`, `pr_auc=0.997`, `brier=0.0231`, `ece=0.0496`, `fast_path_rate=0.265`, `fp_prec=1.000`, `neg_fpr=0.000`, `hard_neg_fpr=0.000`; на legacy `benchmark_cases.json` (**110**): `bal_acc=0.966`, `fast_path_rate=0.654`, `neg_fpr=0.000`. На живом `core20` прогоне: `FAST_JEV` **`9/9` HIT (`0.56 s`)** против `SLOW_REACT_PM` (`86.5 s`, ~154× ускорение). Результаты и честные ограничения: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
+### Каскадный роутер `SRE-Jev` (calibrated logistic router), Process Mining и самообучение
+- **`SRE-Jev` (`src/jev/`):** по сути компактный **calibrated logistic router** (`StandardScaler` + `LogisticRegression` + out-of-fold Platt scaling `GroupKFold(5)`, безопасные JSON-веса в `data/jev_models/router_model.json`, 0 MB VRAM). Обучен на пуле **`2 631`** уникальных строк (фильтр по 100 ранбукам, 1 068 Loghub OOD, 459 StackOverflow, 71 тяжёлый негатив с `sample_weight=3.0`). На сбалансированном held-out `data/jev_adversarial_eval.json` (**132** кейса; `49` pos / `83` neg после ретривера): `acc=0.977`, `bal_acc=0.969`, `pr_auc=0.997`, `brier=0.0231`, `ece=0.0496`, `fast_path_rate=0.265`, `fp_prec=1.000`, `neg_fpr=0.000` *(95% верхняя граница по Правилу Трёх на 83 негативах ≈ **3.6%**)*. На живом `core20` прогоне: `FAST_JEV` **`9/9` HIT (`0.56 s`)** против `SLOW_REACT_PM` (`86.5 s`, 16/20 завершились до 120s-таймаута). Подробности и ограничения: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
 - **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий, кэш по `st_mtime_ns`) на `networkx.DiGraph` (инструмент агента и MCP: `discover_process_trace`).
 - **Draft-first Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/runbooks/drafts`, `POST /api/v1/runbooks/drafts/{name}/promote`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и сохраняет черновики в `data/runbooks_drafts/` (`verified: false`) — в боевую ChromaDB они попадают только после явного `promote`. Переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback --save` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap**).
 
@@ -197,4 +197,11 @@ ruff check .
 pytest -v
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**148** параметризованных проверок в **26** файлах), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
+GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**155** параметризованных проверок в **26** файлах), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
+
+---
+
+## Лицензия
+
+- **Исходный код (`src/`, `scripts/`, `tests/`):** [MIT License](LICENSE).
+- **Ранбуки в `data/runbooks/`, адаптированные из StackOverflow:** распространяются с указанием ссылок на источники под лицензией **CC BY-SA** (в соответствии с условиями StackExchange).

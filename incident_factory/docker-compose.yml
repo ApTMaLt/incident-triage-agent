@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: factory-postgres
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: factory_pg_password
+      POSTGRES_DB: shop
+    command: ["postgres", "-c", "max_connections=20", "-c", "log_statement=none", "-c", "log_connections=off"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d shop"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: factory-redis
+    command: ["redis-server", "--maxmemory", "4mb", "--maxmemory-policy", "noeviction", "--save", ""]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.9.0
+    container_name: factory-toxiproxy
+    ports:
+      - "18474:8474"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  app:
+    build: ./app
+    container_name: factory-app
+    environment:
+      PG_HOST: toxiproxy
+      PG_PORT: "15432"
+      PG_USER: app
+      PG_PASSWORD: factory_pg_password
+      PG_DB: shop
+      REDIS_HOST: toxiproxy
+      REDIS_PORT: "16379"
+    ports:
+      - "18080:8080"
+    depends_on:
+      - toxiproxy
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: factory-nginx
+    ports:
+      - "18088:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - app
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: factory-prometheus
+    ports:
+      - "19090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - app

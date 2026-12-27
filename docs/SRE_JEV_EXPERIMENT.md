@@ -170,7 +170,7 @@ Addressing the post-v1.3.0 statistical and modeling audit (including follow-up l
 | `has_fatal_keyword` | `+0.5264` | 0.1182 | 0.3229 |
 | `has_exception_token` | **`+0.0004`** | 0.0304 | 0.1717 |
 
-> **Honest limitation:** `pos_unseen_symptom` rows still originate from our 100-runbook corpus and `hard_neg` rows were curated against the known catalog. This is much stronger than the legacy `105/5` split, but real production traffic with operator-labeled incidents remains the true long-term validation source.
+> **Honest limitation:** `pos_unseen_symptom` rows still originate from our 100-runbook corpus, `hard_neg` rows were curated against the known catalog, and `threshold=0.90` was kept after earlier iterations observed `benchmark_cases.json`. Moreover, observing `0/83` false positives only bounds the true `neg_fpr` to **≤ 3.6% (95% CI, Rule of Three: `3/83`)** — not true zero. Real production traffic with operator-labeled incidents remains the true long-term validation source.
 
 ## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
 

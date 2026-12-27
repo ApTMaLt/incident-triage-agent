@@ -123,3 +123,31 @@ def test_report_builder_keeps_relevant_runbook_when_llm_confirms():
     )
     assert report.runbook_relevant is True
     assert report.runbook_source == "postgresql_pool_exhaustion.md [Раздел: Remediation]"
+
+
+def test_error_line_extractor_and_service_aware_rerank():
+    """ErrorLineExtractor strips 200/metrics noise and preferred_service promotes matching runbooks."""
+    from src.agent.tools.log_parser import extract_high_signal_query
+
+    noisy = (
+        'INFO 172.18.0.6 - "GET /orders HTTP/1.0" 200 OK\n'
+        'INFO 172.18.0.7 - "GET /metrics HTTP/1.1" 200 OK\n'
+        "HTTP 500 (28.2 ms): FATAL: sorry, too many clients already\n"
+    )
+    extracted = extract_high_signal_query(noisy)
+    assert "too many clients" in extracted
+    assert "/metrics" not in extracted
+    assert "200 OK" not in extracted
+
+    fake_store = MagicMock()
+    fake_store.version = 1
+    fake_store.search.return_value = [
+        {"id": "n1", "document": "nginx 502 error", "metadata": {"source_file": "nginx_502_bad_gateway.md", "title": "Nginx 502"}, "distance": 0.2},
+        {"id": "p1", "document": "postgresql too many clients", "metadata": {"source_file": "postgresql_pool_exhaustion.md", "title": "PG Pool"}, "distance": 0.3},
+    ]
+    fake_store.get_all_chunks.return_value = []
+    fake_store.get_by_source.return_value = []
+
+    retriever = RunbookRetriever(store=fake_store, cosine_threshold=None, rrf_k=60)
+    res = retriever.retrieve("FATAL too many clients", n_results=2, preferred_service="postgresql")
+    assert res["matches"][0]["source_file"] == "postgresql_pool_exhaustion.md"

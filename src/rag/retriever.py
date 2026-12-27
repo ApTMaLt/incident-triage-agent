@@ -123,7 +123,12 @@ class RunbookRetriever:
 
         return list(fused_by_id.values())
 
-    def retrieve(self, query: str, n_results: int | None = None) -> dict[str, Any]:
+    def retrieve(
+        self,
+        query: str,
+        n_results: int | None = None,
+        preferred_service: str | None = None,
+    ) -> dict[str, Any]:
         """Search vector store + BM25, fuse via RRF, deduplicate by source_file, and attach remediation."""
         top_k = n_results or settings.default_top_k
         fetch_k = max(top_k * 4, 10)
@@ -163,6 +168,13 @@ class RunbookRetriever:
             rerank_pool = sorted(best_by_source.values(), key=lambda entry: entry["rrf_score"], reverse=True)[
                 : max(top_k, settings.rerank_top_k)
             ]
+            if preferred_service and preferred_service.strip():
+                svc_key = preferred_service.lower().strip()
+                # Structural service-aware promotion (no magic numbers): prefer matching service within top-K RRF pool.
+                rerank_pool = sorted(
+                    rerank_pool,
+                    key=lambda entry: (0 if svc_key in entry["source_file"].lower() else 1, -entry["rrf_score"]),
+                )
             ranked = self.reranker.rerank(query, rerank_pool)[:top_k]
             matches: list[dict[str, Any]] = []
             for entry in ranked:

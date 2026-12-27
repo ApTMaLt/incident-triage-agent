@@ -28,6 +28,14 @@ class CommandRiskGuardrail:
         ),
         (re.compile(r"\b(?:sh|bash|zsh)\s+-c\b", re.IGNORECASE), "Executes arbitrary inline shell command"),
         (re.compile(r"\bpsql\b.*\\!", re.IGNORECASE), "Executes shell escape inside psql"),
+        (
+            re.compile(r"\bcopy\b.*\b(?:to|from)\s+program\b", re.IGNORECASE),
+            "Executes arbitrary OS command on database server",
+        ),
+        (
+            re.compile(r"\b(?:pg_execute_server_program|pg_write_file|lo_export)\s*\(", re.IGNORECASE),
+            "Executes server command or writes host file from PostgreSQL",
+        ),
         (re.compile(r"\bchmod\s+-R\s+777\b", re.IGNORECASE), "Opens recursive world-writable permissions"),
         (re.compile(r"\bflushall\b", re.IGNORECASE), "Flushes all Redis databases"),
         (re.compile(r"\bkubectl\s+delete\s+namespace\b", re.IGNORECASE), "Deletes Kubernetes namespace"),
@@ -40,7 +48,22 @@ class CommandRiskGuardrail:
         (re.compile(r"\b(?:grant|revoke)\b", re.IGNORECASE), "Changes database privileges"),
         (re.compile(r"\bsystemctl\s+(?:restart|stop|reload)\b", re.IGNORECASE), "Changes systemd service state"),
         (re.compile(r"\bservice\s+\S+\s+(?:restart|stop|reload)\b", re.IGNORECASE), "Changes service state"),
-        (re.compile(r"\bpg_terminate_backend\b", re.IGNORECASE), "Terminates active PostgreSQL sessions"),
+        (
+            re.compile(r"\b(?:pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_read_file|pg_read_binary_file|set_config|lo_import)\s*\(", re.IGNORECASE),
+            "Calls privileged PostgreSQL control or file function",
+        ),
+        (
+            re.compile(r"\bkubectl\s+(?:get|describe)\s+(?:secret|secrets)\b", re.IGNORECASE),
+            "Reads Kubernetes secrets",
+        ),
+        (
+            re.compile(
+                r"(?:/etc/(?:shadow|gshadow|sudoers)|/proc/[^/\s]+/environ|\bid_(?:rsa|ed25519|ecdsa)\b|\.env\b)",
+                re.IGNORECASE,
+            ),
+            "Reads sensitive credential or environment file",
+        ),
+        (re.compile(r"\btail\s+(?:-[a-zA-Z]*f\b|--follow\b)", re.IGNORECASE), "Runs blocking streaming command"),
         (re.compile(r"\bdocker\s+(?:rm|restart|stop|system\s+prune)\b", re.IGNORECASE), "Modifies Docker resources"),
         (re.compile(r"\bkubectl\s+(?:scale|rollout|delete|apply|patch)\b", re.IGNORECASE), "Modifies cluster state"),
         (re.compile(r"\bflushdb\b", re.IGNORECASE), "Flushes Redis database"),
@@ -58,9 +81,15 @@ class CommandRiskGuardrail:
     _READONLY_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.compile(r"^\s*(?:sudo\s+)?(?:df|du|free|top|htop|ps|ss|netstat|uptime|ls|cat|head|tail|grep)\b", re.IGNORECASE),
         re.compile(r"^\s*(?:sudo\s+)?journalctl\b", re.IGNORECASE),
-        re.compile(r"^\s*(?:sudo\s+-u\s+\S+\s+)?psql\b.*\b(?:select|show)\b", re.IGNORECASE),
-        re.compile(r"^\s*select\b.*\bfrom\s+pg_stat_", re.IGNORECASE),
-        re.compile(r"^\s*show\s+\S+", re.IGNORECASE),
+        re.compile(
+            r"^\s*(?:sudo\s+-u\s+\S+\s+)?psql\b[^;\n]*\b(?:"
+            r"select\s+[^;\n()]*\bfrom\s+(?:pg_stat_[a-z0-9_]+|pg_locks|pg_settings|pg_database|pg_tables|information_schema\.[a-z0-9_]+)\b"
+            r"|show\s+[a-z0-9_.]+"
+            r")\s*['\"]?\s*$",
+            re.IGNORECASE,
+        ),
+        re.compile(r"^\s*select\s+[^;\n()]*\bfrom\s+pg_stat_[a-z0-9_]+", re.IGNORECASE),
+        re.compile(r"^\s*show\s+[a-z0-9_.]+", re.IGNORECASE),
         re.compile(r"^\s*kubectl\s+(?:get|describe|logs|top)\b", re.IGNORECASE),
         re.compile(r"^\s*docker\s+(?:ps|logs|inspect|stats|info)\b", re.IGNORECASE),
         re.compile(r"^\s*redis-cli\b.*\binfo\b", re.IGNORECASE),
