@@ -3,6 +3,7 @@
 import re
 from typing import Any
 
+from src.agent.command_extractor import extract_fenced_commands
 from src.agent.command_guardrail import command_guardrail
 from src.core.metrics import metrics_registry
 from src.schemas.incident import IncidentReport, RiskLevel, SeverityLevel
@@ -57,6 +58,7 @@ class ReportBuilder:
         process_mining_insight: str | None = None,
         detected_service: str | None = None,
         authoritative_service: str | None = None,
+        matched_runbook_content: str | None = None,
     ) -> IncidentReport:
         """Validate and enrich report dictionary into IncidentReport object."""
         report_data["severity"] = self.resolve_severity(report_data.get("severity", "HIGH"))
@@ -87,6 +89,11 @@ class ReportBuilder:
             report_data["process_mining_insight"] = process_mining_insight
 
         cleaned_commands = self._clean_code_artifacts(list(report_data.get("fix_commands") or []))
+        if not cleaned_commands and report_data["runbook_relevant"] and matched_runbook_content:
+            fallback_cmds = extract_fenced_commands(matched_runbook_content, limit=8)
+            if fallback_cmds:
+                cleaned_commands = self._clean_code_artifacts(fallback_cmds)
+                steps.append(f"Deterministic runbook command fallback extracted ({len(cleaned_commands)})")
         evaluated = command_guardrail.classify_commands(cleaned_commands)
         dangerous = [item.command for item in evaluated if item.risk_level == RiskLevel.DESTRUCTIVE_BLOCKED]
         approval_count = sum(1 for item in evaluated if item.risk_level == RiskLevel.NEEDS_APPROVAL)

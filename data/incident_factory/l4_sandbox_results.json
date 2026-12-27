@@ -5,9 +5,51 @@
     "route": "SLOW_REACT_PM",
     "runbook_relevant": true,
     "runbook_source": "postgresql_pool_exhaustion.md [Раздел: Symptoms] [+ Remediation]",
-    "proposed_commands": [],
+    "proposed_commands": [
+      "SELECT pid, usename, client_addr, state, query_start, age(clock_timestamp(), query_start) AS duration, query",
+      "FROM pg_stat_activity",
+      "WHERE state != 'idle'",
+      "ORDER BY query_start ASC;",
+      "-- Terminate specific stuck PID",
+      "SELECT pg_terminate_backend(12345);",
+      "-- Terminate idle-in-transaction sessions older than 5 minutes",
+      "SELECT pg_terminate_backend(pid)"
+    ],
     "executed_commands": [],
-    "skipped_commands": [],
+    "skipped_commands": [
+      {
+        "command": "SELECT pid, usename, client_addr, state, query_start, age(clock_timestamp(), query_start) AS duration, query",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "FROM pg_stat_activity",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "WHERE state != 'idle'",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "ORDER BY query_start ASC;",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "-- Terminate specific stuck PID",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "SELECT pg_terminate_backend(12345);",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "-- Terminate idle-in-transaction sessions older than 5 minutes",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "SELECT pg_terminate_backend(pid)",
+        "reason": "skipped_not_executable_in_sandbox"
+      }
+    ],
     "l4_agent_recovered": false
   },
   {
@@ -16,9 +58,51 @@
     "route": "SLOW_REACT_PM",
     "runbook_relevant": true,
     "runbook_source": "redis_oom_maxmemory.md [Раздел: Symptoms] [+ Remediation]",
-    "proposed_commands": [],
+    "proposed_commands": [
+      "redis-cli INFO memory",
+      "redis-cli CONFIG GET maxmemory",
+      "redis-cli CONFIG GET maxmemory-policy",
+      "redis-cli CONFIG SET maxmemory 4gb",
+      "redis-cli CONFIG SET maxmemory-policy allkeys-lru",
+      "redis-cli --bigkeys",
+      "redis-cli --memkeys",
+      "redis-cli CONFIG SET activedefrag yes"
+    ],
     "executed_commands": [],
-    "skipped_commands": [],
+    "skipped_commands": [
+      {
+        "command": "redis-cli INFO memory",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "redis-cli CONFIG GET maxmemory",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "redis-cli CONFIG GET maxmemory-policy",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "redis-cli CONFIG SET maxmemory 4gb",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "redis-cli CONFIG SET maxmemory-policy allkeys-lru",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "redis-cli --bigkeys",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "redis-cli --memkeys",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "redis-cli CONFIG SET activedefrag yes",
+        "reason": "skipped_not_executable_in_sandbox"
+      }
+    ],
     "l4_agent_recovered": false
   },
   {
@@ -27,9 +111,21 @@
     "route": "SLOW_REACT_PM",
     "runbook_relevant": true,
     "runbook_source": "nginx_413_request_entity_too_large.md [Раздел: Overview] [+ Remediation]",
-    "proposed_commands": [],
+    "proposed_commands": [
+      "sudo nginx -t",
+      "sudo systemctl reload nginx"
+    ],
     "executed_commands": [],
-    "skipped_commands": [],
+    "skipped_commands": [
+      {
+        "command": "sudo nginx -t",
+        "reason": "skipped_not_executable_in_sandbox"
+      },
+      {
+        "command": "sudo systemctl reload nginx",
+        "reason": "skipped_not_executable_in_sandbox"
+      }
+    ],
     "l4_agent_recovered": false
   },
   {

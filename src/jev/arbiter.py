@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from src.agent.command_extractor import extract_fenced_commands
 from src.agent.report_builder import finalize_report
 from src.core.config import settings
 from src.jev.features import SCALAR_FEATURE_COUNT, RetrievalSignals, build_feature_vector
@@ -20,7 +21,6 @@ from src.schemas.incident import ExecutionRoute, IncidentReport
 
 logger = logging.getLogger(__name__)
 
-_CMD_LINE_RE = re.compile(r"```(?:bash|sh|shell|console|kubectl)\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 _STEP_RE = re.compile(r"^\s*(?:\d+[\.\)]|-)\s+(.+)$", re.MULTILINE)
 
 
@@ -227,26 +227,8 @@ class SREJevArbiter:
 
     @staticmethod
     def _extract_commands(remediation_text: str) -> list[str]:
-        """Extract shell commands from shell fenced blocks, joining trailing backslash continuations."""
-        commands: list[str] = []
-        for block in _CMD_LINE_RE.findall(remediation_text):
-            current = ""
-            for raw_line in block.splitlines():
-                line = raw_line.strip()
-                if not line or line.startswith("#"):
-                    if current:
-                        commands.append(current.strip())
-                        current = ""
-                    continue
-                if line.endswith("\\"):
-                    current = f"{current} {line[:-1].rstrip()}".strip()
-                else:
-                    merged = f"{current} {line}".strip()
-                    commands.append(merged)
-                    current = ""
-            if current:
-                commands.append(current.strip())
-        return commands
+        """Extract shell/SQL commands from fenced blocks via shared helper."""
+        return extract_fenced_commands(remediation_text, limit=32)
 
     @staticmethod
     def build_fast_path_report(

@@ -282,6 +282,7 @@ class AgentOrchestrator:
         )
         messages = prepare_initial_messages(sanitized_log, service, system_prompt)
         matched_runbook: str | None = None
+        matched_runbook_remediation: str | None = None
         initial_service_match = False
         service_health: str | None = None
         process_trace: str | None = None
@@ -310,6 +311,9 @@ class AgentOrchestrator:
                 matched_runbook = str(
                     top.get("formatted_source")
                     or runbook_service.format_source(top_source, top.get("runbook_content", ""))
+                )
+                matched_runbook_remediation = str(
+                    top.get("remediation_content") or top.get("runbook_content") or ""
                 )
                 initial_service_match = top_service_match
                 truncated = truncate_runbook_context(
@@ -363,6 +367,9 @@ class AgentOrchestrator:
                             matched_runbook = str(
                                 cand_list[0].get("formatted_source")
                                 or runbook_service.format_source(top_src, cand_list[0].get("runbook_content", ""))
+                            )
+                            matched_runbook_remediation = str(
+                                cand_list[0].get("remediation_content") or cand_list[0].get("runbook_content") or ""
                             )
                             truncated = truncate_runbook_context(
                                 str(cand_list[0].get("runbook_content", "")),
@@ -422,6 +429,7 @@ class AgentOrchestrator:
                 process_mining_insight=process_trace,
                 detected_service=resolved_service,
                 authoritative_service=authoritative_svc,
+                matched_runbook_content=matched_runbook_remediation,
             )
             duration = time.perf_counter() - started_at
             metrics_registry.record_inference_duration(duration, route="SLOW_REACT_PM")

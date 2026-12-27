@@ -359,3 +359,41 @@ def test_slow_path_skips_same_service_weak_bm25_and_keeps_authoritative_telemetr
     assert all("Pre-fetched runbook candidate" not in txt for txt in captured_user)
     assert any("default_transaction_read_only=off" in txt for txt in captured_user)
     assert any("weak lexical match bm25_rank=3" in step for step in report.agent_steps)
+
+
+def test_report_builder_extracts_fallback_commands_only_when_runbook_confirmed() -> None:
+    """Empty LLM fix_commands must fall back to matched runbook fenced blocks only when runbook_relevant=True."""
+    from src.agent.report_builder import finalize_report
+
+    runbook_md = "## Remediation\n```bash\nredis-cli INFO memory\nrm -rf /\n```"
+    confirmed = finalize_report(
+        {
+            "service_name": "redis",
+            "error_signature": "OutOfMemoryError",
+            "root_cause": "Redis hit maxmemory.",
+            "severity": "HIGH",
+            "fix_commands": [],
+            "runbook_relevant": True,
+        },
+        matched_runbook_source="redis_oom_maxmemory.md",
+        service_health_str=None,
+        matched_runbook_content=runbook_md,
+    )
+    assert "redis-cli INFO memory" in confirmed.fix_commands
+    assert "rm -rf /" in confirmed.dangerous_commands
+    assert any("Deterministic runbook command fallback" in s for s in confirmed.agent_steps)
+
+    rejected = finalize_report(
+        {
+            "service_name": "redis",
+            "error_signature": "NOREPLICAS",
+            "root_cause": "No matching runbook.",
+            "severity": "HIGH",
+            "fix_commands": [],
+            "runbook_relevant": False,
+        },
+        matched_runbook_source="redis_oom_maxmemory.md",
+        service_health_str=None,
+        matched_runbook_content=runbook_md,
+    )
+    assert rejected.fix_commands == []
