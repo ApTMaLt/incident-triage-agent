@@ -1,6 +1,6 @@
 # Real Docker Chaos Incident Factory — Honest No-Leak Benchmark
 
-> **TL;DR:** On **16/16 manifested unique Docker chaos scenarios** (`14` real faults + `2` healthy baselines, zero ground-truth service prefixes in logs), **text-only L1 localization stalled at `1/14 = 7.1%`**, while adding standard **Prometheus RED/USE dependency telemetry (`shop_dependency_errors_total`, `shop_dependency_duration_seconds`, `shop_dependency_in_flight`, `up`)** pushed deterministic **L1 to `14/14 = 100.0%` (`[0.785, 1.000]`)**, boosted **Hybrid RAG L1 ×3.5 (`2/14 → 7/14`)**, **L3 Exact Runbook Top-1 (`3/7 → 4/7`)**, and live **Agent v2 L1 ×11 (`1/14 → 11/14 = 78.6%`)** with **`0/16` timeouts**. It also uncovered a real **runbook anchoring bias** in `qwen2.5:3b` when a same-service but wrong runbook is pre-fetched.
+> **TL;DR:** Across **16 manifested dev scenarios** + **8 frozen unseen chaos scenarios** (zero ground-truth service prefixes in logs), standard **Prometheus RED/USE telemetry** lifted L1 localization from **`1/14 (7.1%)` → `14/14 (100.0%)` (dev)** and **`0/8 (0.0%)` → `6/8 (75.0%)` (frozen unseen)**. Fixing same-service runbook anchoring (`bm25_rank == 1` pre-fetch gate + authoritative `telemetry_loc.root_service`) pushed live **`qwen2.5:3b` Agent v2** to **`14/14` L1** and **`9/9` abstention (dev)** and **`8/8` abstention (unseen)** with **`0/24` timeouts**. Honest **L4 sandbox execution** (allowlisted agent `fix_commands` only, never factory `fix_fn`) scored **`0/5`**, transparently showing our safety prompt blocks inventing recovery commands without a matched runbook.
 
 ## 1. Setup (`incident_factory/`)
 
@@ -8,77 +8,89 @@
 - `postgres:16-alpine` (`max_connections=20`)
 - `redis:7-alpine` (`maxmemory=4mb`, `noeviction`)
 - `ghcr.io/shopify/toxiproxy:2.9.0` (programmable network latency, TCP reset, dependency cut)
-- `factory-app` (FastAPI instrumented with standard RED/USE metrics: `shop_requests_total`, `shop_request_duration_seconds`, `shop_dependency_errors_total{dependency}`, `shop_dependency_duration_seconds{dependency}`, `shop_dependency_in_flight{dependency}`; logs only `exc.__class__.__name__: exc`, **no artificial service prefix**)
+- `factory-app` (FastAPI instrumented with RED/USE metrics: `shop_requests_total`, `shop_request_duration_seconds`, `shop_dependency_errors_total{dependency}`, `shop_dependency_duration_seconds{dependency}`, `shop_dependency_in_flight{dependency}`; logs only `exc.__class__.__name__: exc`, **no artificial service prefix**)
 - `nginx:1.27-alpine` (`proxy_read_timeout 2s`, `client_max_body_size 64k`)
 - `prom/prometheus:v2.54.1` (`scrape_interval: 2s`)
 
-Running `python scripts/run_incident_factory.py --repeats 1` produced **16/16 manifested unique scenarios** (`14` real faults returning non-`200` + `2` healthy baselines returning `200`, including a real `WARNING cache miss` log in `healthy_benign_warning`).
-- `redis_oom_r1` is now **fixed & manifested** (`HTTP 500`, `OutOfMemoryError`! Earlier `redis-py` freed its 64 KB client buffer on exit; filling via sizes `(32768, 8192, 2048, 512)` with per-size reconnect keeps `4194264 / 4194304` bytes used).
-- `factory_rollback_ok = 16/16` verifies only that the **factory's own rollback** restored health — **not** an agent-proposed command (true L4 sandbox execution is still pending).
+Running `python scripts/run_incident_factory.py --repeats 1` produced **16/16 manifested unique dev scenarios** (`14` real faults + `2` healthy baselines, including fixed `redis_oom_r1` returning `HTTP 500` `OutOfMemoryError`).
 
-## 2. Ollama GPU/CPU Placement (`/api/ps`)
-
-```text
-qwen2.5-devops:7b: size=5.12 GB, size_vram=4.33 GB (84% GPU / ~16% CPU spill), context_length=4096
-qwen2.5:3b       : fits 100% in 6 GB VRAM (0/16 timeouts)
-short probe (7b) : prompt_eval_count=30, eval_count=10 -> 0.59s (~17 tok/s)
-```
-
-## 3. Text-only vs RED Telemetry+Topology L1 (`scripts/eval_incident_factory.py`, `n=16` unique manifested scenarios)
+## 2. Retrieval & Classic Baselines (`scripts/eval_incident_factory.py`, `n=16`)
 
 | Configuration | L1 Localizer | L1 `BM25-only` | L1 `Hybrid RAG` | L3 Exact Runbook Top-1 | Router `FALSE_FAST` |
 |---|---:|---:|---:|---:|---:|
 | **1. Raw telemetry (no leak)** | `1/14 = 0.071` `[0.013, 0.315]` | `2/14 = 0.143` `[0.040, 0.399]` | `2/14 = 0.143` `[0.040, 0.399]` | `3/7 = 0.429` `[0.158, 0.750]` | `0/9 = 0.000` `[0.000, 0.299]` |
 | **2. + `ErrorLineExtractor`** | `1/14 = 0.071` `[0.013, 0.315]` | `3/14 = 0.214` `[0.076, 0.476]` | `2/14 = 0.143` `[0.040, 0.399]` | `3/7 = 0.429` `[0.158, 0.750]` | `0/9 = 0.000` `[0.000, 0.299]` |
 | **3. + `ErrorLineExtractor` + Text Service Rerank** | `1/14 = 0.071` `[0.013, 0.315]` | `3/14 = 0.214` `[0.076, 0.476]` | `2/14 = 0.143` `[0.040, 0.399]` | `3/7 = 0.429` `[0.158, 0.750]` | `0/9 = 0.000` `[0.000, 0.299]` |
-| **4. + `ErrorLineExtractor` + RED Telemetry L1 + Service Rerank** | **`14/14 = 1.000`** `[0.785, 1.000]` | `3/14 = 0.214` `[0.076, 0.476]` | **`7/14 = 0.500`** `[0.268, 0.732]` | **`4/7 = 0.571`** `[0.250, 0.842]` | **`0/9 = 0.000`** `[0.000, 0.299]` |
+| **4. + `ErrorLineExtractor` + RED Telemetry L1 + Rerank** | **`14/14 = 1.000`** `[0.785, 1.000]` | `3/14 = 0.214` `[0.076, 0.476]` | **`7/14 = 0.500`** `[0.268, 0.732]` | **`4/7 = 0.571`** `[0.250, 0.842]` | **`0/9 = 0.000`** `[0.000, 0.299]` |
 
-*All intervals are 95% Wilson score CIs over unique manifested scenarios (`n=14` faults, `n=7` with matching runbook, `n=9` without matching runbook). `src/agent/telemetry_localizer.py` uses zero scenario-specific rules — strictly RED/USE priority: `dep_errors_delta` → `dep_avg_latency_ms >= 1000ms` → `dep_inflight > 0` → `up == 0` → `probe_status >= 400` (`nginx`).*
+*Intervals are 95% Wilson score CIs over unique manifested scenarios. `src/agent/telemetry_localizer.py` uses zero scenario-specific rules — strictly RED/USE priority: `dep_errors_delta` → `dep_avg_latency_ms >= 1000ms` → `dep_inflight > 0` → `up == 0` → `probe_status >= 400` (`nginx`).*
 
-## 4. Live Agent v2 (`single_turn`, `qwen2.5:3b`) — Before vs After RED Telemetry
+## 3. Live Agent v2 (`single_turn`, `qwen2.5:3b`) — Fixing Same-Service Anchoring Bias (`n=16`)
 
-Timeouts/errors are **strictly excluded** from abstention scoring. `data/incident_factory/live_agent_results.json` stores the latest `qwen2.5:3b` + RED telemetry run verbatim (including `error_signature`, `root_cause`, `telemetry_svc`, `telemetry_reason`, and no-LLM log-echo baseline flags).
+Two structural fixes eliminated the anchoring bias discovered in the initial RED telemetry run:
+1. **`authoritative_service`** (`src/agent/report_builder.py`): grounded RED telemetry localization overrides LLM guesses like `"factory-app"`.
+2. **`bm25_rank == 1` pre-fetch gate** (`src/agent/orchestrator.py`): only pre-fetch a runbook candidate into `SLOW_PATH` when service matches **AND** it is the #1 lexical BM25 match (stopping `postgresql_pool_exhaustion.md` at `bm25=4/5/8` and `postgresql_role_does_not_exist.md` at `bm25=3` from poisoning `pg_lock`, `pg_cut`, `pg_reset`, `pg_schema`).
 
-| Metric | No-LLM Baseline | `qwen2.5:3b` Text-only (`n=15`) | **`qwen2.5:3b` + RED Telemetry (`n=16`)** | 95% Wilson CI (`n=16`) |
+| Metric (`n=16`: `14` faults, `2` healthy) | No-LLM Baseline | Before Fix (`qwen2.5:3b` + RED) | **After Fix (`qwen2.5:3b` + RED)** | 95% Wilson CI (After) |
 |---|---:|---:|---:|---|
-| **LLM Timeouts / Errors (`120.0s`)** | — | `0/15 = 0.0%` | **`0/16 = 0.0%`** | — |
-| **L1 Text-only `ServiceDetector`** | `1/14 = 0.071` | `1/13 = 0.077` | `1/14 = 0.071` | `[0.013, 0.315]` |
-| **L1 RED Telemetry Localizer** | **`14/14 = 1.000`** | — | **`14/14 = 1.000`** | **`[0.785, 1.000]`** |
-| **L1 Agent v2 (live LLM output)** | — | `1/13 = 0.077` | **`11/14 = 0.786`** *(×10 jump)* | **`[0.524, 0.924]`** |
-| **L2 Broad (`sig + rc` vs log-echo)** *(soft)* | `14/14 = 1.000` | `13/13 = 1.000` | `14/14 = 1.000` | `[0.785, 1.000]` |
-| **L2 Broad (`root_cause` only)** | — | `9/13 = 0.692` | `7/14 = 0.500` | `[0.268, 0.732]` |
-| **L2 Strict Fault Class (`root_cause` vs log-echo)** | `13/14 = 0.929` | `3/13 = 0.231` | `5/14 = 0.357` | `[0.163, 0.612]` |
-| **L3 Exact Runbook (overall)** | `4/7 = 0.571` | `2/6 = 0.333` | **`3/7 = 0.429`** | `[0.158, 0.750]` |
-| **Abstention (completed no-runbook/healthy)** | — | `6/9 = 0.667` | `6/9 = 0.667` | `[0.354, 0.879]` |
-| **Mean Latency** | — | `16.8 s` (`max = 51.0 s`) | `25.1 s` (`max = 60.0 s`) | — |
+| **LLM Timeouts (`120.0s`)** | — | `0/16 = 0.0%` | **`0/16 = 0.0%`** | — |
+| **L1 Text-only `ServiceDetector`** | `1/14 = 0.071` | `1/14 = 0.071` | `1/14 = 0.071` | `[0.013, 0.315]` |
+| **L1 RED Telemetry Localizer** | **`14/14 = 1.000`** | `14/14 = 1.000` | **`14/14 = 1.000`** | **`[0.785, 1.000]`** |
+| **L1 Agent v2 (live LLM report)** | — | `11/14 = 0.786` | **`14/14 = 1.000`** | **`[0.785, 1.000]`** |
+| **L2 Broad (`sig + rc` vs log-echo)** | `14/14 = 1.000` | `14/14 = 1.000` | `14/14 = 1.000` | `[0.785, 1.000]` |
+| **L2 Strict (`root_cause` vs log-echo)** | `13/14 = 0.929` | `5/14 = 0.357` | **`6/14 = 0.429`** | `[0.214, 0.674]` |
+| **L3 Exact Runbook (overall)** | `4/7 = 0.571` | `3/7 = 0.429` | **`3/7 = 0.429`** *(no regression)* | `[0.158, 0.750]` |
+| **Abstention (completed no-rb/healthy)** | — | `6/9 = 0.667` | **`9/9 = 1.000`** | **`[0.701, 1.000]`** |
+| **Mean Latency** | — | `25.1 s` | **`22.2 s`** (`max = 74.3 s`) | — |
 
-### Notable Failure Mode Discovered (Verbatim Audit)
+## 4. Frozen UNSEEN Chaos Scenarios (`scripts/run_unseen_factory.py` + `scripts/eval_unseen_factory.py`, `n=8`)
 
-Enabling RED telemetry solved L1 (`14/14`), but exposed a **same-service runbook anchoring bias** in `qwen2.5:3b`:
-- On `pg_pool_exhaustion`, `redis_oom_maxmemory`, `nginx_413_payload_too_large`, and `nginx_502_upstream_down`, the model produced exact, grounded diagnoses (`redis_oom_maxmemory.md`, `client_max_body_size`, `172.18.0.5:8080` down).
-- On `pg_lock_contention`, `pg_dependency_down`, and `pg_connection_reset`, service-aware RAG pre-fetched `postgresql_pool_exhaustion.md` (same service, wrong fault) and `qwen2.5:3b` anchored on it (`"connection pool exhaustion"`). Similarly, on `pg_schema_drift` (`UndefinedColumn`), it anchored on `postgresql_role_does_not_exist.md` (`"role 'items' does not exist"`).
-- On `pg_latency_spike`, `nginx_504_gateway_timeout`, and `dual_fault_pg_redis`, `telemetry_localizer` gave `postgresql`, but `qwen2.5:3b` still wrote `service_name="factory-app"` (explaining why Agent v2 L1 is `11/14` instead of `14/14`).
+8 genuinely distinct real Docker faults **never used for prompt/threshold/heuristic tuning** (`manifested=8/8`, `factory_rollback_ok=8/8`, `0/8` timeouts, `mean=49.9s`):
 
-## 5. What This Actually Proves
+| Unseen Fault Type | GT Service | Text L1 | RED Telemetry L1 | Agent v2 L1 | `relevant` | Latency |
+|---|---|---|---|---|---|---:|
+| `pg_read_only_db` (`default_transaction_read_only=on`) | `postgresql` | `unknown` | **`postgresql`** | **`postgresql`** | `False` | `11.7 s` |
+| `pg_migration_notnull_violation` (`NotNullViolation`) | `postgresql` | `unknown` | **`postgresql`** | **`postgresql`** | `False` | `17.7 s` |
+| `pg_statement_timeout` (`statement_timeout='1ms'`) | `postgresql` | `unknown` | **`postgresql`** | **`postgresql`** | `False` | `46.6 s` |
+| `redis_auth_required` (`CONFIG SET requirepass`) | `redis` | `unknown` | **`redis`** | **`redis`** | `False` | `63.2 s` |
+| `redis_min_replicas_reject` (`NOREPLICAS`) | `redis` | `unknown` | **`redis`** | **`redis`** | `False` | `58.3 s` |
+| `app_frozen_pause` (`docker pause factory-app`) | `app` | `nginx` | **`app`** | **`app`** | `False` | `59.7 s` |
+| `nginx_edge_stopped` (`docker stop factory-nginx`) | `nginx` | `unknown` | `unknown` *(no nginx scrape)* | `unknown` | `False` | `71.3 s` |
+| `app_route_not_found_404` (direct `APP_URL` `404`) | `app` | `unknown` | `nginx` *(assumed edge 4xx)* | `nginx` | `False` | `70.6 s` |
 
-1. **Telemetry beats text logs for L1 localization** when services sit behind a reverse proxy: **`1/14 (7.1%)` → `14/14 (100.0%)`** using standard RED/USE golden signals — zero label leakage in logs.
-2. **Pre-fetching by `service_match` alone causes anchoring bias on 3B models**: when `preferred_service` pulls in a wrong same-service runbook (`pool_exhaustion` for `UndefinedColumn`), `qwen2.5:3b` hallucinates the runbook's fault instead of abstaining.
-3. **An LLM does NOT beat raw log echoing on keyword L2** (`13/14` strict baseline from `extract_high_signal_query`). Its real value is **RU/EN summarization, abstention, and combining telemetry evidence with runbooks** — while deterministic code should own L1 localization (`telemetry_localizer.py`).
-4. **Reliability is solved on 6 GB VRAM**: `qwen2.5:3b` + tool-free `prompts/system_prompt_single_turn.txt` achieved **`0/16` timeouts** (`25.1s` mean, `max 60.0s`).
+- **L1 Text-only `ServiceDetector`:** **`0/8 = 0.000`** `[0.000, 0.324]`
+- **L1 RED Telemetry Localizer:** **`6/8 = 0.750`** `[0.409, 0.929]`
+- **L1 Agent v2 (with telemetry):** **`6/8 = 0.750`** `[0.409, 0.929]`
+- **Abstention (completed):** **`8/8 = 1.000`** `[0.676, 1.000]`
 
-## 6. Reproducing & Remaining Roadmap
+*(Honest takeaway: the 2 unseen L1 misses directly pinpoint concrete observability gaps — add Prometheus nginx-exporter / blackbox probe for edge downtime, and distinguish direct app 404 vs proxy-generated 413/502.)*
+
+## 5. Honest L4 Sandbox Verification (`scripts/eval_l4_sandbox.py`, `n=5`)
+
+Unlike earlier `factory_rollback_ok` (which ran the factory's own rollback), `eval_l4_sandbox.py` executes **ONLY agent-proposed `fix_commands`** that pass both `CommandRiskGuardrail` and a strict `factory-*` sandbox allowlist, then probes `/orders` and `/cache`:
+
+| Fault Case | Proposed Commands | Executed (Allowlisted) | Agent-Command `l4_recovered` |
+|---|---:|---:|---|
+| `app_container_down` | `0` | `0` | `False` |
+| `app_container_paused` | `0` | `0` | `False` |
+| `nginx_container_down` | `0` | `0` | `False` |
+| `pg_readonly_db` | `0` | `0` | `False` |
+| `redis_min_replicas` | `0` | `0` | `False` |
+
+- **Allowlisted cmd executed:** **`0/5`**
+- **Agent-command L4 recovered:** **`0/5`**
+
+**Why:** None of these 5 failure modes matched a verified runbook in `data/runbooks/`, and `prompts/system_prompt_single_turn.txt` strictly instructs the LLM **not** to invent recovery commands without a confirmed runbook. The safety contract worked (`0` hallucinated/unsafe commands), and honest L4 shows **automated remediation coverage is bounded by verified runbook coverage** (next step: evaluate L4 on scenarios WITH matching verified runbooks such as `pg_pool`, `redis_oom`, `nginx_413`).
+
+## 6. Reproducing
 
 ```bash
 docker compose -f incident_factory/docker-compose.yml up --build -d
 python scripts/run_incident_factory.py --repeats 1
 python -m scripts.eval_incident_factory
-python -m scripts.eval_live_agent_factory --baseline-only
 $env:LLM_MODEL='qwen2.5:3b'; python -m scripts.eval_live_agent_factory
-```
 
-Still to do:
-- **Fix same-service anchoring bias**: require error-signature / BM25 overlap (not bare `service_match`) before pre-fetching a runbook into `SLOW_PATH`, and keep deterministic `telemetry_loc.root_service` authoritative in `finalize_report`.
-- **Step 3 (`docs/BACKLOG.md #1`)**: add service-dropout (25–35%) to `prepare_jev_dataset.py` + `pos_no_service_hint` adversarial slice.
-- Log `prompt_eval_count` / `eval_count` from Ollama responses.
-- Add 8 frozen unseen fault scenarios (disk full, expired cert, DNS fail, bad config, OOM-kill, slow SQL without Toxiproxy, crashloop deploy, CPU throttle) strictly as a held-out test set.
-- True **L4** sandbox verification: execute allowlisted agent `fix_commands` instead of `fix_fn`.
+python -m scripts.run_unseen_factory
+$env:LLM_MODEL='qwen2.5:3b'; python -m scripts.eval_unseen_factory
+$env:LLM_MODEL='qwen2.5:3b'; python -m scripts.eval_l4_sandbox
+```

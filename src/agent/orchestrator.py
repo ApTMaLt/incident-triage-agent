@@ -294,10 +294,12 @@ class AgentOrchestrator:
         if initial_matches:
             top = initial_matches[0]
             top_service_match = self._matches_service(top, resolved_service)
-            has_bm25_hit = top.get("bm25_rank") is not None
-            # Structural gate (no magic threshold): only anchor SLOW_PATH when detected service matches the candidate.
-            # Bare BM25 hits can fire on English stop-words in non-SRE queries (e.g. "how", "do", "with").
-            if top_service_match:
+            bm25_rank = top.get("bm25_rank")
+            has_bm25_top1 = bm25_rank == 1
+            # Structural gate (no magic threshold): only anchor SLOW_PATH when BOTH service matches
+            # AND the candidate is the #1 lexical BM25 match — prevents same-service wrong-fault anchoring
+            # (e.g. pool_exhaustion.md for UndefinedColumn or connection reset on small local LLMs).
+            if top_service_match and has_bm25_top1:
                 top_source = str(top.get("source_file") or "runbook.md")
                 matched_runbook = str(
                     top.get("formatted_source")
@@ -322,12 +324,11 @@ class AgentOrchestrator:
                     messages.append({"role": "user", "content": prefetched_block.strip()})
                 agent_steps.append(
                     f"Pre-fetched RAG candidate reused on SLOW_PATH: {matched_runbook} "
-                    f"(service_match={initial_service_match}, bm25_hit={has_bm25_hit})"
+                    f"(service_match={initial_service_match}, bm25_rank={bm25_rank})"
                 )
             else:
-                agent_steps.append(
-                    "Pre-fetched RAG candidate skipped on SLOW_PATH (no service match)"
-                )
+                reason = "no service match" if not top_service_match else f"weak lexical match bm25_rank={bm25_rank}"
+                agent_steps.append(f"Pre-fetched RAG candidate skipped on SLOW_PATH ({reason})")
 
         acquired = _inference_semaphore.acquire(timeout=settings.inference_queue_timeout_seconds)
         if not acquired:
@@ -347,7 +348,11 @@ class AgentOrchestrator:
                             preferred_service=resolved_service,
                         )
                         cand_list = list(search_res.get("matches") or [])
-                        if cand_list and self._matches_service(cand_list[0], resolved_service):
+                        if (
+                            cand_list
+                            and self._matches_service(cand_list[0], resolved_service)
+                            and cand_list[0].get("bm25_rank") == 1
+                        ):
                             top_src = str(cand_list[0].get("source_file") or "runbook.md")
                             matched_runbook = str(
                                 cand_list[0].get("formatted_source")
@@ -395,6 +400,11 @@ class AgentOrchestrator:
                     )
             with log_stage_duration(logger, "structured_report"):
                 report_data = self._request_structured_report(messages)
+            authoritative_svc = (
+                telemetry_loc.root_service
+                if telemetry and telemetry_loc.reason not in {"healthy_telemetry", "no_telemetry"}
+                else None
+            )
             report = finalize_report(
                 report_data,
                 matched_runbook,
@@ -402,6 +412,7 @@ class AgentOrchestrator:
                 agent_steps,
                 process_mining_insight=process_trace,
                 detected_service=resolved_service,
+                authoritative_service=authoritative_svc,
             )
             duration = time.perf_counter() - started_at
             metrics_registry.record_inference_duration(duration, route="SLOW_REACT_PM")

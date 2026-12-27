@@ -1,0 +1,42 @@
+[
+  {
+    "case_id": "app_container_down",
+    "agent_service": "app",
+    "proposed_commands": [],
+    "executed_commands": [],
+    "skipped_commands": [],
+    "l4_agent_recovered": false
+  },
+  {
+    "case_id": "app_container_paused",
+    "agent_service": "app",
+    "proposed_commands": [],
+    "executed_commands": [],
+    "skipped_commands": [],
+    "l4_agent_recovered": false
+  },
+  {
+    "case_id": "nginx_container_down",
+    "agent_service": "nginx",
+    "proposed_commands": [],
+    "executed_commands": [],
+    "skipped_commands": [],
+    "l4_agent_recovered": false
+  },
+  {
+    "case_id": "pg_readonly_db",
+    "agent_service": "postgresql",
+    "proposed_commands": [],
+    "executed_commands": [],
+    "skipped_commands": [],
+    "l4_agent_recovered": false
+  },
+  {
+    "case_id": "redis_min_replicas",
+    "agent_service": "redis",
+    "proposed_commands": [],
+    "executed_commands": [],
+    "skipped_commands": [],
+    "l4_agent_recovered": false
+  }
+]

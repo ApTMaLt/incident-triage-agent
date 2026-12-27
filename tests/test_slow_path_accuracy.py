@@ -285,3 +285,70 @@ def test_react_mode_passes_detected_resolved_service_to_drift_guardrail(tmp_path
 
     assert report.runbook_source == "postgresql_pool_exhaustion.md"
     assert any("Guardrail: kept initial service-matched runbook 'postgresql_pool_exhaustion.md'" in step for step in report.agent_steps)
+
+
+def test_slow_path_skips_same_service_weak_bm25_and_keeps_authoritative_telemetry_service(tmp_path: Path, monkeypatch) -> None:
+    """Same-service candidate with bm25_rank > 1 must be skipped, and telemetry root_service overrides LLM guesses."""
+    monkeypatch.setattr(settings, "jev_enabled", True)
+    monkeypatch.setattr(settings, "jev_confidence_threshold", 0.99)
+    monkeypatch.setattr(settings, "agent_mode", "single_turn")
+
+    arbiter = SREJevArbiter(model_path=tmp_path / "missing.json")
+    arbiter.swap_model(
+        JevModelArtifact(
+            version="test-anchor-8",
+            coef=[0.0] * SCALAR_FEATURE_COUNT,
+            intercept=-5.0,
+            feature_dim=SCALAR_FEATURE_COUNT,
+        )
+    )
+    wrong_same_service = {
+        "matches": [
+            {
+                "source_file": "postgresql_role_does_not_exist.md",
+                "title": "PostgreSQL Role Does Not Exist",
+                "formatted_source": "postgresql_role_does_not_exist.md",
+                "runbook_content": "FATAL: role does not exist",
+                "remediation_content": "CREATE ROLE",
+                "bm25_rank": 3,
+            }
+        ]
+    }
+    captured_user: list[str] = []
+
+    class _FakeLLM:
+        def chat(self, *, messages, **_kwargs):
+            captured_user.extend(str(m.get("content", "")) for m in messages if m.get("role") == "user")
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "service_name": "factory-app",
+                            "error_signature": "UndefinedColumn: column note does not exist",
+                            "root_cause": "Missing column note in table items.",
+                            "severity": "HIGH",
+                            "remediation_steps": ["Add missing column via migration"],
+                            "fix_commands": [],
+                            "runbook_relevant": True,
+                        }
+                    ),
+                }
+            }
+
+    orchestrator = AgentOrchestrator(arbiter=arbiter)
+    orchestrator.ollama_client = _FakeLLM()
+    with (
+        patch("src.agent.orchestrator.search_knowledge_base", return_value=wrong_same_service),
+        patch("src.agent.orchestrator.check_service_health", return_value={"status": "HEALTHY"}),
+        patch("src.agent.orchestrator.discover_process_trace", return_value={}),
+    ):
+        report = orchestrator.analyze_incident(
+            "ERROR: UndefinedColumn: column note of relation items does not exist",
+            telemetry={"app_up": 1.0, "probe_status": 500, "dep_errors_delta": {"postgresql": 1.0}},
+        )
+
+    assert report.service_name == "postgresql"
+    assert report.runbook_relevant is False
+    assert all("Pre-fetched runbook candidate" not in txt for txt in captured_user)
+    assert any("weak lexical match bm25_rank=3" in step for step in report.agent_steps)
