@@ -95,9 +95,8 @@ async def handle_document(message: types.Message):
             await process_markdown_runbook(message, raw_filename, content)
             return
 
-        if filename.endswith(".json"):
-            if await route_json_payload(message, raw_filename, content, process_incident_log):
-                return
+        if filename.endswith(".json") and await route_json_payload(message, raw_filename, content, process_incident_log):
+            return
 
         await process_incident_log(message, content)
     except ValueError as exc:

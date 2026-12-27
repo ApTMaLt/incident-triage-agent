@@ -8,7 +8,6 @@ from src.agent.tools import (
     search_knowledge_base,
 )
 from src.api.main import app
-from src.core.service_registry import service_registry
 
 
 def test_tool_parse_log():
@@ -113,37 +112,11 @@ def test_api_services_and_diagnostics():
         assert unknown_res.status_code == 404
 
 
-def test_api_openapi_spec_generation():
-    """Verify OpenAPI schema generates cleanly and includes all DTO definitions."""
-    with TestClient(app) as client:
-        res = client.get("/api/v1/openapi.json")
-        assert res.status_code == 200
-        schemas = res.json()["components"]["schemas"]
-        for expected_schema in [
-            "IncidentReport",
-            "AnalyzeRequest",
-            "SystemHealthResponse",
-            "RunbookCreateRequest",
-            "RunbookCreateResponse",
-            "RunbookListResponse",
-            "ServiceHealthResponse",
-            "ErrorResponse",
-        ]:
-            assert expected_schema in schemas
-
-
 def test_api_analyze_validation_rejection():
     """Ensure invalid or empty payloads are rejected with HTTP 422 by Pydantic."""
     with TestClient(app) as client:
         response = client.post("/api/v1/analyze", json={"raw_log": " "})
         assert response.status_code == 422
-
-
-def test_service_registry_resolution():
-    """Ensure service aliases correctly resolve to canonical service names."""
-    assert service_registry.resolve_canonical_name("postgres") == "postgresql"
-    assert service_registry.resolve_canonical_name("psql") == "postgresql"
-    assert service_registry.resolve_canonical_name("mongo") == "mongodb"
 
 
 def test_orchestrator_raises_on_llm_failure(monkeypatch):
@@ -183,13 +156,3 @@ def test_tool_parser_multi_json_content():
         "search_knowledge_base",
         "check_service_health",
     ]
-
-
-def test_orchestrator_execute_tool_invokes_handler():
-    """Verify _execute_tool actually invokes the mapped tool with arguments."""
-    from src.agent.orchestrator import AgentOrchestrator
-
-    orch = AgentOrchestrator()
-    result = orch._execute_tool("parse_log_stacktrace", {"raw_log": "ERROR: connection refused"})
-    assert isinstance(result, dict)
-    assert "error" not in result

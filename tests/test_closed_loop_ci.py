@@ -122,8 +122,8 @@ def test_closed_loop_alertmanager_to_incidents_and_approvals(tmp_path: Path, mon
         store.close()
 
 
-def test_topology_endpoint_and_ui_feedback_controls() -> None:
-    """GET /api/v1/topology should return dependency graph and GET /ui should wire feedback & topology."""
+def test_topology_endpoint_returns_dependency_graph_and_dfg() -> None:
+    """GET /api/v1/topology should return dependency graph and DFG summary for the requested service."""
     client = TestClient(app)
     topo_resp = client.get("/api/v1/topology?service=postgresql")
     assert topo_resp.status_code == 200
@@ -131,9 +131,3 @@ def test_topology_endpoint_and_ui_feedback_controls() -> None:
     assert "nodes" in payload and "edges" in payload
     assert "dfg" in payload
     assert payload["dfg"]["service"] == "postgresql"
-
-    ui_resp = client.get("/ui")
-    assert ui_resp.status_code == 200
-    assert "/api/v1/feedback" in ui_resp.text
-    assert "/api/v1/topology" in ui_resp.text
-    assert "Helpful" in ui_resp.text

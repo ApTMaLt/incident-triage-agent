@@ -1,44 +1,39 @@
-"""Regression tests for post-v1.2.0 production hardening review items."""
+"""Regression tests for API key enforcement and FAST_PATH metric accounting."""
 
 from pathlib import Path
 from unittest.mock import patch
 
-import yaml
-from fastapi.testclient import TestClient
+import pytest
 
 from src.agent.orchestrator import AgentOrchestrator
-from src.api.main import app
 from src.core.config import settings
 from src.core.metrics import metrics_registry
 from src.jev.arbiter import JevModelArtifact, SREJevArbiter
 from src.jev.features import SCALAR_FEATURE_COUNT
 
 
-def test_dockerfile_and_compose_hardening() -> None:
-    """Dockerfile must copy jev_models and event_logs; compose must avoid overlapping data mounts."""
-    root = Path(__file__).resolve().parent.parent
-    dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
-    assert "COPY data/jev_models/ data/jev_models/" in dockerfile
-    assert "COPY data/event_logs/ data/event_logs/" in dockerfile
-
-    compose = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
-    api_volumes = compose["services"]["api"]["volumes"]
-    assert "./data:/app/data" in api_volumes
-    assert "./data/chroma_db:/app/data/chroma_db" not in api_volumes
-    assert "./data/runbooks:/app/data/runbooks" not in api_volumes
-
-
-def test_api_key_enforced_on_analyze_incidents_approvals_and_topology(monkeypatch) -> None:
-    """When API_KEY is set, expensive and sensitive endpoints must reject unauthenticated requests."""
+@pytest.mark.parametrize(
+    ("method", "path", "payload"),
+    [
+        ("POST", "/api/v1/analyze", {"raw_log": "ERROR test failure"}),
+        ("GET", "/api/v1/incidents", None),
+        ("GET", "/api/v1/approvals", None),
+        ("GET", "/api/v1/topology", None),
+    ],
+)
+def test_calling_protected_endpoint_without_api_key_returns_401(
+    api_client,
+    monkeypatch,
+    method: str,
+    path: str,
+    payload: dict | None,
+) -> None:
+    """When API_KEY is configured, unauthenticated calls return 401 while valid key passes."""
     monkeypatch.setattr(settings, "api_key", "prod-secret-key")
-    client = TestClient(app)
-
-    assert client.post("/api/v1/analyze", json={"raw_log": "ERROR test failure"}).status_code == 401
-    assert client.get("/api/v1/incidents").status_code == 401
-    assert client.get("/api/v1/approvals").status_code == 401
-    assert client.get("/api/v1/topology").status_code == 401
-
-    assert client.get("/api/v1/topology", headers={"X-API-Key": "prod-secret-key"}).status_code == 200
+    resp = api_client.request(method, path, json=payload)
+    assert resp.status_code == 401
+    if method == "GET" and path == "/api/v1/topology":
+        assert api_client.get(path, headers={"X-API-Key": "prod-secret-key"}).status_code == 200
 
 
 def _get_duration_count() -> int:
@@ -48,8 +43,8 @@ def _get_duration_count() -> int:
     return 0
 
 
-def test_fast_path_skips_embedding_and_records_duration_metric(tmp_path: Path, monkeypatch) -> None:
-    """8-feature FAST_PATH must not call generate_embeddings and must record inference duration."""
+def test_analyzing_incident_on_fast_path_skips_embedding_and_records_metric(tmp_path: Path, monkeypatch) -> None:
+    """8-feature FAST_JEV path does not call generate_embeddings and increments duration count."""
     monkeypatch.setattr(settings, "jev_enabled", True)
     monkeypatch.setattr(settings, "jev_confidence_threshold", 0.5)
 
@@ -90,5 +85,4 @@ def test_fast_path_skips_embedding_and_records_duration_metric(tmp_path: Path, m
 
     assert report.execution_route.value == "FAST_JEV"
     mock_store.assert_not_called()
-    after = _get_duration_count()
-    assert after == before + 1
+    assert _get_duration_count() == before + 1

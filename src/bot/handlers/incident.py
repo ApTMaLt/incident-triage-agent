@@ -1,6 +1,7 @@
 """Incident processing router (/ask, /analyze, raw logs, JSON payloads, copy commands)."""
 
 import asyncio
+import contextlib
 import html
 import logging
 from collections import OrderedDict
@@ -238,10 +239,8 @@ async def handle_command_approval(callback: types.CallbackQuery):
         incident_bot_service.get_cached_commands(message_id) or [],
         dangerous_commands=[],
     )
-    try:
+    with contextlib.suppress(TelegramBadRequest, TelegramAPIError):
         await callback.message.edit_reply_markup(reply_markup=remaining_kb)
-    except (TelegramBadRequest, TelegramAPIError):
-        pass
     await callback.message.reply(
         f"{badge} (<code>{html.escape(operator_id)}</code>). Команды автоматически не выполняются.",
         parse_mode=ParseMode.HTML,

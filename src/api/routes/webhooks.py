@@ -1,19 +1,23 @@
 """Prometheus Alertmanager webhook ingestion route with TTL fingerprint deduplication."""
 
 import hashlib
-import html
 import json
-import logging
-import threading
 from typing import Annotated
 
-import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 
 from src.agent.orchestrator import AgentOrchestrator
 from src.api.dependencies import get_agent_orchestrator, get_state_store, verify_api_key
+from src.api.telegram_notifier import notify_telegram_alert as _notify_telegram_alert
+from src.api.webhook_worker import (
+    is_alert_queue_worker_active,
+    process_one_queued_alert,
+    set_alert_queue_worker_active,
+    triage_alert_sync,
+    wait_for_alert_queue_wakeup,
+    wake_alert_queue_worker,
+)
 from src.core.config import settings
-from src.core.exceptions import ModelBusyError, ModelInferenceError
 from src.core.metrics import metrics_registry
 from src.core.storage import SQLiteStateStore, state_store
 from src.schemas.webhook import (
@@ -23,8 +27,17 @@ from src.schemas.webhook import (
     AlertTriageOutcome,
 )
 
-logger = logging.getLogger(__name__)
+__all__ = [
+    "_notify_telegram_alert",
+    "alert_deduplicator",
+    "process_one_queued_alert",
+    "router",
+    "set_alert_queue_worker_active",
+    "wait_for_alert_queue_wakeup",
+]
+
 router = APIRouter(tags=["Incident Analysis"])
+
 
 class AlertDeduplicator:
     """Restart-safe TTL deduplicator backed by SQLiteStateStore."""
@@ -83,133 +96,6 @@ def _format_alert_as_log(alert: AlertmanagerAlert) -> tuple[str, str | None]:
     if description:
         lines.append(f"Description: {description}")
     return "\n".join(lines), service
-
-
-def _notify_telegram_alert(alertname: str, report) -> None:
-    """Best-effort Telegram push for completed async Alertmanager triage (no-op unless configured)."""
-    token = settings.telegram_bot_token.strip()
-    chat_ids = settings.parsed_allowed_chat_ids
-    if not token or not chat_ids:
-        return
-    text = (
-        f"<b>Alertmanager Triage:</b> {html.escape(alertname)}\n"
-        f"<b>Service:</b> <code>{html.escape(report.service_name)}</code> | "
-        f"<b>Route:</b> <code>{html.escape(report.execution_route.value)}</code>\n"
-        f"<b>Severity:</b> {html.escape(report.severity.value)}\n"
-        f"<b>Runbook:</b> <code>{html.escape(report.runbook_source)}</code>\n"
-        f"<b>Root Cause:</b> {html.escape(report.root_cause[:300])}"
-    )
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    for chat_id in sorted(chat_ids):
-        try:
-            resp = httpx.post(
-                url,
-                json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
-                timeout=5.0,
-            )
-            if resp.status_code >= 400:
-                logger.warning("Telegram alert push failed for chat_id=%s: HTTP %s", chat_id, resp.status_code)
-        except httpx.HTTPError as exc:
-            logger.warning("Telegram alert push error for chat_id=%s: %s", chat_id, exc.__class__.__name__)
-
-
-def _triage_alert_sync(
-    fingerprint: str,
-    alertname: str,
-    raw_log: str,
-    service_hint: str | None,
-    orchestrator: AgentOrchestrator,
-    store: SQLiteStateStore,
-) -> AlertTriageOutcome:
-    """Execute triage for a single firing alert, persist incident history, notify Telegram, and record metrics."""
-    try:
-        report = orchestrator.analyze_incident(raw_log=raw_log, service=service_hint)
-        try:
-            store.record_incident(report, source="webhook")
-        except OSError as storage_exc:
-            logger.warning("Failed to persist webhook incident history: %s", storage_exc)
-        _notify_telegram_alert(alertname, report)
-        metrics_registry.record_alertmanager_alert("analyzed")
-        return AlertTriageOutcome(
-            fingerprint=fingerprint,
-            alertname=alertname,
-            status="analyzed",
-            report=report,
-        )
-    except ModelBusyError:
-        metrics_registry.record_inference_error("busy_429")
-        metrics_registry.record_alertmanager_alert("error")
-        return AlertTriageOutcome(
-            fingerprint=fingerprint,
-            alertname=alertname,
-            status="busy",
-            message="LLM inference queue is busy; retry later.",
-        )
-    except (ModelInferenceError, RuntimeError, ValueError, KeyError) as exc:
-        logger.error("Alertmanager triage failed for %s (%s): %s", alertname, fingerprint, exc)
-        metrics_registry.record_alertmanager_alert("error")
-        return AlertTriageOutcome(
-            fingerprint=fingerprint,
-            alertname=alertname,
-            status="error",
-            message="Failed to triage alert.",
-        )
-
-
-def process_one_queued_alert(orchestrator: AgentOrchestrator, store: SQLiteStateStore) -> str:
-    """Claim and process one pending alert_queue item; return 'empty', 'done', 'busy', or 'failed'."""
-    job = store.claim_next_pending_alert()
-    if job is None:
-        return "empty"
-    outcome = _triage_alert_sync(
-        job["fingerprint"],
-        job["alertname"],
-        job["raw_log"],
-        job["service_hint"],
-        orchestrator,
-        store,
-    )
-    if outcome.status == "analyzed":
-        store.mark_alert_done(job["id"])
-        return "done"
-    if outcome.status == "busy":
-        store.requeue_alert_for_retry(job["id"], outcome.message or "busy")
-        return "busy"
-    store.mark_alert_failed(job["id"], outcome.message or outcome.status)
-    return "failed"
-
-
-_queue_wakeup_event = threading.Event()
-_worker_active_flag = threading.Event()
-
-
-def set_alert_queue_worker_active(active: bool) -> None:
-    """Track whether the single lifespan alert_queue_worker thread is running."""
-    if active:
-        _worker_active_flag.set()
-    else:
-        _worker_active_flag.clear()
-        _queue_wakeup_event.set()
-
-
-def wait_for_alert_queue_wakeup(timeout: float) -> None:
-    """Wait until a new alert is enqueued or timeout elapses, then clear the event."""
-    _queue_wakeup_event.wait(timeout)
-    _queue_wakeup_event.clear()
-
-
-def _drain_queued_alert(
-    job_id: int,
-    fingerprint: str,
-    alertname: str,
-    raw_log: str,
-    service_hint: str | None,
-    orchestrator: AgentOrchestrator,
-    store: SQLiteStateStore,
-) -> None:
-    """Backward-compatible helper delegating to the SQLite queue processor."""
-    del job_id, fingerprint, alertname, raw_log, service_hint
-    process_one_queued_alert(orchestrator, store)
 
 
 @router.get(
@@ -278,7 +164,7 @@ def ingest_alertmanager_webhook(
 
         raw_log, service_hint = _format_alert_as_log(alert)
         if sync:
-            outcome = _triage_alert_sync(fingerprint, alertname, raw_log, service_hint, orchestrator, store)
+            outcome = triage_alert_sync(fingerprint, alertname, raw_log, service_hint, orchestrator, store)
             if outcome.status == "analyzed":
                 analyzed_count += 1
             outcomes.append(outcome)
@@ -289,19 +175,10 @@ def ingest_alertmanager_webhook(
                 raw_log=raw_log,
                 service_hint=service_hint,
             )
-            if _worker_active_flag.is_set():
-                _queue_wakeup_event.set()
+            if is_alert_queue_worker_active():
+                wake_alert_queue_worker()
             else:
-                background_tasks.add_task(
-                    _drain_queued_alert,
-                    job_id,
-                    fingerprint,
-                    alertname,
-                    raw_log,
-                    service_hint,
-                    orchestrator,
-                    store,
-                )
+                background_tasks.add_task(process_one_queued_alert, orchestrator, store)
             outcomes.append(
                 AlertTriageOutcome(
                     fingerprint=fingerprint,

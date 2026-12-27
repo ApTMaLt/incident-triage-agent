@@ -72,8 +72,7 @@ class ReportFormatter:
 
         if report.agent_steps:
             lines.append("🧠 <b>Шаги и инструменты агента (ReAct):</b>")
-            for step in report.agent_steps:
-                lines.append(f"• <code>{html.escape(step)}</code>")
+            lines.extend(f"• <code>{html.escape(step)}</code>" for step in report.agent_steps)
             lines.append("")
 
         if report.evaluated_commands:
@@ -84,8 +83,7 @@ class ReportFormatter:
             lines.append("")
         elif report.dangerous_commands:
             lines.append("⚠️ <b>ВНИМАНИЕ: Обнаружены потенциально опасные команды! Проверьте перед запуском:</b>")
-            for cmd in report.dangerous_commands:
-                lines.append(f"• <code>{html.escape(cmd)}</code>")
+            lines.extend(f"• <code>{html.escape(cmd)}</code>" for cmd in report.dangerous_commands)
             lines.append("")
 
         if report.fix_commands:

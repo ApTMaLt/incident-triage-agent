@@ -149,3 +149,73 @@ def test_k8s_connector_selects_unready_container_for_multicontainer_pod() -> Non
     res = client.inspect_pod("prod", "api-0")
     assert res["status"] == "ok"
     assert seen_params[0]["container"] == "app"
+
+
+def test_lifespan_alert_queue_worker_drains_webhook_end_to_end(tmp_path: Path, monkeypatch) -> None:
+    """Active lifespan alert_queue_worker drains enqueued Alertmanager webhook jobs into incidents."""
+    import time
+
+    from src.api.dependencies import get_agent_orchestrator, get_state_store
+    from src.api.main import app
+    from src.schemas.incident import IncidentReport
+
+    store = SQLiteStateStore(db_path=tmp_path / "lifespan_queue.db")
+
+    class _StubOrchestrator:
+        ollama_client = None
+
+        def analyze_incident(self, raw_log: str, service: str = "") -> IncidentReport:
+            return IncidentReport(
+                service_name=service or "postgresql",
+                service_health="HEALTHY",
+                error_signature="FATAL: too many clients",
+                root_cause="Connection pool exhausted",
+                severity="CRITICAL",
+                remediation_steps=["Check pg_stat_activity"],
+                fix_commands=["systemctl status postgresql"],
+                runbook_source="postgresql_pool_exhaustion.md",
+            )
+
+    stub_orchestrator = _StubOrchestrator()
+    monkeypatch.setattr("src.api.main.get_shared_vector_store", lambda: None)
+    monkeypatch.setattr("src.api.main.get_state_store", lambda: store)
+    monkeypatch.setattr("src.api.main.get_agent_orchestrator", lambda: stub_orchestrator)
+    app.dependency_overrides[get_state_store] = lambda: store
+    app.dependency_overrides[get_agent_orchestrator] = lambda: stub_orchestrator
+    try:
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/v1/webhooks/alertmanager",
+                json={
+                    "status": "firing",
+                    "alerts": [
+                        {
+                            "status": "firing",
+                            "fingerprint": "lifespan-fp-1",
+                            "labels": {"alertname": "PGPoolFull", "service": "postgresql", "severity": "critical"},
+                            "annotations": {"summary": "FATAL: too many clients"},
+                        }
+                    ],
+                },
+            )
+            assert resp.status_code == 202
+
+            deadline = time.monotonic() + 5.0
+            done_count = 0
+            while time.monotonic() < deadline:
+                queue_resp = client.get("/api/v1/alerts/queue")
+                assert queue_resp.status_code == 200
+                if queue_resp.json().get("done", 0) >= 1:
+                    done_count = queue_resp.json()["done"]
+                    break
+                time.sleep(0.05)
+
+            assert done_count == 1
+            incidents_resp = client.get("/api/v1/incidents")
+            assert incidents_resp.status_code == 200
+            assert incidents_resp.json()["total"] == 1
+            assert incidents_resp.json()["items"][0]["service_name"] == "postgresql"
+    finally:
+        app.dependency_overrides.pop(get_state_store, None)
+        app.dependency_overrides.pop(get_agent_orchestrator, None)
+        store.close()

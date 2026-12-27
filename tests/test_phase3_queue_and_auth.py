@@ -1,47 +1,37 @@
-"""Tests for Phase 3: persistent SQLite alert_queue and fail-closed ALLOW_UNAUTHENTICATED auth."""
+"""Phase 3 behavior tests: persistent SQLite alert_queue and fail-closed auth."""
 
-from pathlib import Path
 from unittest.mock import MagicMock
 
-from fastapi.testclient import TestClient
+import pytest
 
-from src.api.dependencies import get_agent_orchestrator, get_state_store
+from src.api.dependencies import get_agent_orchestrator
 from src.api.main import app
 from src.core.config import settings
-from src.core.storage import SQLiteStateStore
 from src.schemas.incident import IncidentReport, SeverityLevel
 
 
-def test_sqlite_alert_queue_lifecycle_and_orphan_recovery(tmp_path: Path) -> None:
-    """alert_queue must persist pending rows, claim them, recover orphans, and report counts."""
-    store = SQLiteStateStore(db_path=tmp_path / "queue.db")
-    try:
-        job_id = store.enqueue_alert("fp-1", "HighCPU", "CPU 99%", "api")
-        assert job_id > 0
-        assert store.get_alert_queue_counts()["pending"] == 1
+def test_enqueueing_and_recovering_alert_transitions_through_queue_states(state_store) -> None:
+    """alert_queue transitions pending -> processing -> pending (orphan recovery) -> done."""
+    job_id = state_store.enqueue_alert("fp-1", "HighCPU", "CPU 99%", "api")
+    assert job_id > 0 and state_store.get_alert_queue_counts()["pending"] == 1
 
-        claimed = store.claim_next_pending_alert()
-        assert claimed is not None and claimed["id"] == job_id
-        assert store.get_alert_queue_counts()["processing"] == 1
+    claimed = state_store.claim_next_pending_alert()
+    assert claimed is not None and claimed["id"] == job_id
+    assert state_store.get_alert_queue_counts()["processing"] == 1
 
-        # Simulate restart recovery
-        recovered = store.reset_orphaned_alerts()
-        assert recovered == 1
-        assert store.get_alert_queue_counts()["pending"] == 1
+    assert state_store.reset_orphaned_alerts() == 1
+    assert state_store.get_alert_queue_counts()["pending"] == 1
 
-        reclaimed = store.claim_next_pending_alert()
-        assert reclaimed is not None
-        store.mark_alert_done(reclaimed["id"])
-        assert store.get_alert_queue_counts()["done"] == 1
-    finally:
-        store.close()
+    reclaimed = state_store.claim_next_pending_alert()
+    assert reclaimed is not None
+    state_store.mark_alert_done(reclaimed["id"])
+    assert state_store.get_alert_queue_counts()["done"] == 1
 
 
-def test_async_webhook_persists_queue_and_status_endpoint(tmp_path: Path, monkeypatch) -> None:
-    """Async Alertmanager webhook persists job in alert_queue and GET /api/v1/alerts/queue reports done."""
+def test_posting_alertmanager_webhook_returns_202_and_persists_done_job(api_client, state_store, monkeypatch) -> None:
+    """Async Alertmanager webhook returns 202 and records completed job in alert_queue."""
     monkeypatch.setattr(settings, "api_key", "")
     monkeypatch.setattr(settings, "allow_unauthenticated", True)
-    store = SQLiteStateStore(db_path=tmp_path / "hook_queue.db")
     fake_orch = MagicMock()
     fake_orch.analyze_incident.return_value = IncidentReport(
         service_name="nginx",
@@ -53,11 +43,9 @@ def test_async_webhook_persists_queue_and_status_endpoint(tmp_path: Path, monkey
         runbook_source="nginx_502_bad_gateway.md",
         runbook_relevant=True,
     )
-    app.dependency_overrides[get_state_store] = lambda: store
     app.dependency_overrides[get_agent_orchestrator] = lambda: fake_orch
     try:
-        client = TestClient(app)
-        resp = client.post(
+        resp = api_client.post(
             "/api/v1/webhooks/alertmanager",
             json={
                 "alerts": [
@@ -71,21 +59,16 @@ def test_async_webhook_persists_queue_and_status_endpoint(tmp_path: Path, monkey
             },
         )
         assert resp.status_code == 202
-        counts = client.get("/api/v1/alerts/queue")
-        assert counts.status_code == 200
-        assert counts.json()["done"] == 1
+        assert resp.json()["outcomes"][0]["status"] == "queued"
+        assert api_client.get("/api/v1/alerts/queue").json()["done"] == 1
+        assert state_store.list_incidents(limit=5)[0]["service_name"] == "nginx"
     finally:
-        app.dependency_overrides.pop(get_state_store, None)
         app.dependency_overrides.pop(get_agent_orchestrator, None)
-        store.close()
 
 
-def test_allow_unauthenticated_false_fails_closed_503(monkeypatch) -> None:
-    """When API_KEY is empty and ALLOW_UNAUTHENTICATED=false, protected routes must return HTTP 503."""
+@pytest.mark.parametrize("path", ["/api/v1/incidents", "/api/v1/alerts/queue"])
+def test_calling_protected_route_without_key_when_fail_closed_returns_503(api_client, monkeypatch, path: str) -> None:
+    """When API_KEY is empty and ALLOW_UNAUTHENTICATED=false, protected routes return HTTP 503."""
     monkeypatch.setattr(settings, "api_key", "")
     monkeypatch.setattr(settings, "allow_unauthenticated", False)
-    client = TestClient(app)
-    resp = client.get("/api/v1/incidents")
-    assert resp.status_code == 503
-    resp_q = client.get("/api/v1/alerts/queue")
-    assert resp_q.status_code == 503
+    assert api_client.get(path).status_code == 503

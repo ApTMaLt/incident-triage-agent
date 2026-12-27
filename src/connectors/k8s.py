@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 
+from src.connectors.base import BaseHttpConnector
 from src.core.config import settings
 from src.core.sanitizer import sanitize_log
 
@@ -17,8 +18,12 @@ _NAMESPACE_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
 _POD_NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")
 
 
-class K8sReadOnlyClient:
+class K8sReadOnlyClient(BaseHttpConnector):
     """Thin httpx read-only client calling GET endpoints on the Kubernetes API."""
+
+    connector_name = "kubernetes"
+    url_setting = "k8s_api_url"
+    token_setting = "k8s_bearer_token"
 
     def __init__(
         self,
@@ -28,20 +33,19 @@ class K8sReadOnlyClient:
         timeout: float | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        self._api_url = api_url
-        self._bearer_token = bearer_token
+        super().__init__(base_url=api_url, token=bearer_token, timeout=timeout, transport=transport)
         self._ca_cert = ca_cert
-        self._timeout = timeout
-        self._transport = transport
 
-    def _effective_config(self) -> tuple[str, str, bool | str]:
-        api_url = (self._api_url if self._api_url is not None else settings.k8s_api_url).strip().rstrip("/")
-        token = (self._bearer_token if self._bearer_token is not None else settings.k8s_bearer_token).strip()
+    def _effective_config(self) -> tuple[str, dict[str, str], bool | str]:
+        api_url = self._effective_url()
+        headers = self._effective_headers()
+        if not headers and _IN_CLUSTER_TOKEN_PATH.exists():
+            in_cluster_token = _IN_CLUSTER_TOKEN_PATH.read_text(encoding="utf-8").strip()
+            if in_cluster_token:
+                headers = {"Authorization": f"Bearer {in_cluster_token}"}
         ca_cert = (self._ca_cert if self._ca_cert is not None else settings.k8s_ca_cert).strip()
-        if not token and _IN_CLUSTER_TOKEN_PATH.exists():
-            token = _IN_CLUSTER_TOKEN_PATH.read_text(encoding="utf-8").strip()
         verify: bool | str = ca_cert if ca_cert else (str(_IN_CLUSTER_CA_PATH) if _IN_CLUSTER_CA_PATH.exists() else True)
-        return api_url, token, verify
+        return api_url, headers, verify
 
     def inspect_pod(
         self,
@@ -59,15 +63,14 @@ class K8sReadOnlyClient:
         ):
             return {
                 "status": "error",
-                "connector": "kubernetes",
+                "connector": self.connector_name,
                 "error": "InvalidIdentifier",
             }
 
-        api_url, token, verify = self._effective_config()
+        api_url, headers, verify = self._effective_config()
         if not api_url:
-            return {"status": "not_configured", "connector": "kubernetes"}
+            return {"status": "not_configured", "connector": self.connector_name}
 
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
         timeout = self._timeout if self._timeout is not None else settings.connector_timeout_seconds
         bounded_tail = max(1, min(int(tail_lines), _MAX_LOG_LINES))
 

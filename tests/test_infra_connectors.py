@@ -1,117 +1,92 @@
-"""Hermetic unit tests for Prometheus, Loki, Kubernetes read-only connectors and MCP wiring."""
+"""Behavior tests for Prometheus, Loki, and Kubernetes read-only connectors and MCP exposure."""
 
 import httpx
+import pytest
 
 from src.connectors import K8sReadOnlyClient, LokiClient, PrometheusClient
 from src.core.config import settings
 from src.mcp_server import IncidentMCPServer
 
 
-def test_connectors_return_not_configured_when_unset(monkeypatch) -> None:
-    """All connectors must return honest status='not_configured' when URLs are empty."""
-    monkeypatch.setattr(settings, "prometheus_url", "")
-    monkeypatch.setattr(settings, "loki_url", "")
-    monkeypatch.setattr(settings, "k8s_api_url", "")
+@pytest.mark.parametrize(
+    ("setting_name", "factory", "call_args", "expected_connector"),
+    [
+        ("prometheus_url", PrometheusClient, ("up",), "prometheus"),
+        ("loki_url", LokiClient, ('{app="api"}',), "loki"),
+        ("k8s_api_url", K8sReadOnlyClient, ("default", "api-0"), "kubernetes"),
+    ],
+)
+def test_calling_unconfigured_connector_returns_not_configured(
+    monkeypatch,
+    setting_name: str,
+    factory,
+    call_args: tuple[str, ...],
+    expected_connector: str,
+) -> None:
+    """When connector URL is empty, it honestly reports status='not_configured'."""
+    monkeypatch.setattr(settings, setting_name, "")
+    client = factory()
+    if expected_connector == "prometheus":
+        result = client.query(*call_args)
+    elif expected_connector == "loki":
+        result = client.query_range(*call_args)
+    else:
+        result = client.inspect_pod(*call_args)
+    assert result == {"status": "not_configured", "connector": expected_connector}
 
-    assert PrometheusClient().query("up") == {"status": "not_configured", "connector": "prometheus"}
-    assert LokiClient().query_range('{app="api"}') == {"status": "not_configured", "connector": "loki"}
-    assert K8sReadOnlyClient().inspect_pod("default", "api-0") == {
-        "status": "not_configured",
-        "connector": "kubernetes",
-    }
 
-
-def test_prometheus_connector_parses_result() -> None:
-    """PrometheusClient.query parses instant vector series over MockTransport."""
-
-    def _handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+def test_querying_prometheus_parses_instant_vector_series() -> None:
+    """PrometheusClient returns parsed metric series on successful response."""
+    transport = httpx.MockTransport(
+        lambda _req: httpx.Response(
             200,
             json={"status": "success", "data": {"result": [{"metric": {"job": "api"}, "value": [1, "1"]}]}},
         )
-
-    client = PrometheusClient(base_url="http://prom:9090", transport=httpx.MockTransport(_handler))
-    res = client.query("up")
-    assert res["status"] == "ok"
-    assert res["result_count"] == 1
+    )
+    res = PrometheusClient(base_url="http://prom:9090", transport=transport).query("up")
+    assert res["status"] == "ok" and res["result_count"] == 1
     assert res["series"][0]["metric"]["job"] == "api"
 
 
-def test_loki_connector_redacts_secrets() -> None:
-    """LokiClient.query_range must redact secrets from returned log lines."""
-
-    def _handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+def test_querying_loki_redacts_secrets_in_returned_logs() -> None:
+    """LokiClient masks bearer tokens before returning log lines."""
+    transport = httpx.MockTransport(
+        lambda _req: httpx.Response(
             200,
-            json={
-                "data": {
-                    "result": [
-                        {
-                            "stream": {"app": "nginx"},
-                            "values": [["1700000000", "ERROR Authorization: Bearer secret123 upstream 502"]],
-                        }
-                    ]
-                }
-            },
+            json={"data": {"result": [{"stream": {"app": "nginx"}, "values": [["1700000000", "ERROR Authorization: Bearer secret123"]]}]}},
         )
-
-    client = LokiClient(base_url="http://loki:3100", transport=httpx.MockTransport(_handler))
-    res = client.query_range('{app="nginx"}')
-    assert res["status"] == "ok"
-    assert res["count"] == 1
-    assert "secret123" not in res["logs"][0]["line"]
-    assert "[REDACTED]" in res["logs"][0]["line"]
+    )
+    res = LokiClient(base_url="http://loki:3100", transport=transport).query_range('{app="nginx"}')
+    assert res["status"] == "ok" and res["count"] == 1
+    assert "secret123" not in res["logs"][0]["line"] and "[REDACTED]" in res["logs"][0]["line"]
 
 
-def test_k8s_connector_inspects_pod_and_redacts_logs() -> None:
-    """K8sReadOnlyClient parses pod status, events, and sanitizes tail logs."""
+def test_inspecting_k8s_pod_returns_status_events_and_redacted_logs() -> None:
+    """K8sReadOnlyClient extracts pod phase, waiting reason, events, and sanitized tail logs."""
 
     def _handler(request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        if path.endswith("/log"):
+        if request.url.path.endswith("/log"):
             return httpx.Response(200, text="ERROR token=k8sSecret999 CrashLoopBackOff")
-        if path.endswith("/events"):
+        if request.url.path.endswith("/events"):
             return httpx.Response(200, json={"items": [{"type": "Warning", "reason": "BackOff", "message": "Back-off"}]})
         return httpx.Response(
             200,
-            json={
-                "status": {
-                    "phase": "Running",
-                    "containerStatuses": [
-                        {"name": "app", "ready": False, "restartCount": 5, "state": {"waiting": {"reason": "CrashLoopBackOff"}}}
-                    ],
-                }
-            },
+            json={"status": {"phase": "Running", "containerStatuses": [{"name": "app", "ready": False, "restartCount": 5, "state": {"waiting": {"reason": "CrashLoopBackOff"}}}]}},
         )
 
-    client = K8sReadOnlyClient(
-        api_url="https://k8s.local:6443",
-        bearer_token="dummy",
-        transport=httpx.MockTransport(_handler),
-    )
-    res = client.inspect_pod("prod", "api-0")
-    assert res["status"] == "ok"
-    assert res["phase"] == "Running"
+    res = K8sReadOnlyClient(api_url="https://k8s.local:6443", bearer_token="dummy", transport=httpx.MockTransport(_handler)).inspect_pod("prod", "api-0")
+    assert res["status"] == "ok" and res["phase"] == "Running"
     assert res["containers"][0]["waiting_reason"] == "CrashLoopBackOff"
     assert res["events"][0]["reason"] == "BackOff"
-    assert "k8sSecret999" not in res["logs_tail"]
-    assert "[REDACTED]" in res["logs_tail"]
+    assert "k8sSecret999" not in res["logs_tail"] and "[REDACTED]" in res["logs_tail"]
 
 
-def test_mcp_exposes_connector_tools(monkeypatch) -> None:
-    """MCP server tools/list and tools/call must expose the three read-only connectors."""
+def test_calling_mcp_connector_tool_exposes_tool_and_reports_not_configured(monkeypatch) -> None:
+    """MCP lists all three read-only connector tools and executes query_prometheus."""
     monkeypatch.setattr(settings, "prometheus_url", "")
     server = IncidentMCPServer()
-    listed = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    names = {tool["name"] for tool in listed["result"]["tools"]}
+    names = {tool["name"] for tool in server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]}
     assert {"query_prometheus", "query_loki_logs", "k8s_inspect_pod"}.issubset(names)
 
-    called = server.handle_request(
-        {
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {"name": "query_prometheus", "arguments": {"promql": "up"}},
-        }
-    )
+    called = server.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "query_prometheus", "arguments": {"promql": "up"}}})
     assert "not_configured" in called["result"]["content"][0]["text"]

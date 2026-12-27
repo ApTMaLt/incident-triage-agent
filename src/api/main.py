@@ -50,7 +50,7 @@ TAGS_METADATA = [
 
 
 @asynccontextmanager
-async def lifespan(application: FastAPI):
+async def lifespan(_application: FastAPI):
     """Warm up singletons, recover orphaned alert_queue rows, start worker, and clean up on shutdown."""
     logger.info("Initializing SRE Agent Orchestrator and Vector Store...")
     get_shared_vector_store()

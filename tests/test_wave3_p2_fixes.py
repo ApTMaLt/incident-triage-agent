@@ -2,26 +2,45 @@
 
 import json
 import os
+import socket
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 from scripts.eval_e2e import select_cases
 from scripts.run_jev_ablation import load_feedback_records
 from src.agent.tools.network import NetworkDiagnostics
+from src.core.config import settings
 from src.mining.process_miner import ProcessMiner
 
 
-def test_p2_10_network_diagnostics_uses_create_connection() -> None:
-    """NetworkDiagnostics must use socket.create_connection for dual-stack IPv4/IPv6 support."""
-    diag = NetworkDiagnostics(timeout=1.5)
-    fake_sock = MagicMock()
-    fake_sock.__enter__.return_value = fake_sock
-    fake_sock.__exit__.return_value = False
-    with patch("src.agent.tools.network.socket.create_connection", return_value=fake_sock) as mock_conn:
-        res = diag.check_health("postgresql")
-    assert res["status"] == "HEALTHY"
-    mock_conn.assert_called()
-    assert mock_conn.call_args.kwargs.get("timeout") == 1.5
+def test_network_diagnostics_probes_real_loopback_tcp_ports(monkeypatch) -> None:
+    """NetworkDiagnostics reports HEALTHY for a listening loopback port and UNKNOWN when closed."""
+    monkeypatch.setattr(settings, "demo_mode", False)
+
+    class _LoopbackRegistry:
+        def __init__(self, port: int) -> None:
+            self.port = port
+
+        def get_service_host(self, _service: str) -> str:
+            return "127.0.0.1"
+
+        def get_service_ports(self, _service: str) -> list[int]:
+            return [self.port]
+
+        def get_service_diagnostics(self, _service: str) -> None:
+            return None
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        open_port = listener.getsockname()[1]
+        diag = NetworkDiagnostics(registry=_LoopbackRegistry(open_port), timeout=0.5)
+        open_result = diag.check_health("test_loopback")
+
+    assert open_result["status"] == "HEALTHY"
+    assert open_result["port"] == open_port
+
+    closed_result = diag.check_health("test_loopback")
+    assert closed_result["status"] == "UNKNOWN"
 
 
 def test_p2_9_process_miner_caches_by_mtime_ns(tmp_path: Path) -> None:

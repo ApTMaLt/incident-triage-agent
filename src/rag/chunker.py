@@ -49,8 +49,7 @@ class RunbookChunker:
                     pieces.append(current)
                     current = ""
                 step = max(100, available - self.overlap_chars)
-                for start in range(0, len(block), step):
-                    pieces.append(block[start : start + available])
+                pieces.extend(block[start : start + available] for start in range(0, len(block), step))
                 continue
 
             candidate = f"{current}\n\n{block}" if current else block
@@ -60,10 +59,7 @@ class RunbookChunker:
                 if current:
                     pieces.append(current)
                 tail = current[-self.overlap_chars :].strip() if self.overlap_chars > 0 and current else ""
-                if tail and len(tail) + len(block) + 2 <= available:
-                    current = f"{tail}\n\n{block}"
-                else:
-                    current = block
+                current = f"{tail}\n\n{block}" if tail and len(tail) + len(block) + 2 <= available else block
 
         if current:
             pieces.append(current)
