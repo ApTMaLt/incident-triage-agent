@@ -61,6 +61,9 @@ async def lifespan(_application: FastAPI):
     recovered = store.reset_orphaned_alerts()
     if recovered:
         logger.info("Recovered %d orphaned alert_queue rows back to pending.", recovered)
+    pruned = store.prune_old_records(max_rows=5000)
+    if any(pruned.values()):
+        logger.info("Pruned old SQLite state rows on startup: %s", pruned)
 
     stop_event = threading.Event()
 

@@ -64,10 +64,11 @@ def test_sanitizing_log_with_secret_redacts_value_and_keeps_signature(raw_text: 
     assert "PSQLException:" in sanitized
 
 
-def test_sanitizing_log_keeps_benign_pass_substrings_intact() -> None:
-    """Words like bypass=true and compass=north must not be falsely redacted."""
+def test_sanitizing_log_keeps_benign_pass_substrings_and_key_names() -> None:
+    """Words like bypass=true stay intact while auth_token= retains its parameter name."""
     raw = "bypass=true compass=north status=ok"
     assert LogSanitizer().sanitize(raw) == raw
+    assert LogSanitizer().sanitize("auth_token=superSecret") == "auth_token=[REDACTED]"
 
 
 def test_finalizing_report_with_destructive_commands_flags_them_in_guardrail() -> None:

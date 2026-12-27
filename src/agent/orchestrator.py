@@ -29,7 +29,7 @@ from src.agent.tools import (
     parse_log_stacktrace,
     search_knowledge_base,
 )
-from src.agent.tools.log_parser import extract_high_signal_query, has_failure_signal
+from src.agent.tools.log_parser import extract_high_signal_query, is_healthy_telemetry_only
 from src.connectors import k8s_inspect_pod, query_loki_logs, query_prometheus
 from src.core.config import settings
 from src.core.exceptions import ModelBusyError, ModelInferenceError
@@ -240,26 +240,24 @@ class AgentOrchestrator:
         sanitized_log = sanitize_log(raw_log)
         resolved_service = detect_target_service(sanitized_log, service)
 
-        # Deterministic non-incident gate (no magic threshold): skip LLM on logs with zero failure signals.
-        if settings.agent_mode == "single_turn" and not has_failure_signal(sanitized_log):
-            # Only apply when log looks like multi-line telemetry / HTTP access logs with 200 OK noise.
-            if "200 OK" in sanitized_log or "status=200" in sanitized_log:
-                duration = time.perf_counter() - started_at
-                metrics_registry.record_inference_duration(duration, route="FAST_NO_INCIDENT")
-                return IncidentReport(
-                    service_name=resolved_service or "none",
-                    error_signature="No error or 4xx/5xx failure signal detected",
-                    root_cause="All observed log/HTTP lines appear healthy (no failure signals detected).",
-                    severity="LOW",
-                    remediation_steps=["No action needed; system appears within SLO."],
-                    fix_commands=[],
-                    runbook_source="Не найден в базе знаний (эвристический анализ)",
-                    runbook_relevant=False,
-                    execution_route=ExecutionRoute.SLOW_REACT_PM,
-                    jev_confidence=0.0,
-                    processing_time_sec=round(duration, 4),
-                    agent_steps=["Deterministic gate: healthy telemetry (no ERROR/FATAL/4xx/5xx signal)"],
-                )
+        # Strict non-incident gate: skip LLM only when EVERY line is verified healthy 200/INFO/cache-miss telemetry.
+        if settings.agent_mode == "single_turn" and is_healthy_telemetry_only(sanitized_log):
+            duration = time.perf_counter() - started_at
+            metrics_registry.record_inference_duration(duration, route="FAST_NO_INCIDENT")
+            return IncidentReport(
+                service_name=resolved_service or "none",
+                error_signature="No error or 4xx/5xx failure signal detected",
+                root_cause="All observed log/HTTP lines appear healthy (no failure signals detected).",
+                severity="LOW",
+                remediation_steps=["No action needed; system appears within SLO."],
+                fix_commands=[],
+                runbook_source="Не найден в базе знаний (эвристический анализ)",
+                runbook_relevant=False,
+                execution_route=ExecutionRoute.FAST_NO_INCIDENT,
+                jev_confidence=0.0,
+                processing_time_sec=round(duration, 4),
+                agent_steps=["Deterministic gate: all lines are healthy telemetry (no failure signal)"],
+            )
 
         fast_report, jev_confidence, initial_matches = self._try_fast_path(
             sanitized_log, resolved_service, started_at
@@ -292,11 +290,14 @@ class AgentOrchestrator:
                     str(top.get("runbook_content", "")),
                     remediation_content=str(top.get("remediation_content", "")),
                 )
-                prefetched_block = (
-                    f"\n\nPre-fetched runbook candidate from raw log ({matched_runbook}):\n{truncated}\n"
-                    "Evaluate whether it matches the incident. Only call search_knowledge_base if you need "
-                    "a different runbook, and keep exact service name and error signature tokens."
-                )
+                if settings.agent_mode == "react":
+                    guidance = (
+                        "Evaluate whether it matches the incident. Only call search_knowledge_base if you need "
+                        "a different runbook, and keep exact service name and error signature tokens."
+                    )
+                else:
+                    guidance = "Evaluate whether this candidate matches the incident based on the evidence below."
+                prefetched_block = f"\n\nPre-fetched runbook candidate from raw log ({matched_runbook}):\n{truncated}\n{guidance}"
                 if len(messages) > 1 and messages[1].get("role") == "user":
                     messages[1]["content"] = f"{messages[1]['content']}{prefetched_block}"
                 else:
@@ -321,7 +322,7 @@ class AgentOrchestrator:
                 with log_stage_duration(logger, "deterministic_gather"):
                     retrieval_query = extract_high_signal_query(sanitized_log)
                     parsed = parse_log_stacktrace(retrieval_query)
-                    if not initial_matches:
+                    if matched_runbook is None:
                         search_res = search_knowledge_base(
                             query=retrieval_query,
                             n_results=2,

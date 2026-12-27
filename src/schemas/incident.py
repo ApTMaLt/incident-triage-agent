@@ -27,6 +27,7 @@ class ExecutionRoute(str, Enum):
     """Execution path selected by the SRE-Jev cascade orchestrator."""
 
     FAST_JEV = "FAST_JEV"
+    FAST_NO_INCIDENT = "FAST_NO_INCIDENT"
     SLOW_REACT_PM = "SLOW_REACT_PM"
     FALLBACK = "FALLBACK"
 

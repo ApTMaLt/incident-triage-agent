@@ -15,10 +15,10 @@ class LogSanitizer:
         (re.compile(r"(?i)([a-z][a-z0-9+.-]*://[^:/\s]*:)[^@/\s]+(@)"), r"\1[REDACTED]\2"),
         (
             re.compile(
-                r"(?i)\b(?:(?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|token)|(?:[a-z0-9]+[_-])+pass)"
+                r"(?i)\b((?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|token)|(?:[a-z0-9]+[_-])+pass)"
                 r"(\s*[:=]\s*['\"]?)([^'\"\s,;]+)"
             ),
-            r"[REDACTED_KV]\1[REDACTED]",
+            r"\1\2[REDACTED]",
         ),
         (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\b"), "[REDACTED]"),
         (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),

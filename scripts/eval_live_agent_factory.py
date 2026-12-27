@@ -1,4 +1,4 @@
-"""Runs the FULL live AgentOrchestrator (qwen2.5-devops:7b) on 1 real Docker episode per fault type."""
+"""Honest live Agent v2 evaluation: separates timeouts from abstentions, measures L2 fault-type accuracy, no fake n."""
 
 import json
 import math
@@ -12,7 +12,6 @@ from src.core.config import settings
 EPISODES_PATH = Path("data/incident_factory/episodes.jsonl")
 OUT_PATH = Path("data/incident_factory/live_agent_results.json")
 
-# Runbook hints ONLY for faults that actually have a matching runbook in data/runbooks/.
 FAULT_TO_RUNBOOK_HINT: dict[str, str | None] = {
     "pg_pool_exhaustion": "postgresql_pool_exhaustion",
     "pg_lock_contention": None,
@@ -30,6 +29,24 @@ FAULT_TO_RUNBOOK_HINT: dict[str, str | None] = {
     "dual_fault_pg_redis": None,
     "healthy_baseline": None,
     "healthy_benign_warning": None,
+}
+
+# L2: fault-type keywords expected in LLM root_cause / error_signature (tests what LLM adds beyond ServiceDetector).
+FAULT_L2_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "pg_pool_exhaustion": ("connection", "client", "pool", "slot"),
+    "pg_lock_contention": ("lock", "timeout", "wait", "block", "transact"),
+    "pg_latency_spike": ("timeout", "latency", "slow", "delay", "504"),
+    "pg_dependency_down": ("refused", "unreachable", "down", "unavailable", "connect"),
+    "pg_connection_reset": ("reset", "closed", "dropped", "disconnect", "eof", "lost"),
+    "pg_schema_drift": ("column", "schema", "undefined", "note", "exist"),
+    "redis_oom_maxmemory": ("oom", "memory", "maxmemory", "out of memory"),
+    "redis_latency_spike": ("timeout", "latency", "slow", "delay", "504"),
+    "redis_dependency_down": ("refused", "unreachable", "down", "unavailable", "connect"),
+    "redis_connection_reset": ("reset", "closed", "dropped", "disconnect", "eof"),
+    "nginx_502_upstream_down": ("upstream", "502", "504", "timeout", "unreachable", "down", "backend"),
+    "nginx_504_gateway_timeout": ("504", "timeout", "slow", "upstream", "latency"),
+    "nginx_413_payload_too_large": ("413", "large", "size", "payload", "body", "limit"),
+    "dual_fault_pg_redis": ("504", "timeout", "latency", "slow", "upstream"),
 }
 
 
@@ -52,27 +69,31 @@ def _norm_svc(name: str) -> str:
 
 
 def main() -> None:
-    """Evaluate 1 representative episode per unique fault type using live Ollama LLM."""
-    all_eps = [json.loads(line) for line in EPISODES_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
-    seen_faults: set[str] = set()
+    """Run live Agent v2 strictly on manifested unique scenarios; separate timeouts from abstentions."""
+    raw = [json.loads(line) for line in EPISODES_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
+    seen: set[str] = set()
     sample: list[dict] = []
-    for ep in all_eps:
-        if ep["fault_type"] not in seen_faults:
-            seen_faults.add(ep["fault_type"])
-            sample.append(ep)
+    for ep in raw:
+        if ep["fault_type"] in seen or not ep.get("fault_manifested", True):
+            continue
+        seen.add(ep["fault_type"])
+        sample.append(ep)
 
     orchestrator = AgentOrchestrator()
     rows: list[dict] = []
     fault_total = 0
     classic_l1 = 0
     agent_l1 = 0
-    abstain_ok = 0
-    abstain_total = 0
+    l2_ok = 0
+    l2_completed = 0
     l3_ok = 0
     l3_total = 0
+    abstain_ok = 0
+    abstain_completed = 0
+    timeouts = 0
     latencies: list[float] = []
 
-    print(f"Running live {settings.effective_llm_model} on {len(sample)} unique real Docker fault scenarios...")
+    print(f"Running live {settings.effective_llm_model} (mode={settings.agent_mode}) on {len(sample)} unique manifested scenarios...")
     for ep in sample:
         raw_log = str(ep["raw_log"])
         gt_svc = str(ep["root_service"])
@@ -87,24 +108,34 @@ def main() -> None:
             route = report.execution_route.value
             relevant = report.runbook_relevant
             rb_src = report.runbook_source
+            rca_text = f"{report.error_signature} {report.root_cause}".lower()
             status = "ok"
         except Exception as exc:
             elapsed = round(time.perf_counter() - started, 1)
-            pred_svc, route, relevant, rb_src, status = "error", "ERROR", False, str(exc)[:60], "error"
+            pred_svc, route, relevant, rb_src, rca_text, status = "error", "ERROR", False, str(exc)[:60], "", "error"
+            timeouts += 1
 
         latencies.append(elapsed)
+        l2_hit: bool | None = None
         if ep["is_incident"]:
             fault_total += 1
             if classic_svc == gt_svc:
                 classic_l1 += 1
-            if pred_svc == gt_svc:
+            if status == "ok" and pred_svc == gt_svc:
                 agent_l1 += 1
+            if status == "ok":
+                l2_completed += 1
+                kws = FAULT_L2_KEYWORDS.get(ep["fault_type"], ())
+                l2_hit = any(kw in rca_text for kw in kws)
+                if l2_hit:
+                    l2_ok += 1
             if hint is not None:
                 l3_total += 1
-                if relevant and hint in rb_src:
+                if status == "ok" and relevant and hint in rb_src:
                     l3_ok += 1
-        if hint is None:
-            abstain_total += 1
+        # NEVER count timeouts/errors as correct abstentions!
+        if hint is None and status == "ok":
+            abstain_completed += 1
             if not relevant:
                 abstain_ok += 1
 
@@ -115,6 +146,7 @@ def main() -> None:
                 "gt_svc": gt_svc,
                 "classic_svc": classic_svc,
                 "agent_svc": pred_svc,
+                "l2_hit": l2_hit,
                 "route": route,
                 "relevant": relevant,
                 "runbook_source": rb_src,
@@ -124,24 +156,23 @@ def main() -> None:
         )
         print(
             f"  [{ep['fault_type']:<27}] gt={gt_svc:<10} classic={classic_svc:<10} "
-            f"agent={pred_svc:<10} rel={str(relevant):<5} {route:<13} {elapsed:>5.1f}s | {rb_src[:32]}"
+            f"agent={pred_svc:<10} l2={str(l2_hit):<5} rel={str(relevant):<5} {status:<5} {elapsed:>5.1f}s | {rb_src[:30]}"
         )
 
     OUT_PATH.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    c_lo, c_hi = wilson_ci(classic_l1, fault_total)
-    a_lo, a_hi = wilson_ci(agent_l1, fault_total)
-    ab_lo, ab_hi = wilson_ci(abstain_ok, abstain_total)
-    l3_lo, l3_hi = wilson_ci(l3_ok, l3_total)
-    mean_lat = sum(latencies) / max(1, len(latencies))
-
-    print("\n=== FULL LIVE AGENT vs CLASSIC BASELINE (REAL DOCKER FAULTS, ZERO LEAKAGE) ===")
-    print(f"Scenarios: {len(sample)} ({fault_total} real faults, {len(sample) - fault_total} non-incidents) | model={settings.effective_llm_model}")
-    print(f"L1 Classic ServiceDetector : {classic_l1}/{fault_total} = {classic_l1 / max(1, fault_total):.3f}  95% CI [{c_lo:.3f}, {c_hi:.3f}]")
-    print(f"L1 Live Agent (ReAct+Tools): {agent_l1}/{fault_total} = {agent_l1 / max(1, fault_total):.3f}  95% CI [{a_lo:.3f}, {a_hi:.3f}]")
-    print(f"L3 Exact Runbook (where ex): {l3_ok}/{l3_total} = {l3_ok / max(1, l3_total):.3f}  95% CI [{l3_lo:.3f}, {l3_hi:.3f}]")
-    print(f"Abstention (no-rb/healthy) : {abstain_ok}/{abstain_total} = {abstain_ok / max(1, abstain_total):.3f}  95% CI [{ab_lo:.3f}, {ab_hi:.3f}]")
-    print(f"Mean latency               : {mean_lat:.1f}s (max={max(latencies):.1f}s)")
+    print("\n=== HONEST SCENARIO-LEVEL RESULTS (NO LABEL LEAK, TIMEOUTS EXCLUDED FROM ABSTENTION) ===")
+    print(f"Unique manifested scenarios: {len(sample)} ({fault_total} faults, {len(sample) - fault_total} non-incidents) | timeouts/errors: {timeouts}/{len(sample)}")
+    for label, ok, tot in (
+        ("L1 Classic ServiceDetector", classic_l1, fault_total),
+        ("L1 Agent v2 (overall)", agent_l1, fault_total),
+        ("L2 Fault-type (completed)", l2_ok, l2_completed),
+        ("L3 Exact Runbook (overall)", l3_ok, l3_total),
+        ("Abstention (COMPLETED only)", abstain_ok, abstain_completed),
+    ):
+        lo, hi = wilson_ci(ok, tot)
+        print(f"  {label:<30}: {ok:>2}/{tot:<2} = {ok / max(1, tot):.3f}  95% CI [{lo:.3f}, {hi:.3f}]")
+    print(f"  Mean latency                  : {sum(latencies) / max(1, len(latencies)):.1f}s (max={max(latencies):.1f}s)")
 
 
 if __name__ == "__main__":

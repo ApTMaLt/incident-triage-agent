@@ -151,3 +151,23 @@ def test_error_line_extractor_and_service_aware_rerank():
     retriever = RunbookRetriever(store=fake_store, cosine_threshold=None, rrf_k=60)
     res = retriever.retrieve("FATAL too many clients", n_results=2, preferred_service="postgresql")
     assert res["matches"][0]["source_file"] == "postgresql_pool_exhaustion.md"
+
+
+def test_non_incident_gate_keeps_ru_errors_and_metrics_scrape_failures():
+    """Mixed 200 OK + Russian failure or ERROR on GET /metrics must NOT be classified as healthy."""
+    from src.agent.tools.log_parser import extract_high_signal_query, is_healthy_telemetry_only
+
+    ru_incident = "GET /health 200 OK\nБаза данных зависла, закончились подключения"
+    assert is_healthy_telemetry_only(ru_incident) is False
+    assert "База данных зависла" in extract_high_signal_query(ru_incident)
+
+    scrape_err = "GET /health 200 OK\nERROR: scrape GET /metrics failed: context deadline exceeded"
+    assert is_healthy_telemetry_only(scrape_err) is False
+    assert "scrape GET /metrics failed" in extract_high_signal_query(scrape_err)
+
+    healthy_only = (
+        'HTTP 200 (18.2 ms): {"ok":true}\n'
+        'INFO: 172.18.0.6 - "GET /orders HTTP/1.0" 200 OK\n'
+        "2026-12-27 WARNING factory-app cache miss for key=miss:r1 (fallback to origin)\n"
+    )
+    assert is_healthy_telemetry_only(healthy_only) is True

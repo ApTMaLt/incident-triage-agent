@@ -138,9 +138,11 @@ def _record_episode(
         ) if part.strip()
     )
 
+    fault_manifested = (probe_result["status_code"] != 200) if is_incident else (probe_result["status_code"] == 200)
+
     fix_fn()
     time.sleep(0.4)
-    recovered = _wait_healthy(15.0)
+    rollback_ok = _wait_healthy(15.0)
     ended_at = time.time()
 
     episode = {
@@ -148,20 +150,22 @@ def _record_episode(
         "fault_type": fault_type,
         "root_service": root_service,
         "is_incident": is_incident,
+        "fault_manifested": fault_manifested,
         "intended_fix": intended_fix,
         "started_at": round(started_at, 3),
         "ended_at": round(ended_at, 3),
         "duration_s": round(ended_at - started_at, 2),
-        "l4_recovered": recovered,
+        # Honest name: verifies the factory's own rollback worked, NOT an agent-proposed command.
+        "factory_rollback_ok": rollback_ok,
         "probe": probe_result,
         "prom_before": prom_before,
         "prom_during": prom_during,
         "raw_log": raw_log,
     }
     print(
-        f"[{episode_id}] fault={fault_type:<24} root={root_service:<10} "
+        f"[{episode_id}] fault={fault_type:<27} root={root_service:<10} "
         f"http={str(probe_result['status_code']):<4} rt={probe_result['latency_ms']:>6.1f}ms "
-        f"L4_recovered={recovered}"
+        f"manifested={str(fault_manifested):<5} rollback={rollback_ok}"
     )
     return episode
 
@@ -280,11 +284,9 @@ def run_suite(repeats: int = 1) -> None:
                 "Delete oversized temporary keys or raise Redis maxmemory / eviction policy",
                 lambda: _docker(
                     "exec", "factory-app", "python", "-c",
-                    "import redis; c=redis.Redis(host='redis',port=6379);\n"
-                    "for size in (100000, 10000, 1000, 100):\n"
-                    "  for i in range(80):\n"
-                    "    try: c.set(f'oom:{size}:{i}', 'x'*size)\n"
-                    "    except redis.exceptions.OutOfMemoryError: break",
+                    "import redis; c=redis.Redis(host='redis',port=6379); "
+                    "fill=lambda sz: [c.set(f'oom:{sz}:{i}','x'*sz) for i in range(80)]; "
+                    "exec('for sz in (100000,10000,1000,100):\\n for i in range(80):\\n  try: c.set(f\"oom:{sz}:{i}\",\"x\"*sz)\\n  except redis.exceptions.OutOfMemoryError: break')",
                 ),
                 lambda: _probe("GET", f"{NGINX_URL}/cache?write=true"),
                 lambda: _docker("exec", "factory-app", "python", "-c", "import redis; c=redis.Redis(host='redis',port=6379); keys=c.keys('oom:*'); keys and c.delete(*keys)"),
@@ -408,8 +410,12 @@ def run_suite(repeats: int = 1) -> None:
         for ep in episodes:
             handle.write(json.dumps(ep, ensure_ascii=False) + "\n")
 
-    recovered_ok = sum(1 for ep in episodes if ep["l4_recovered"])
-    print(f"\nSaved {len(episodes)} real Docker chaos episodes -> {OUTPUT_PATH} | L4 recovered={recovered_ok}/{len(episodes)}")
+    rollback_ok = sum(1 for ep in episodes if ep["factory_rollback_ok"])
+    manifested_ok = sum(1 for ep in episodes if ep["fault_manifested"])
+    print(
+        f"\nSaved {len(episodes)} episodes -> {OUTPUT_PATH} | "
+        f"manifested={manifested_ok}/{len(episodes)} | factory_rollback_ok={rollback_ok}/{len(episodes)}"
+    )
 
 
 if __name__ == "__main__":

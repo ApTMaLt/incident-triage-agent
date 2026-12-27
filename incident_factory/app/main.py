@@ -1,4 +1,4 @@
-"""Tiny instrumented microservice talking to Postgres and Redis via Toxiproxy."""
+"""Tiny instrumented microservice talking to Postgres and Redis via Toxiproxy (no root-service label leaks)."""
 
 import logging
 import os
@@ -51,7 +51,8 @@ def get_orders(response: Response) -> dict[str, object]:
     except Exception as exc:
         status = "500"
         response.status_code = 500
-        logger.error("postgresql error during /orders: %s: %s", exc.__class__.__name__, exc)
+        # Log like a real service: exception class and driver message only (no artificial service prefix).
+        logger.error("request failed on /orders: %s: %s", exc.__class__.__name__, exc)
         return {"ok": False, "error": f"{exc.__class__.__name__}: {exc}"}
     finally:
         REQUESTS.labels(endpoint="/orders", status=status).inc()
@@ -75,11 +76,14 @@ def get_cache(response: Response, key: str = "hot:1", write: bool = False) -> di
         if write:
             client.set(f"tmp:{time.time_ns()}", "x" * 1024)
         val = client.get(key)
+        if val is None and key.startswith("miss:"):
+            logger.warning("cache miss for key=%s (fallback to origin)", key)
         return {"ok": True, "hit": val is not None}
     except Exception as exc:
         status = "500"
         response.status_code = 500
-        logger.error("redis error during /cache: %s: %s", exc.__class__.__name__, exc)
+        # Log like a real service: exception class and driver message only (no artificial service prefix).
+        logger.error("request failed on /cache: %s: %s", exc.__class__.__name__, exc)
         return {"ok": False, "error": f"{exc.__class__.__name__}: {exc}"}
     finally:
         REQUESTS.labels(endpoint="/cache", status=status).inc()

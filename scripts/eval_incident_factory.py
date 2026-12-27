@@ -1,4 +1,4 @@
-"""Evaluates classic heuristic, BM25, Hybrid RAG (raw / extracted / service-aware), and router on real Docker episodes."""
+"""Honest scenario-level evaluation of ServiceDetector, BM25, Hybrid RAG (independent vs service-reranked), and router."""
 
 import json
 import math
@@ -21,13 +21,17 @@ FAULT_TO_RUNBOOK_HINT: dict[str, str | None] = {
     "pg_latency_spike": None,
     "pg_dependency_down": "postgresql_connection_refused",
     "pg_connection_reset": None,
+    "pg_schema_drift": None,
     "redis_oom_maxmemory": "redis_oom_maxmemory",
     "redis_latency_spike": None,
     "redis_dependency_down": "redis_docker_localhost_econnrefused",
+    "redis_connection_reset": None,
     "nginx_502_upstream_down": "nginx_502_bad_gateway",
     "nginx_504_gateway_timeout": "nginx_504_gateway_timeout",
     "nginx_413_payload_too_large": "nginx_413_request_entity_too_large",
+    "dual_fault_pg_redis": None,
     "healthy_baseline": None,
+    "healthy_benign_warning": None,
 }
 
 
@@ -46,6 +50,24 @@ def _service_from_runbook(source_file: str) -> str:
     return source_file.split("_", 1)[0].lower() if source_file else "unknown"
 
 
+def _load_unique_manifested_scenarios() -> tuple[list[dict], int]:
+    """Keep 1 episode per unique fault_type and drop episodes where the injected fault did not manifest."""
+    raw = [json.loads(line) for line in EPISODES_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
+    seen: set[str] = set()
+    kept: list[dict] = []
+    dropped = 0
+    for ep in raw:
+        if ep["fault_type"] in seen:
+            continue
+        if not ep.get("fault_manifested", True):
+            dropped += 1
+            print(f"[SKIP unmanifested] {ep['episode_id']} ({ep['fault_type']}): http={ep['probe']['status_code']}")
+            continue
+        seen.add(ep["fault_type"])
+        kept.append(ep)
+    return kept, dropped
+
+
 def _eval_mode(
     label: str,
     episodes: list[dict],
@@ -61,7 +83,6 @@ def _eval_mode(
     rag_l3 = 0
     l3_total = 0
     fast_cnt = 0
-    fast_l1_ok = 0
     false_fast = 0
     no_rb_total = 0
 
@@ -71,7 +92,6 @@ def _eval_mode(
         gt_svc = str(ep["root_service"])
         hint = FAULT_TO_RUNBOOK_HINT.get(ep["fault_type"])
 
-        # Always detect service on full raw_log so probe-line extraction cannot erase it.
         det_svc = detect_target_service(raw_log)
         bm25_res = bm25.score(query)
         bm25_src = str(bm25_res[0].get("metadata", {}).get("source_file", "")) if bm25_res else ""
@@ -105,33 +125,32 @@ def _eval_mode(
                 false_fast += 1
         if dec.route == "FAST_PATH":
             fast_cnt += 1
-            if ep["is_incident"] and _service_from_runbook(rag_src) == gt_svc:
-                fast_l1_ok += 1
 
-    print(f"\n=== {label} (n={len(episodes)}, faults={total_inc}, thr={settings.jev_confidence_threshold}) ===")
+    print(f"\n=== {label} (unique scenarios n={len(episodes)}, faults={total_inc}, thr={settings.jev_confidence_threshold}) ===")
     for name, ok, tot in (
-        ("L1 ServiceDetector (classic)", classic_l1, total_inc),
-        ("L1 BM25-only Top-1", bm25_l1, total_inc),
-        ("L1 Hybrid RAG Top-1", rag_l1, total_inc),
+        ("L1 ServiceDetector (no-leak)", classic_l1, total_inc),
+        ("L1 BM25-only (independent)", bm25_l1, total_inc),
+        ("L1 Hybrid RAG", rag_l1, total_inc),
         ("L3 Exact runbook Top-1", rag_l3, l3_total),
         ("Router FALSE_FAST (no-rb)", false_fast, no_rb_total),
     ):
         lo, hi = wilson_ci(ok, tot)
         print(f"  {name:<30}: {ok:>2}/{tot:<2} = {ok / max(1, tot):.3f}  95% CI [{lo:.3f}, {hi:.3f}]")
-    print(f"  {'Router FAST_PATH coverage':<30}: {fast_cnt:>2}/{len(episodes):<2} (L1-correct={fast_l1_ok}/{max(1, fast_cnt)})")
+    print(f"  {'Router FAST_PATH coverage':<30}: {fast_cnt:>2}/{len(episodes):<2}")
 
 
 def main() -> None:
-    """Compare raw log vs ErrorLineExtractor vs service-aware rerank on real Docker chaos episodes."""
-    episodes = [json.loads(line) for line in EPISODES_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
+    """Compare baselines strictly on unique manifested scenarios (no repeat inflation, no label leak)."""
+    episodes, dropped = _load_unique_manifested_scenarios()
+    print(f"Loaded {len(episodes)} unique manifested scenarios (dropped {dropped} unmanifested).")
     store = get_vector_store()
     retriever = RunbookRetriever(store=store)
     bm25 = BM25Scorer()
     bm25.fit(store.get_all_chunks())
 
-    _eval_mode("1. Raw noisy telemetry", episodes, bm25, retriever, use_extractor=False, use_service_rerank=False)
+    _eval_mode("1. Raw telemetry (no leak)", episodes, bm25, retriever, use_extractor=False, use_service_rerank=False)
     _eval_mode("2. + ErrorLineExtractor", episodes, bm25, retriever, use_extractor=True, use_service_rerank=False)
-    _eval_mode("3. + ErrorLineExtractor + Service-Aware Rerank", episodes, bm25, retriever, use_extractor=True, use_service_rerank=True)
+    _eval_mode("3. + ErrorLineExtractor + Service-Aware Rerank (uses ServiceDetector!)", episodes, bm25, retriever, use_extractor=True, use_service_rerank=True)
 
 
 if __name__ == "__main__":
