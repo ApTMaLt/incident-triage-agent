@@ -168,6 +168,25 @@ class RunbookRetriever:
             rerank_pool = sorted(best_by_source.values(), key=lambda entry: entry["rrf_score"], reverse=True)[
                 : max(top_k, settings.rerank_top_k)
             ]
+            # Fill real cosine distance for BM25-only hits so SRE-Jev never sees a bogus dense_sim=0.0.
+            missing_dist = [entry for entry in rerank_pool if entry.get("relevance_distance") is None and entry.get("matched_content")]
+            if missing_dist and hasattr(self.store, "generate_embeddings"):
+                try:
+                    import numpy as np
+
+                    texts = [query] + [str(entry["matched_content"])[:1000] for entry in missing_dist]
+                    embs = self.store.generate_embeddings(texts)
+                    if embs is not None and len(embs) == len(texts):
+                        q_vec = np.asarray(embs[0], dtype=np.float32)
+                        q_norm = float(np.linalg.norm(q_vec))
+                        for entry, doc_emb in zip(missing_dist, embs[1:], strict=True):
+                            d_vec = np.asarray(doc_emb, dtype=np.float32)
+                            d_norm = float(np.linalg.norm(d_vec))
+                            if q_norm > 1e-8 and d_norm > 1e-8:
+                                cos_sim = float(np.dot(q_vec, d_vec) / (q_norm * d_norm))
+                                entry["relevance_distance"] = round(max(0.0, min(2.0, 1.0 - cos_sim)), 4)
+                except (RuntimeError, ValueError, TypeError, OSError) as exc:
+                    logger.debug("Skipping BM25 cosine backfill: %s", exc)
             if preferred_service and preferred_service.strip():
                 svc_key = preferred_service.lower().strip()
                 # Structural service-aware promotion (no magic numbers): prefer matching service within top-K RRF pool.

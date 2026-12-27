@@ -25,6 +25,32 @@ _HIGH_SIGNAL_RE = re.compile(
     r"\b[45]\d{2}\s+(?:Bad Gateway|Gateway Time-?out|Request Entity Too Large|Internal Server Error)\b)",
     re.IGNORECASE,
 )
+_HTTP_PROBE_PREFIX_RE = re.compile(r"^HTTP\s+\S+\s*\([^)]*\):\s*", re.IGNORECASE)
+_JSON_ERR_RE = re.compile(r'"error"\s*:\s*"((?:\\.|[^"\\])*)"')
+_HTML_TITLE_RE = re.compile(r"<title>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+_TS_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?\s*(?:\[[^\]]+\]\s*)?")
+_HTML_TAG_RE = re.compile(r"</?(?:html|head|body|hr|center|h1|h2|p|div)[^>]*>", re.IGNORECASE)
+_ACCESS_LINE_RE = re.compile(
+    r"^(?:INFO:\s+\d+\.\d+\.\d+\.\d+:\d+\s+-\s+\"[A-Z]+\s+|"
+    r"(?:\+\d{2}:\d{2}|-\d{2}:\d{2}|Z|\d{4}-\d{2}-\d{2}[T\s][\d:.+-]+)?\s*status=\d{3}\s+method=[A-Z]+)",
+    re.IGNORECASE,
+)
+
+
+def _strip_single_wrapper_line(raw_line: str) -> str:
+    line = raw_line.strip()
+    if not line:
+        return ""
+    line = _HTTP_PROBE_PREFIX_RE.sub("", line)
+    html_match = _HTML_TITLE_RE.search(line)
+    if html_match:
+        return html_match.group(1).strip()
+    json_match = _JSON_ERR_RE.search(line)
+    if json_match:
+        return json_match.group(1).replace("\\n", " ").replace('\\"', '"').strip()
+    line = _HTML_TAG_RE.sub(" ", line).strip()
+    line = _TS_PREFIX_RE.sub("", line).strip()
+    return " ".join(line.split())
 
 
 class LogParser:
@@ -114,6 +140,23 @@ class LogParser:
             return False
         return all(_BENIGN_LOG_RE.search(line) for line in lines)
 
+    def strip_transport_wrappers(self, text: str) -> str:
+        """Strip generic HTTP/JSON/HTML/access/timestamp wrappers while keeping core error text verbatim."""
+        cleaned_lines: list[str] = []
+        seen: set[str] = set()
+        for raw_line in text.splitlines():
+            stripped = _strip_single_wrapper_line(raw_line)
+            if not stripped or _ACCESS_LINE_RE.search(stripped):
+                continue
+            key = stripped.lower()
+            if key not in seen:
+                seen.add(key)
+                cleaned_lines.append(stripped)
+        if not cleaned_lines:
+            fallback = [_strip_single_wrapper_line(ln) for ln in text.splitlines()]
+            cleaned_lines = [ln for ln in fallback if ln]
+        return "\n".join(cleaned_lines) if cleaned_lines else text.strip()
+
     def extract_high_signal_query(self, raw_log: str, max_chars: int = 600) -> str:
         """Keep failure/error lines (even on /metrics or /health) and strip pure 200 OK noise."""
         lines = [line.strip() for line in raw_log.splitlines() if line.strip()]
@@ -143,3 +186,4 @@ parse_log_stacktrace = log_parser.parse
 extract_high_signal_query = log_parser.extract_high_signal_query
 has_failure_signal = log_parser.has_failure_signal
 is_healthy_telemetry_only = log_parser.is_healthy_telemetry_only
+strip_transport_wrappers = log_parser.strip_transport_wrappers

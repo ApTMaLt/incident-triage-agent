@@ -98,6 +98,76 @@ def test_fast_path_report_builder_and_defaults():
     assert len(fast_report.evaluated_commands) == 2
 
 
+def test_v3_features_separate_mismatch_from_unknown_and_safety_net_blocks_mismatch(tmp_path, monkeypatch):
+    """service_mismatch=1 blocks FAST_PATH even at high confidence, while service_unknown leaves mismatch=0."""
+    from src.jev.features import V3_SCALAR_FEATURE_COUNT, extract_retrieval_signals
+    from src.jev.trainer import clopper_pearson_upper_95, select_conformal_thresholds
+
+    mismatch_sig = extract_retrieval_signals(
+        "ConnectionError: refused",
+        [{"source_file": "nginx_502_bad_gateway.md", "title": "Nginx 502", "rrf_score": 0.032, "bm25_rank": 1, "relevance_distance": 0.2}],
+        detected_service="redis",
+        telemetry_grounded=True,
+    )
+    assert mismatch_sig.service_match == 0.0
+    assert mismatch_sig.service_mismatch == 1.0
+    assert mismatch_sig.bm25_is_top1 == 1.0
+    assert mismatch_sig.telemetry_grounded == 1.0
+    assert len(mismatch_sig.as_list_v3()) == V3_SCALAR_FEATURE_COUNT
+
+    unknown_sig = extract_retrieval_signals(
+        "OOM command not allowed",
+        [{"source_file": "redis_oom_maxmemory.md", "title": "Redis OOM", "rrf_score": 0.032, "bm25_rank": 1, "relevance_distance": 0.2}],
+        detected_service=None,
+    )
+    assert unknown_sig.service_match == 0.0
+    assert unknown_sig.service_mismatch == 0.0
+
+    # Even a maximally confident v3 artifact MUST return SAFE_ABSTAIN on service_mismatch=1.
+    monkeypatch.setattr(settings, "jev_enabled", True)
+    arbiter = SREJevArbiter(model_path=tmp_path / "router_v3.json")
+    arbiter.swap_model(
+        JevModelArtifact(
+            version="v3-test",
+            coef=[0.0] * V3_SCALAR_FEATURE_COUNT,
+            intercept=10.0,
+            feature_dim=V3_SCALAR_FEATURE_COUNT,
+            tau_hi=0.80,
+            tau_lo=0.20,
+            cal_fpr_upper_95=clopper_pearson_upper_95(0, 100),
+        )
+    )
+    blocked = arbiter.route(np.zeros(0, dtype=np.float32), mismatch_sig)
+    assert blocked.route == "SAFE_ABSTAIN"
+    assert blocked.reason == "service_mismatch_blocked"
+
+    allowed = arbiter.route(np.zeros(0, dtype=np.float32), unknown_sig)
+    assert allowed.route == "FAST_PATH"
+
+    tau_hi, tau_lo, upper = select_conformal_thresholds(
+        cal_probs=np.array([0.1, 0.2, 0.7, 0.95, 0.99]),
+        cal_labels=np.array([0, 0, 0, 1, 1]),
+    )
+    assert tau_hi >= 0.71 and tau_lo < tau_hi and 0.0 < upper < 1.0
+
+
+def test_strip_transport_wrappers_cleans_generic_http_json_and_html():
+    """Wrapper stripper removes HTTP timing, JSON envelope, HTML title, and timestamps without losing error text."""
+    from src.agent.tools.log_parser import strip_transport_wrappers
+
+    noisy = (
+        'HTTP 500 (39.7 ms): {"ok":false,"error":"OutOfMemoryError: command not allowed"}\n'
+        "HTTP 413 (23.3 ms): <html><head><title>413 Request Entity Too Large</title></head></html>\n"
+        "2026-12-27 14:54:21,476 [worker-1] FATAL: sorry, too many clients already"
+    )
+    cleaned = strip_transport_wrappers(noisy)
+    assert "OutOfMemoryError: command not allowed" in cleaned
+    assert "413 Request Entity Too Large" in cleaned
+    assert "FATAL: sorry, too many clients already" in cleaned
+    assert "HTTP 500" not in cleaned
+    assert "<html>" not in cleaned
+
+
 def test_shadow_swap_rejects_regression_and_accepts_good_candidate(tmp_path):
     """Atomic Shadow Swap rejects high fast_path_error_rate or accuracy drop, and swaps valid candidates."""
     rng = np.random.default_rng(42)

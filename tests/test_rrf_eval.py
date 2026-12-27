@@ -250,3 +250,25 @@ def test_single_turn_uses_tool_free_prompt_and_skips_duplicate_search(monkeypatc
     sys_msg = captured["messages"][0]["content"]
     assert "parse_log_stacktrace" in sys_msg and "отключены" in sys_msg
     assert "вызови check_service_health" not in sys_msg
+
+
+def test_retriever_backfills_cosine_distance_for_bm25_only_hits():
+    """BM25-only top candidates lacking relevance_distance get real cosine distance instead of None."""
+    fake_store = MagicMock(spec=VectorStoreManager)
+    fake_store.search.return_value = []
+    fake_store.get_all_chunks.return_value = [
+        {
+            "id": "bm25_only_1",
+            "document": "FATAL: sorry, too many clients already on database",
+            "metadata": {"source_file": "postgresql_pool_exhaustion.md", "title": "PG Pool"},
+        }
+    ]
+    fake_store.get_by_source.return_value = []
+    fake_store.generate_embeddings.return_value = [[1.0, 0.0], [0.8, 0.6]]
+
+    retriever = RunbookRetriever(store=fake_store, cosine_threshold=None, rrf_k=60)
+    res = retriever.retrieve("too many clients", n_results=1)
+    assert res["status"] == "found"
+    dist = res["matches"][0]["relevance_distance"]
+    assert dist is not None
+    assert abs(dist - 0.2) < 1e-3

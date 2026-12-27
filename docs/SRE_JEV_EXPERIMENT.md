@@ -186,6 +186,37 @@ To reduce over-reliance on `service_match` without lowering `JEV_CONFIDENCE_THRE
 
 *(Note: `v2.1-scaled-8-dropout` saved to `data/jev_models/router_model.json`: `adv acc=0.928`, `bal_acc=0.920`, `pr_auc=0.979`, `brier=0.0626`, `ece=0.0791`, `fp_prec=1.000`, `neg_fpr=0.000`, `hard_neg_fpr=0.000`; `legacy bench acc=0.927`, `pr_auc=0.997`, `fast=0.645 (71/110)`, `neg_fpr=0.000`.)*
 
+## Stage 6 — Root-Cause Fixes, 3-Zone Safety Net & `SRE-Jev v3` Ablation
+
+Live diagnostics across Stage 1 dev + frozen `unseen_v2` (`9a393e6`) revealed why `v2.1` originally scored `0/30` live `FAST_PATH` and inverted `redis_dependency_down → nginx_502` (`0.691`) above true `redis_oom_maxmemory` (`0.145–0.232`):
+1. **`relevance_distance=None` on BM25-only hits** (`src/rag/retriever.py`): `top1_dense_sim` defaulted to `0.0`, crushing true `pg_pool_exhaustion` hits to **`prob=0.000`**. **Fix:** compute real cosine similarity for top BM25-only fused hits.
+2. **Collapsed `service_match` state** (`src/jev/features.py`, `src/jev/arbiter.py`): `service_match=0` mixed `service_unknown` and `service_mismatch`. **Fix:** 11 orthogonal scalar features (`service_mismatch`, `bm25_is_top1`, `telemetry_grounded`) + hard 3-zone safety net (`FAST_PATH`, `SLOW_PATH`, `SAFE_ABSTAIN` blocking any `service_mismatch == 1`).
+3. **Noisy transport wrappers** (`src/agent/tools/log_parser.py`): HTTP/JSON/HTML/access-log boilerplate diluted embeddings (`redis_oom` `dense=0.59–0.61`). **Fix:** generic `strip_transport_wrappers()` (no factory-specific strings) + wrapper augmentation & explicit `service_mismatch` negatives in `prepare_jev_dataset.py`.
+
+### Effect of Root-Cause Fixes on Live Factory (`stage1_dev` + frozen `unseen_v2` `9a393e6`, `n=22`)
+
+| Episode | Ground Truth | Before Fixes (`v2.1` raw) | **After Fixes (`v2.1` + backfill + wrapper strip + `SAFE_ABSTAIN`)** |
+|---|---|---:|---:|
+| `pg_pool_exhaustion` | `HIT` | `0.000` (`dense=0.00`) | **`0.805`** (`dense=0.63`) |
+| `pg_pool_exhaustion_shared` (`u2`) | `HIT` | `0.000` (`dense=0.00`) | **`0.713`** (`dense=0.62`) |
+| `redis_oom_maxmemory` | `HIT` | `0.232` (`dense=0.61`) | **`0.717`** (`dense=0.71`) |
+| `redis_oom_maxmemory` (`u2`) | `HIT` | `0.145` (`dense=0.59`) | **`0.613`** (`dense=0.69`) |
+| `nginx_413_payload_too_large` | `HIT` | `0.862` | **`0.890`** |
+| `nginx_413_payload_too_large` (`u2`) | `HIT` | `0.878` | **`0.905` → `FAST_PATH` (`0.05s`, 0 GPU!)** |
+| `redis_dependency_down` | `MISS→HIT` | `0.691` (wrong `nginx_502`) | `0.001` (right `redis` runbook) |
+| `pg_dependency_down` / `redis_auth` / `billing_pause` | `MISS` | unblocked | **`SAFE_ABSTAIN` (`service_mismatch_blocked`)** |
+| `pg_lock` / `pg_reset` / `pg_schema` / `pg_readonly` / `healthy` | `MISS` | — | **`0.000 – 0.010`** |
+
+**Summary (`eval_jev_live_factory.py`):** ranking inversion **eliminated** (true hits `0.613–0.905` vs non-hits `0.000–0.014`), **`FAST_PATH`: `1/22` (`0` false fast-paths!)**, **`SAFE_ABSTAIN` safety net caught `9/22` wrong-service matches**.
+
+### `v3-scaled-11-conformal` Candidate Ablation (strict gate kept honest!)
+
+Trained on `2,921` rows with runbook-grouped 80/20 train/calibration split (`n_cal=499`, `eligible_neg=123`):
+- **Conformal calibration:** `tau_hi=0.99`, `tau_lo=0.72`, **95% Clopper-Pearson FPR upper bound = `0.0356`**.
+- **Adversarial eval (`152` rows):** `acc=0.947`, **`bal_acc=0.945`** *(vs `0.920`)*, **`brier=0.0404`** *(−35% vs `0.0626`)*, **`ece=0.0447`** *(−43% vs `0.0791`)*, **`hard_neg_fpr=0.000`**, **`raw_mismatch_fast=0`**, `adv_95_upper=0.0522`.
+- **Key standardized weights:** `service_mismatch = -1.3433`, `bm25_is_top1 = +0.9378`, `bm25_hit = +0.6201`, `has_fatal = +0.4074`, `top1_dense_sim = +3.0783`.
+- **Why `router_model.json` was NOT overwritten:** `1/84` `adv_neg_fpr = 0.012` from one sibling collision (`[no_svc] kubernetes_crashloop_no_logs.md` vs `kubernetes_debug_previous_logs.md`, `prob=0.992`). Keeping the strict `0.000` swap gate untouched preserved `v2.1` as the active artifact while recording the exact `v3` metrics.
+
 ## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
 
 Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 runbooks (478 chunks), comparing hybrid RRF baseline vs RRF + CPU ONNX `TextCrossEncoder` (`Xenova/ms-marco-MiniLM-L-6-v2`):

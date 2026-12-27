@@ -488,8 +488,53 @@ def main() -> None:
     hard_neg_train, hard_neg_eval = build_hard_negatives()
     pos_train, pos_eval = build_runbook_positives(runbooks_dir)
 
+    # Explicit service_mismatch negatives (correct-sounding error paired with wrong-service runbook context).
+    _mismatch_pairs = [
+        ("redis", "ConnectionError: Error 111 connecting to cache host. Connection refused."),
+        ("postgresql", "OperationalError: connection refused while reaching primary DB host"),
+        ("kafka", "TimeoutException: Failed to update metadata after 60000 ms"),
+        ("elasticsearch", "ConnectException: Connection refused on search cluster port"),
+        ("mongodb", "ServerSelectionTimeoutError: connection reset by peer"),
+        ("rabbitmq", "AMQPConnectionError: Connection reset by peer during heartbeat"),
+        ("nginx", "upstream prematurely closed connection while reading response header"),
+        ("docker", "Error response from daemon: connection refused to registry"),
+    ]
+    mismatch_train = [
+        {
+            "log": f'HTTP 500 (42.1 ms): {{"ok":false,"error":"{msg}"}}',
+            "service": svc,
+            "wrong_service_pair": True,
+            "label": 0,
+            "sample_weight": 2.0,
+            "source": f"mismatch_train:{svc}",
+            "kind": "service_mismatch_neg",
+        }
+        for svc, msg in _mismatch_pairs
+    ]
+
+    # Add generic HTTP/JSON/timestamp wrappers on ~25% of positives AND hard negatives to close train/serve skew.
+    wrapped_pos: list[dict] = []
+    for idx, row in enumerate(pos_train):
+        if idx % 4 == 0 and row.get("service"):
+            escaped = str(row["log"]).replace('"', "'")
+            wrapped_pos.append(
+                {
+                    **row,
+                    "log": f'HTTP 500 (38.4 ms): {{"ok":false,"error":"{escaped}"}}',
+                    "kind": f"{row.get('kind', 'pos')}_wrapped",
+                }
+            )
+    wrapped_hard_neg = [
+        {
+            **row,
+            "log": f'HTTP 500 (35.0 ms): {{"ok":false,"error":"{str(row["log"]).replace(chr(34), chr(39))}"}}',
+            "kind": "hard_neg_wrapped",
+        }
+        for row in hard_neg_train[::2]
+    ]
+
     # Weight hard negatives via sample_weight=3.0 (no literal row duplication across CV folds)
-    combined_train = pos_train + loghub_train + so_train + hard_neg_train
+    combined_train = pos_train + wrapped_pos + loghub_train + so_train + hard_neg_train + wrapped_hard_neg + mismatch_train
     train_path = external_dir / "jev_training_pool.jsonl"
     train_path.parent.mkdir(parents=True, exist_ok=True)
     with train_path.open("w", encoding="utf-8") as handle:

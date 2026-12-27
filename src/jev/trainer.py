@@ -33,6 +33,64 @@ class TrainingResult:
     reason: str
 
 
+def clopper_pearson_upper_95(errors: int, total: int) -> float:
+    """Return exact one-sided 95% upper confidence bound on FPR (exact for errors == 0)."""
+    if total <= 0:
+        return 1.0
+    if errors <= 0:
+        return round(1.0 - (0.05 ** (1.0 / total)), 4)
+    if errors >= total:
+        return 1.0
+    # Conservative Wilson upper bound for k > 0 (avoids requiring scipy).
+    z = 1.64485
+    p_hat = errors / total
+    denom = 1.0 + (z**2) / total
+    center = p_hat + (z**2) / (2.0 * total)
+    margin = z * float(np.sqrt((p_hat * (1.0 - p_hat) + (z**2) / (4.0 * total)) / total))
+    return round(min(1.0, (center + margin) / denom), 4)
+
+
+def select_conformal_thresholds(
+    cal_probs: np.ndarray,
+    cal_labels: np.ndarray,
+    *,
+    service_mismatch: np.ndarray | None = None,
+    max_cal_fpr: float = 0.0,
+) -> tuple[float, float, float]:
+    """Select risk-controlled (tau_hi, tau_lo, fpr_upper_95) strictly on a held-out calibration split."""
+    probs = np.asarray(cal_probs, dtype=np.float64)
+    labels = np.asarray(cal_labels, dtype=int)
+    mismatch = (
+        np.zeros(len(labels), dtype=bool)
+        if service_mismatch is None
+        else (np.asarray(service_mismatch, dtype=np.float32) >= 0.5)
+    )
+    eligible = ~mismatch
+    neg_scores = probs[(labels == 0) & eligible]
+    pos_scores = probs[(labels == 1) & eligible]
+
+    # Pick lowest tau_hi on a fine grid achieving empirical FPR <= max_cal_fpr on non-mismatched negatives.
+    tau_hi = 0.99
+    if len(neg_scores) > 0:
+        for cand in np.linspace(0.50, 0.99, 50):
+            fpr = float(np.mean(neg_scores >= cand))
+            if fpr <= max_cal_fpr:
+                tau_hi = round(float(cand), 2)
+                break
+        errors = int(np.sum(neg_scores >= tau_hi))
+        upper_95 = clopper_pearson_upper_95(errors, len(neg_scores))
+    else:
+        upper_95 = 1.0
+
+    # Lower uncertainty boundary for SAFE_ABSTAIN vs SLOW_PATH (below tau_hi).
+    if len(pos_scores) > 0:
+        tau_lo = round(min(tau_hi - 0.05, float(np.percentile(pos_scores, 5))), 2)
+        tau_lo = max(0.05, tau_lo)
+    else:
+        tau_lo = 0.15
+    return tau_hi, tau_lo, upper_95
+
+
 def compute_ece(labels: np.ndarray, probs: np.ndarray, bins: int = 10) -> float:
     """Compute Expected Calibration Error across equal-width probability bins."""
     if len(labels) == 0:
@@ -211,6 +269,7 @@ class SREJevTrainer:
         sample_weights: np.ndarray | None = None,
         threshold: float | None = None,
         max_fast_path_error_rate: float = 0.05,
+        service_mismatch_col: np.ndarray | None = None,
     ) -> TrainingResult:
         """Train candidate model, gate on router validation metrics, and swap under RLock."""
         active_threshold = settings.jev_confidence_threshold if threshold is None else threshold
@@ -220,6 +279,11 @@ class SREJevTrainer:
         bal_accuracy = metrics["balanced_accuracy"]
         neg_fpr = metrics["neg_fpr"]
         fp_error_rate = metrics["fast_path_error_rate"]
+        mismatch_fast = 0
+        if service_mismatch_col is not None:
+            mismatch_fast = int(
+                np.sum((np.asarray(service_mismatch_col, dtype=np.float32) >= 0.5) & (probs >= active_threshold))
+            )
 
         baseline_bal_accuracy = 0.0
         if arbiter.active_model is not None and arbiter.active_model.metrics:
@@ -230,6 +294,14 @@ class SREJevTrainer:
                 )
             )
 
+        if mismatch_fast > 0:
+            return TrainingResult(
+                swapped=False,
+                version=candidate.version,
+                accuracy=round(bal_accuracy, 4),
+                fast_path_error_rate=round(fp_error_rate, 4),
+                reason="service_mismatch_fast_blocked",
+            )
         if neg_fpr > max_fast_path_error_rate or fp_error_rate > max_fast_path_error_rate:
             return TrainingResult(
                 swapped=False,

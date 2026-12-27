@@ -35,7 +35,11 @@ from src.agent.tools import (
     parse_log_stacktrace,
     search_knowledge_base,
 )
-from src.agent.tools.log_parser import extract_high_signal_query, is_healthy_telemetry_only
+from src.agent.tools.log_parser import (
+    extract_high_signal_query,
+    is_healthy_telemetry_only,
+    strip_transport_wrappers,
+)
 from src.connectors import k8s_inspect_pod, query_loki_logs, query_prometheus
 from src.core.config import settings
 from src.core.exceptions import ModelBusyError, ModelInferenceError
@@ -44,7 +48,11 @@ from src.core.observability import log_stage_duration
 from src.core.ollama_client import get_llm_client
 from src.core.sanitizer import sanitize_log
 from src.jev.arbiter import SREJevArbiter, jev_arbiter
-from src.jev.features import SCALAR_FEATURE_COUNT, extract_retrieval_signals
+from src.jev.features import (
+    SCALAR_FEATURE_COUNT,
+    V3_SCALAR_FEATURE_COUNT,
+    extract_retrieval_signals,
+)
 from src.rag.runbook_service import runbook_service
 from src.schemas.incident import ExecutionRoute, IncidentReport
 
@@ -189,12 +197,14 @@ class AgentOrchestrator:
         sanitized_log: str,
         service: str | None,
         started_at: float,
-    ) -> tuple[IncidentReport | None, float, list[dict[str, Any]]]:
+        *,
+        telemetry_grounded: bool = False,
+    ) -> tuple[IncidentReport | None, float, list[dict[str, Any]], str]:
         """Attempt System-1 SRE-Jev FAST_PATH routing before acquiring GPU semaphore."""
         if not settings.jev_enabled or self.arbiter.active_model is None:
-            return None, 0.0, []
+            return None, 0.0, [], "SLOW_PATH"
         try:
-            retrieval_query = extract_high_signal_query(sanitized_log)
+            retrieval_query = strip_transport_wrappers(extract_high_signal_query(sanitized_log))
             search_res = search_knowledge_base(
                 query=retrieval_query,
                 n_results=2,
@@ -202,23 +212,29 @@ class AgentOrchestrator:
             )
             matches = list(search_res.get("matches") or [])
             if not matches:
-                return None, 0.0, []
-            if self.arbiter.active_model.feature_dim == SCALAR_FEATURE_COUNT:
+                return None, 0.0, [], "SLOW_PATH"
+            if self.arbiter.active_model.feature_dim in {SCALAR_FEATURE_COUNT, V3_SCALAR_FEATURE_COUNT}:
                 embedding = np.zeros(0, dtype=np.float32)
             else:
                 from src.agent.tools import get_vector_store
 
                 embedding = get_vector_store().generate_embeddings([retrieval_query])[0]
-            signals = extract_retrieval_signals(retrieval_query, matches, detected_service=service)
+            signals = extract_retrieval_signals(
+                retrieval_query,
+                matches,
+                detected_service=service,
+                telemetry_grounded=telemetry_grounded,
+            )
             decision = self.arbiter.route(embedding, signals)
             if decision.route != "FAST_PATH":
-                return None, decision.confidence, matches
+                return None, decision.confidence, matches, decision.route
             target_service = service or str(matches[0].get("source_file", "unknown")).split("_")[0]
             health_badge = None
-            try:
-                health_badge = format_socket_badge(check_service_health(target_service))
-            except (RuntimeError, ValueError, OSError):
-                health_badge = None
+            if not telemetry_grounded:
+                try:
+                    health_badge = format_socket_badge(check_service_health(target_service))
+                except (RuntimeError, ValueError, OSError):
+                    health_badge = None
             elapsed = time.perf_counter() - started_at
             report = self.arbiter.build_fast_path_report(
                 service_name=target_service,
@@ -229,10 +245,10 @@ class AgentOrchestrator:
                 service_health=health_badge,
                 raw_log=sanitized_log[:2000],
             )
-            return report, decision.confidence, matches
+            return report, decision.confidence, matches, "FAST_PATH"
         except (RuntimeError, ValueError, KeyError, OSError) as exc:
             logger.debug("SRE-Jev fast path skipped: %s", exc)
-            return None, 0.0, []
+            return None, 0.0, [], "SLOW_PATH"
 
     def analyze_incident(
         self,
@@ -270,8 +286,12 @@ class AgentOrchestrator:
                 agent_steps=["Deterministic gate: all lines are healthy telemetry (no failure signal)"],
             )
 
-        fast_report, jev_confidence, initial_matches = self._try_fast_path(
-            sanitized_log, resolved_service, started_at
+        telemetry_active_early = telemetry is not None and telemetry_loc.reason != "no_telemetry"
+        fast_report, jev_confidence, initial_matches, jev_route = self._try_fast_path(
+            sanitized_log,
+            resolved_service,
+            started_at,
+            telemetry_grounded=telemetry_active_early,
         )
         if fast_report is not None:
             metrics_registry.record_inference_duration(time.perf_counter() - started_at, route="FAST_JEV")
@@ -298,7 +318,9 @@ class AgentOrchestrator:
             messages[1]["content"] = f"{messages[1]['content']}\n\n{probe_ctx}"
             agent_steps.append("Read-only diagnostic probe facts attached")
 
-        if initial_matches:
+        if jev_route == "SAFE_ABSTAIN":
+            agent_steps.append(f"SRE-Jev Safety Net: SAFE_ABSTAIN (confidence={jev_confidence:.3f})")
+        if initial_matches and jev_route != "SAFE_ABSTAIN":
             top = initial_matches[0]
             top_service_match = self._matches_service(top, resolved_service)
             bm25_rank = top.get("bm25_rank")

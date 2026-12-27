@@ -16,7 +16,12 @@ import numpy as np
 from src.agent.command_extractor import extract_fenced_commands
 from src.agent.report_builder import finalize_report
 from src.core.config import settings
-from src.jev.features import SCALAR_FEATURE_COUNT, RetrievalSignals, build_feature_vector
+from src.jev.features import (
+    SCALAR_FEATURE_COUNT,
+    V3_SCALAR_FEATURE_COUNT,
+    RetrievalSignals,
+    build_feature_vector,
+)
 from src.schemas.incident import ExecutionRoute, IncidentReport
 
 logger = logging.getLogger(__name__)
@@ -37,6 +42,9 @@ class JevModelArtifact:
     scaler_mean: list[float] | None = None
     scaler_scale: list[float] | None = None
     metrics: dict[str, float] | None = None
+    tau_hi: float | None = None
+    tau_lo: float | None = None
+    cal_fpr_upper_95: float | None = None
 
     def _standardize(self, features: np.ndarray) -> np.ndarray:
         """Apply stored z-score standardization when scaler parameters are present."""
@@ -74,6 +82,12 @@ class JevModelArtifact:
         if self.scaler_mean is not None and self.scaler_scale is not None:
             payload["scaler_mean"] = self.scaler_mean
             payload["scaler_scale"] = self.scaler_scale
+        if self.tau_hi is not None:
+            payload["tau_hi"] = self.tau_hi
+        if self.tau_lo is not None:
+            payload["tau_lo"] = self.tau_lo
+        if self.cal_fpr_upper_95 is not None:
+            payload["cal_fpr_upper_95"] = self.cal_fpr_upper_95
         return payload
 
     @classmethod
@@ -92,6 +106,11 @@ class JevModelArtifact:
             scaler_mean=[float(val) for val in raw_mean] if raw_mean is not None else None,
             scaler_scale=[float(val) for val in raw_scale] if raw_scale is not None else None,
             metrics={str(key): float(val) for key, val in (payload.get("metrics") or {}).items()},
+            tau_hi=float(payload["tau_hi"]) if payload.get("tau_hi") is not None else None,
+            tau_lo=float(payload["tau_lo"]) if payload.get("tau_lo") is not None else None,
+            cal_fpr_upper_95=(
+                float(payload["cal_fpr_upper_95"]) if payload.get("cal_fpr_upper_95") is not None else None
+            ),
         )
 
 
@@ -162,20 +181,40 @@ class SREJevArbiter:
         if model is None:
             return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="model_not_loaded", agreement_passed=False)
 
-        if model.feature_dim == SCALAR_FEATURE_COUNT:
+        if model.feature_dim == V3_SCALAR_FEATURE_COUNT:
+            features = np.asarray(signals.as_list_v3(), dtype=np.float32)
+        elif model.feature_dim == SCALAR_FEATURE_COUNT:
             features = np.asarray(signals.as_list(), dtype=np.float32)
         else:
             features = build_feature_vector(embedding, signals)
         confidence = model.predict_proba(features)
+
+        # Hard safety net: never auto-route a runbook whose service explicitly contradicts detected_service.
+        if signals.service_mismatch >= 0.5:
+            return RouteDecision(
+                route="SAFE_ABSTAIN",
+                confidence=round(confidence, 4),
+                reason="service_mismatch_blocked",
+                agreement_passed=False,
+            )
+
+        active_tau_hi = model.tau_hi if model.tau_hi is not None else settings.jev_confidence_threshold
         agreement_passed = (signals.bm25_hit >= 0.5) or (signals.rrf_margin >= settings.effective_min_rrf_margin)
-        if confidence >= settings.jev_confidence_threshold and agreement_passed:
+        if confidence >= active_tau_hi and agreement_passed:
             return RouteDecision(
                 route="FAST_PATH",
                 confidence=round(confidence, 4),
                 reason="calibrated_confidence_and_rrf_agreement",
                 agreement_passed=True,
             )
-        reason = "low_confidence" if confidence < settings.jev_confidence_threshold else "retrieval_disagreement"
+        if model.tau_lo is not None and confidence <= model.tau_lo:
+            return RouteDecision(
+                route="SAFE_ABSTAIN",
+                confidence=round(confidence, 4),
+                reason="below_conformal_tau_lo",
+                agreement_passed=agreement_passed,
+            )
+        reason = "low_confidence" if confidence < active_tau_hi else "retrieval_disagreement"
         return RouteDecision(
             route="SLOW_PATH",
             confidence=round(confidence, 4),
@@ -194,8 +233,12 @@ class SREJevArbiter:
             return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="jev_disabled", agreement_passed=False)
 
         model = self.active_model
-        # Fast inline path for compact 8-dim scalar scoring avoids thread-pool overhead/leaks.
-        if model is not None and model.feature_dim == SCALAR_FEATURE_COUNT and timeout_seconds is None:
+        # Fast inline path for compact scalar scoring (8 or 11 dim) avoids thread-pool overhead.
+        if (
+            model is not None
+            and model.feature_dim in {SCALAR_FEATURE_COUNT, V3_SCALAR_FEATURE_COUNT}
+            and timeout_seconds is None
+        ):
             try:
                 return self._score_sync(embedding, signals)
             except (ValueError, RuntimeError, TypeError) as exc:
