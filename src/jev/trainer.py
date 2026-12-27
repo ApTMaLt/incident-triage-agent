@@ -196,9 +196,10 @@ class SREJevTrainer:
             else np.asarray(sample_weights, dtype=np.float32)
         )
         labels_arr = np.asarray(labels, dtype=int)
+        alpha = 1.0 / regularization_c
         pipeline = make_pipeline(
             StandardScaler(),
-            LogisticRegression(C=regularization_c, class_weight="balanced", max_iter=1000),
+            LogisticRegression(alpha=alpha, class_weight="balanced", max_iter=1000),
         )
         pipeline.fit(features, labels_arr, logisticregression__sample_weight=weights)
         scaler: StandardScaler = pipeline.named_steps["standardscaler"]
@@ -212,7 +213,7 @@ class SREJevTrainer:
             oof_logits = cross_val_predict(
                 make_pipeline(
                     StandardScaler(),
-                    LogisticRegression(C=regularization_c, class_weight="balanced", max_iter=1000),
+                    LogisticRegression(alpha=alpha, class_weight="balanced", max_iter=1000),
                 ),
                 features,
                 labels_arr,

@@ -533,8 +533,49 @@ def main() -> None:
         for row in hard_neg_train[::2]
     ]
 
+    # Structural same-service / different-root-cause sibling negatives (no held-out eval strings!).
+    by_service: dict[str, list[tuple[str, str]]] = {}
+    for path in sorted(runbooks_dir.glob("*.md")):
+        svc = path.stem.split("_")[0].lower()
+        title = ""
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("# "):
+                title = line.removeprefix("# ").replace("Title:", "").strip()
+                break
+        if title:
+            by_service.setdefault(svc, []).append((path.name, title))
+
+    sibling_negs: list[dict] = []
+    for svc, items in sorted(by_service.items()):
+        if len(items) < 2:
+            continue
+        for idx, (src_name, title) in enumerate(items):
+            sibling_name = items[(idx + 1) % len(items)][0]
+            # Emit both known-service and service=None sibling collision negatives.
+            for drop_svc in (False, True):
+                sibling_negs.append(
+                    {
+                        "log": title,
+                        "service": None if drop_svc else svc,
+                        "forced_source": sibling_name,
+                        "label": 0,
+                        "sample_weight": 2.0,
+                        "source": f"sibling_neg:{src_name}->{sibling_name}",
+                        "kind": "sibling_same_service_no_svc" if drop_svc else "sibling_same_service",
+                    }
+                )
+
     # Weight hard negatives via sample_weight=3.0 (no literal row duplication across CV folds)
-    combined_train = pos_train + wrapped_pos + loghub_train + so_train + hard_neg_train + wrapped_hard_neg + mismatch_train
+    combined_train = (
+        pos_train
+        + wrapped_pos
+        + loghub_train
+        + so_train
+        + hard_neg_train
+        + wrapped_hard_neg
+        + mismatch_train
+        + sibling_negs
+    )
     train_path = external_dir / "jev_training_pool.jsonl"
     train_path.parent.mkdir(parents=True, exist_ok=True)
     with train_path.open("w", encoding="utf-8") as handle:
@@ -562,7 +603,7 @@ def main() -> None:
     print(
         f"Saved {len(combined_train)} train rows -> {train_path} "
         f"(pos={len(pos_train)} [service_dropout={dropout_count}], loghub={len(loghub_train)}, "
-        f"so={len(so_train)}, hard_neg={len(hard_neg_train)}@w=3.0)"
+        f"so={len(so_train)}, hard_neg={len(hard_neg_train)}@w=3.0, sibling_neg={len(sibling_negs)}@w=2.0)"
     )
     print(
         f"Saved {len(adversarial_eval)} adversarial eval rows -> {eval_path} "

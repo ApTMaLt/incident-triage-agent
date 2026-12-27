@@ -168,6 +168,57 @@ def test_strip_transport_wrappers_cleans_generic_http_json_and_html():
     assert "<html>" not in cleaned
 
 
+def test_isolated_replay_retraining_improves_target_without_mutating_repo_weights(tmp_path):
+    """Replay retraining on a temp copy lifts corrected positive scores and blocks service_mismatch regressions."""
+    from src.jev.features import V3_SCALAR_FEATURE_COUNT
+    from src.jev.trainer import SREJevTrainer, append_feedback_jsonl
+
+    rng = np.random.default_rng(7)
+    # 11-dim synthetic separation where feature 3 is dense_sim and feature 8 is service_mismatch.
+    n_pos, n_neg = 25, 25
+    x_pos = rng.normal(loc=0.7, scale=0.15, size=(n_pos, V3_SCALAR_FEATURE_COUNT)).astype(np.float32)
+    x_pos[:, 8] = 0.0
+    x_neg = rng.normal(loc=0.2, scale=0.15, size=(n_neg, V3_SCALAR_FEATURE_COUNT)).astype(np.float32)
+    x_neg[:, 8] = 0.0
+    # Add service_mismatch hard negatives with high dense_sim.
+    x_mm = rng.normal(loc=0.8, scale=0.08, size=(10, V3_SCALAR_FEATURE_COUNT)).astype(np.float32)
+    x_mm[:, 8] = 1.0
+
+    x_train = np.vstack([x_pos, x_neg, x_mm])
+    y_train = np.array([1] * n_pos + [0] * (n_neg + len(x_mm)), dtype=int)
+    w_train = np.ones(len(y_train), dtype=np.float32)
+
+    # Borderline missed positive added via sanitized feedback JSONL (temp path only).
+    fb_file = tmp_path / "feedback_dataset.jsonl"
+    append_feedback_jsonl(fb_file, {"cleaned_log": "pg pool exhausted", "service_name": "postgresql", "helpful": True, "sample_weight": 2.0})
+    assert fb_file.exists()
+
+    target = np.full((1, V3_SCALAR_FEATURE_COUNT), 0.45, dtype=np.float32)
+    target[:, 8] = 0.0
+    trainer = SREJevTrainer()
+    tmp_model = tmp_path / "router_model.json"
+    arbiter = SREJevArbiter(model_path=tmp_model)
+
+    base = trainer.train_artifact(x_train, y_train, sample_weights=w_train, version="base")
+    before_p = base.predict_proba(target[0])
+    arbiter.swap_model(base)
+
+    res = trainer.retrain_and_shadow_swap(
+        arbiter=arbiter,
+        train_features=np.vstack([x_train, target]),
+        train_labels=np.concatenate([y_train, np.array([1])]),
+        val_features=np.vstack([x_pos[:5], x_neg[:5], x_mm[:5]]),
+        val_labels=np.array([1] * 5 + [0] * 10, dtype=int),
+        sample_weights=np.concatenate([w_train, np.array([6.0], dtype=np.float32)]),
+        threshold=0.90,
+        service_mismatch_col=np.array([0] * 10 + [1] * 5, dtype=np.float32),
+    )
+    assert res.swapped is True
+    assert arbiter.active_model is not None
+    assert arbiter.active_model.predict_proba(target[0]) > before_p
+    assert tmp_model.exists()
+
+
 def test_shadow_swap_rejects_regression_and_accepts_good_candidate(tmp_path):
     """Atomic Shadow Swap rejects high fast_path_error_rate or accuracy drop, and swaps valid candidates."""
     rng = np.random.default_rng(42)

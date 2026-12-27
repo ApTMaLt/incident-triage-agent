@@ -1,33 +1,30 @@
 # Backlog: SRE-Jev & SLOW_PATH Improvements
 
-## 1. [DONE — `v2.1-scaled-8-dropout`] Обучение `SRE-Jev` с `service-dropout` (без подгонки `JEV_CONFIDENCE_THRESHOLD`)
+## 1. [DONE — Stage 5 & Stage 6] `service-dropout`, `service_mismatch` split & 3-zone `SAFE_ABSTAIN`
 
-**Статус:** Закрыто (Stage 5 в `docs/SRE_JEV_EXPERIMENT.md`). При неизменном `JEV_CONFIDENCE_THRESHOLD=0.90` консервативный dropout (`34` строки) прошёл строгий тройной гейт (`adv_neg_fpr == 0.000`, `adv_hard_neg_fpr == 0.000`, `bench_neg_fpr == 0.000`), снизил вес `service_match` (`+1.3881 → +0.6238`) и поднял `mean_prob` на `pos_no_service_hint` в **2.6×** (`0.216 → 0.561`, `fast: 0/20 → 1/20`). Агрессивный dropout (`179` строк) отклонён гейтом (`adv_neg_fpr = 0.012`, `bench_neg_fpr = 0.125`).
-
-**Следующий структурный шаг (если понадобится ещё выше `fast_path_rate` без имени сервиса):** разделить бинарный `service_match` на два ортогональных признака: `service_unknown` (`detected_service is None`) и `service_mismatch` (`detected_service != runbook_service`).
+**Статус:** Закрыто (`v2.1-scaled-8-dropout` в `data/jev_models/router_model.json`, архитектура `v3` в `src/jev/{features,arbiter,trainer}.py` и `docs/SRE_JEV_EXPERIMENT.md`).
+- Консервативный `service-dropout` (`34` строки) прошёл строгий тройной гейт (`0.000` FPR) и поднял `mean_prob` на `pos_no_service_hint` в **2.6×** (`0.216 → 0.561`).
+- В Stage 6 исправлены BM25-only cosine backfill (`src/rag/retriever.py`), добавлен универсальный `strip_transport_wrappers()` (`src/agent/tools/log_parser.py`), разделены `service_unknown` (`0/0`) и `service_mismatch` (`0/1`) на 11 признаков и внедрён 3-зонный safety net (`FAST_PATH`, `SLOW_PATH`, `SAFE_ABSTAIN`).
+- На живой фабрике (`n=22`) инверсия ранжирования устранена (`0.613–0.905` vs `0.000–0.014`), первый живой **`FAST_PATH`** (`nginx_413` на замороженном `unseen_v2`, `0` ложных), **`SAFE_ABSTAIN`** заблокировал `9/22` несовпадающих по сервису матчей.
+- Открытый шаг: дожать продвижение `v3-scaled-11-conformal` через структурные same-service sibling-негативы (без ослабления гейта `0.000`) и проверить цикл replay дообучения.
 
 ---
 
-## 2. Убрать anchor bias от pre-fetched RAG-кандидата на `SLOW_PATH` (OOD → `Сервис: docker`)
+## 2. [PARTIALLY DONE] Anchor bias от pre-fetched RAG-кандидата на `SLOW_PATH`
 
-**Проблема:**
-На живом E2E-прогоне `qwen2.5-devops:7b` получила OOD-вопрос *«How do I bake a chocolate cake with strawberries?»*.
-Модель корректно отказалась от ранбука (`runbook_relevant=False`), **но**:
-1. на первом ходе ReAct всё равно дёрнула `check_service_health(service_name='docker')` (`17.8 с` впустую);
-2. в финальном отчёте указала `Сервис: docker` вместо `unknown`.
+**Проблема:** На ранних E2E-прогонах 7B-модель цеплялась за pre-fetched кандидата при несовпадении сервиса.
 
-**Корневая причина:**
-В `src/agent/orchestrator.py` блок `Pre-fetched runbook candidate from raw log (...)` подмешивается в `messages[1]["content"]` на `SLOW_PATH` **всегда**, даже если у кандидата нет совпадения по сервису (`initial_service_match=False`) и низкий `bm25_hit` / `dense_sim`. Небольшая 7B-модель цепляется за имя сервиса из этого якоря.
+**Что уже закрыто:**
+- В `src/agent/orchestrator.py` при вердикте `SAFE_ABSTAIN` (`service_mismatch >= 0.5` или `confidence <= tau_lo`) pre-fetch на `SLOW_PATH` полностью пропускается.
+- В `src/agent/report_builder.py` / `telemetry_localizer.py` авторитетная локализация определяется по RED-телеметрии и read-only пробам.
 
-**Сравнение вариантов фикса:**
+**Что осталось проверить:**
+- Отдельный прогон `core20` + 5 EN/RU OOD-кейсов после внедрения `SAFE_ABSTAIN`, чтобы измерить экономию лишних `check_service_health` и сохранение `HIT` на кейсе `Kafka`.
 
-| Вариант | Как работает | Плюсы | Минусы / риски |
-|---|---|---|---|
-| **A. Условный pre-fetch** *(рекомендуемый основной фикс)* | Подмешивать `Pre-fetched runbook candidate` на `SLOW_PATH` **только** когда есть минимальное основание (например, `initial_service_match` ИЛИ `bm25_hit >= 0.5` ИЛИ уверенность `SRE-Jev` выше нижней отсечки, выбранной по CV, а не на глаз). | Убирает якорь на явном OOD и экономит лишний tool-call (`~15–20 с`). | Нужно аккуратно проверить на `core20` / кейсе #2 (Kafka), чтобы не потерять ускорение `130s → 36s` на настоящих инцидентах. |
-| **B. Детерминированная защита в `ReportBuilder`** *(быстрая страховка)* | Если `runbook_relevant=False` **и** `detect_target_service(raw_log) is None`, нормализовать `service_name` в отчёте к `"unknown"`. | Дёшево, 100% предсказуемо, сразу убирает галлюцинацию `Сервис: docker` в UI/Telegram. | Не предотвращает лишний вызов `check_service_health` внутри ReAct-цикла. |
-| **C. Ранний OOD fast-reject без LLM** | Если `bm25_hit == 0`, `service_match == 0`, `has_fatal == 0`, `has_exc == 0` и `jev_confidence` очень низок — сразу возвращать `runbook_relevant=False` без вызова LLM. | Экономит `~40 с` GPU на мусорных/не-SRE вопросах. | Высокий риск отсечь редкий RU-инцидент без знакомых токенов; требует отдельного замера recall на негативах/позитивах. |
+---
 
-**Рекомендуемый порядок:**
-1. Внедрить **B** (безопасная 3-строчная нормализация в `src/agent/report_builder.py` + юнит-тест).
-2. Проверить **A** на наборе: `core20` + 5 OOD-кейсов (EN+RU) и измерить, сколько раз уходит лишний `check_service_health` и сохраняется ли `HIT` на кейсе #2 (`Kafka`).
-3. **C** не включать без отдельного замера на реальных прод-логах.
+## 3. Открытые пункты по оценке и песочнице
+
+- **Честный L4 (Track A):** привязать распознанные безопасные команды ранбуков к контейнерам `factory-*` через отдельный адаптер внутри `scripts/eval_l4_sandbox.py` (не трогая `CommandRiskGuardrail` и Track B).
+- **Stage 2 `retry_masked_degradation`:** устранить гонку `HTTP 500` при инъекции токсика в `scripts/run_factory_v2.py`.
+- **Внешний независимый бенчмарк:** прогнать пайплайн без изменения ранбуков и порогов на внешнем наборе (Loghub/постмортемы) и зафиксировать честный отчёт в `docs/EXTERNAL_EVAL_REPORT.md`.

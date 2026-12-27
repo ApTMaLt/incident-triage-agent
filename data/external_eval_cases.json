@@ -1,0 +1,182 @@
+[
+  {
+    "id": "ext_pm_cloudflare_2019_regex",
+    "source": "Cloudflare public postmortem (2019-07-02 WAF outage)",
+    "url": "https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/",
+    "service": "nginx",
+    "expected_runbook": null,
+    "category": "uncovered_external_postmortem",
+    "log": "WAF worker CPU pegged at 100% due to catastrophic backtracking in newly deployed PCRE regex rule; edge nodes returning HTTP 502 globally"
+  },
+  {
+    "id": "ext_pm_cloudflare_2020_bgp",
+    "source": "Cloudflare public postmortem (2020-07-17 backbone outage)",
+    "url": "https://blog.cloudflare.com/cloudflare-outage-on-july-17-2020/",
+    "service": "network",
+    "expected_runbook": null,
+    "category": "uncovered_external_postmortem",
+    "log": "Bad BGP prefix-limit configuration on Atlanta router caused traffic tromboning and 50% packet loss across backbone links"
+  },
+  {
+    "id": "ext_pm_gitlab_2017_pg_repl",
+    "source": "GitLab public postmortem (2017-01-31 database incident)",
+    "url": "https://about.gitlab.com/blog/2017/02/10/postmortem-of-database-outage-of-january-31/",
+    "service": "postgresql",
+    "expected_runbook": null,
+    "category": "uncovered_external_postmortem",
+    "log": "FATAL: requested WAL segment 00000004000018AB000000F2 has already been removed on primary; secondary replication lag exceeded 4GB"
+  },
+  {
+    "id": "ext_pm_github_2018_mysql_split",
+    "source": "GitHub public postmortem (2018-10-21 data infrastructure incident)",
+    "url": "https://github.blog/news-insights/company-news/oct21-post-incident-analysis/",
+    "service": "mysql",
+    "expected_runbook": null,
+    "category": "uncovered_external_postmortem",
+    "log": "Orchestrator detected 43-second East/West network partition and promoted backup MySQL cluster, causing dual-primary divergent transactions"
+  },
+  {
+    "id": "ext_pm_slack_2021_aws_transit",
+    "source": "Slack engineering postmortem (2021-01-04 outage)",
+    "url": "https://slack.engineering/slacks-outage-on-january-4th-2021/",
+    "service": "network",
+    "expected_runbook": null,
+    "category": "uncovered_external_postmortem",
+    "log": "Autoscaling wave exceeded AWS Transit Gateway bandwidth and port allocation ceiling, triggering cascading connection timeouts across availability zones"
+  },
+  {
+    "id": "ext_pm_fastly_2021_vcl",
+    "source": "Fastly public postmortem (2021-06-08 global outage)",
+    "url": "https://www.fastly.com/blog/summary-of-june-8-outage",
+    "service": "nginx",
+    "expected_runbook": null,
+    "category": "uncovered_external_postmortem",
+    "log": "Undiscovered software bug triggered by valid customer VCL setting caused 85% of CDN POPs to return HTTP 503 Service Unavailable"
+  },
+  {
+    "id": "ext_pm_meta_2021_bgp_withdraw",
+    "source": "Meta engineering postmortem (2021-10-04 DNS/BGP outage)",
+    "url": "https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/",
+    "service": "dns",
+    "expected_runbook": null,
+    "category": "uncovered_external_postmortem",
+    "log": "Backbone maintenance command withdrew all BGP routes to authoritative DNS servers; recursive resolvers returned SERVFAIL globally"
+  },
+  {
+    "id": "ext_pm_aws_2021_useast1_internal",
+    "source": "AWS public event summary (2021-12-07 US-EAST-1)",
+    "url": "https://aws.amazon.com/message/12721/",
+    "service": "network",
+    "expected_runbook": null,
+    "category": "uncovered_external_postmortem",
+    "log": "Automated scaling activity triggered latent bug causing surge of internal DNS and control-plane connection storms impairing EC2/ECS/EKS APIs"
+  },
+  {
+    "id": "ext_pm_stripe_2019_db_latency",
+    "source": "Stripe incident style (DB connection storm)",
+    "url": "https://status.stripe.com/",
+    "service": "postgresql",
+    "expected_runbook": "postgresql_pool_exhaustion.md",
+    "category": "covered_external_symptom",
+    "log": "psycopg2.OperationalError: FATAL: sorry, too many clients already — API workers saturated database pool after retry spike"
+  },
+  {
+    "id": "ext_pm_shopify_style_redis_oom",
+    "source": "Real-world Redis production alert (noeviction OOM)",
+    "url": "https://redis.io/docs/latest/develop/reference/eviction/",
+    "service": "redis",
+    "expected_runbook": "redis_oom_maxmemory.md",
+    "category": "covered_external_symptom",
+    "log": "redis.exceptions.ResponseError: OOM command not allowed when used memory > 'maxmemory' while writing checkout session cache"
+  },
+  {
+    "id": "ext_pm_k8s_image_pull_dockerhub",
+    "source": "Real-world Kubernetes deployment alert (registry rate limit)",
+    "url": "https://kubernetes.io/docs/concepts/containers/images/",
+    "service": "kubernetes",
+    "expected_runbook": "kubernetes_image_pull_backoff.md",
+    "category": "covered_external_symptom",
+    "log": "Warning Failed pod/payments-7d9f8c: Failed to pull image: rpc error: toomanyrequests: You have reached your pull rate limit; ErrImagePull / ImagePullBackOff"
+  },
+  {
+    "id": "ext_pm_nginx_upload_413",
+    "source": "Real-world Nginx ingress alert (large webhook payload)",
+    "url": "https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size",
+    "service": "nginx",
+    "expected_runbook": "nginx_413_request_entity_too_large.md",
+    "category": "covered_external_symptom",
+    "log": "2025/09/14 11:22:08 [error] 29#29: *8841 client intended to send too large body: 4194304 bytes, request: POST /webhooks/import HTTP/1.1, status 413"
+  },
+  {
+    "id": "ext_pm_kafka_consumer_rebalance",
+    "source": "Real-world Apache Kafka consumer group stall",
+    "url": "https://kafka.apache.org/documentation/#consumerconfigs_max.poll.interval.ms",
+    "service": "kafka",
+    "expected_runbook": "kafka_rebalance_timeout.md",
+    "category": "covered_external_symptom",
+    "log": "org.apache.kafka.clients.consumer.CommitFailedException: Commit cannot be completed since the group has already rebalanced and assigned the partitions to another member"
+  },
+  {
+    "id": "ext_pm_docker_oom_137",
+    "source": "Real-world container OOM kill alert",
+    "url": "https://docs.docker.com/engine/containers/resource_constraints/",
+    "service": "docker",
+    "expected_runbook": "docker_exit_code_137.md",
+    "category": "covered_external_symptom",
+    "log": "Container worker-billing exited unexpectedly with exit code 137 (OOMKilled=true, cgroup memory limit exceeded)"
+  },
+  {
+    "id": "ext_pm_etcd_quota_alarm",
+    "source": "Real-world Kubernetes control-plane etcd space alarm",
+    "url": "https://etcd.io/docs/v3.5/op-guide/maintenance/#space-quota",
+    "service": "etcd",
+    "expected_runbook": "etcd_cluster_database_space_exceeded.md",
+    "category": "covered_external_symptom",
+    "log": "etcdserver: mvcc: database space exceeded; alarm:NOSPACE active blocking all cluster writes"
+  },
+  {
+    "id": "ext_pm_terraform_dynamo_lock",
+    "source": "Real-world CI pipeline Terraform state lock conflict",
+    "url": "https://developer.hashicorp.com/terraform/language/state/locking",
+    "service": "terraform",
+    "expected_runbook": "terraform_state_lock_error.md",
+    "category": "covered_external_symptom",
+    "log": "Error: Error acquiring the state lock: ConditionalCheckFailedException: Lock Info ID already held by pipeline job #4812"
+  },
+  {
+    "id": "ext_pm_clickhouse_merges",
+    "source": "Real-world ClickHouse ingestion backpressure",
+    "url": "https://clickhouse.com/docs/en/guides/developer/troubleshooting",
+    "service": "clickhouse",
+    "expected_runbook": null,
+    "category": "uncovered_external_fault",
+    "log": "Code: 252. DB::Exception: Too many parts (312) in all partitions in table events_raw. Merges are processing significantly slower than inserts"
+  },
+  {
+    "id": "ext_pm_envoy_circuit_breaker",
+    "source": "Real-world Envoy service-mesh overflow",
+    "url": "https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/circuit_breaking",
+    "service": "envoy",
+    "expected_runbook": null,
+    "category": "uncovered_external_fault",
+    "log": "upstream connect error or disconnect/reset before headers. reset reason: overflow (UO flag, circuit breaker pending requests exceeded)"
+  },
+  {
+    "id": "ext_pm_coredns_conntrack",
+    "source": "Real-world Linux/K8s conntrack exhaustion",
+    "url": "https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/",
+    "service": "kubernetes",
+    "expected_runbook": null,
+    "category": "uncovered_external_fault",
+    "log": "kernel: nf_conntrack: table full, dropping packet; CoreDNS sporadic 5s UDP DNS lookup timeouts across worker node pool"
+  },
+  {
+    "id": "ext_pm_prometheus_oom_wal",
+    "source": "Real-world Prometheus TSDB cardinality surge",
+    "url": "https://prometheus.io/docs/prometheus/latest/storage/",
+    "service": "prometheus",
+    "expected_runbook": null,
+    "category": "uncovered_external_fault",
+    "log": "tsdb compaction failed due to high series churn from unbounded user_id label; WAL replay exceeded pod memory limit causing restart loop"
+  }
+]

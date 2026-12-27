@@ -217,6 +217,41 @@ Trained on `2,921` rows with runbook-grouped 80/20 train/calibration split (`n_c
 - **Key standardized weights:** `service_mismatch = -1.3433`, `bm25_is_top1 = +0.9378`, `bm25_hit = +0.6201`, `has_fatal = +0.4074`, `top1_dense_sim = +3.0783`.
 - **Why `router_model.json` was NOT overwritten:** `1/84` `adv_neg_fpr = 0.012` from one sibling collision (`[no_svc] kubernetes_crashloop_no_logs.md` vs `kubernetes_debug_previous_logs.md`, `prob=0.992`). Keeping the strict `0.000` swap gate untouched preserved `v2.1` as the active artifact while recording the exact `v3` metrics.
 
+## Stage 7 — Structural Sibling Negatives & `v3-scaled-11-conformal` Promotion
+
+Adding **186 structural same-service / different-root-cause sibling negative pairs** (`label=0`, `sample_weight=2.0`, both `service=<svc>` and `service=None`, zero held-out eval strings) to `scripts/prepare_jev_dataset.py` (`3,107` total rows, `3,055` vectorized) resolved the sibling collision **without weakening any safety gate** and also eliminated all `sklearn` `C` deprecation warnings (`alpha=1.0 / regularization_c`).
+
+### Promoted Active Artifact (`data/jev_models/router_model.json` = `v3-scaled-11-conformal`)
+
+| Metric | `v2.1-scaled-8-dropout` | **`v3-scaled-11-conformal` (promoted)** | Delta |
+|---|---:|---:|---:|
+| Adversarial `accuracy` | `0.928` | **`0.947`** | `+0.019` |
+| Adversarial `balanced_accuracy` | `0.920` | **`0.947`** | `+0.027` |
+| Adversarial `pr_auc` | `0.979` | **`0.984`** | `+0.005` |
+| Adversarial **`brier`** | `0.0626` | **`0.0364`** | **`−42%`** |
+| Adversarial **`ece`** | `0.0791` | **`0.0202`** | **`−74%`** |
+| Adversarial `neg_fpr` / `hard_neg_fpr` | `0.000` / `0.000` | **`0.000` / `0.000`** | **0 FP** |
+| Adversarial `raw_mismatch_fast` | — | **`0`** | blocked |
+| Exact Clopper-Pearson 95% FPR upper (eval) | `≤0.036` | **`0.0354`** *(cal: `tau_hi=0.99`, `tau_lo=0.59`, `cal_upper_95=0.0508`)* | explicit bound |
+
+**Key standardized coefficients:** `top1_dense_sim=+3.0993`, `bm25_is_top1=+1.1701`, `service_mismatch=-1.0908`, `bm25_hit=+0.5476`, `has_fatal=+0.4203`, `service_match=+0.1190` *(no longer dominates!)*.
+
+### Live Validation of Promoted `v3`
+- **Live Docker chaos factory (`stage1_dev` + frozen `unseen_v2` `9a393e6`, `n=22`):**
+  - Clean separation: true hits **`0.870–0.988`** (`nginx_413` `0.986 / 0.988`, `pg_pool` `0.911 / 0.881`, `redis_oom` `0.905 / 0.870`) vs non-hits **`0.000–0.032`**.
+  - **`SAFE_ABSTAIN` safety net:** jumped **`9/22 → 16/22`**.
+  - **`FALSE_FAST`: `0`**, **`FAST_PATH`: `0/22`** *(honest trade-off: conformal `tau_hi=0.99` sat `0.002` above `nginx_413`'s `0.988` due to 2 noisy calibration negatives at `0.991–0.992`).*
+- **External independent benchmark (`docs/EXTERNAL_EVAL_REPORT.md`, `n=20`, zero new runbooks):**
+  - Covered external `Recall@1`: **`8/8 (1.000)`**, `FAST_PATH`: **`1/8`** (`etcd_quota` `p=0.992`).
+  - Uncovered public postmortems/external faults (`n=12`): **`SAFE_ABSTAIN = 10/12 (0.833)`**, **`FALSE_FAST = 0/12 (0.000)`**.
+
+### Isolated Continual-Learning Replay Verification (`scripts/verify_jev_replay.py`)
+
+Verified on a temporary model copy (`tmp_path`, zero mutation to `data/jev_models/router_model.json` or `feedback_dataset.jsonl`) injecting 2 sanitized operator corrections (`pg_pool`, `redis_oom`, `sample_weight=2.0`) alongside sampled base pool + all `hard_neg` / `service_mismatch` / `sibling_neg`:
+- **Shadow swap:** `swapped=True` (`reason=shadow_swap_accepted`, `bal_acc=0.9535`, `tau_hi=0.87`, `tau_lo=0.47`, `k=0` Clopper-Pearson `upper_95=0.0512`).
+- **Target probability lift:** `pg_pool: 0.5528 → 0.9940`, `redis_oom: 0.8019 → 0.9982`.
+- **Frozen `unseen_v2` (`9a393e6`):** **`fast_hits=3/3`**, **`false_fast=0/3`**, **`safe_abstain=2`** (including blocking `u2_billing_paused` even at raw `p=0.990` via `service_mismatch_blocked`!).
+
 ## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
 
 Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 runbooks (478 chunks), comparing hybrid RRF baseline vs RRF + CPU ONNX `TextCrossEncoder` (`Xenova/ms-marco-MiniLM-L-6-v2`):

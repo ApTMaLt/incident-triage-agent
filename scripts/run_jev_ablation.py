@@ -56,8 +56,20 @@ def _vectorize_v3(
             continue
         query = strip_transport_wrappers(raw_log)
         svc = rec.get("service")
-        result = retriever.retrieve(query=query, n_results=2, preferred_service=svc if not rec.get("wrong_service_pair") else None)
+        result = retriever.retrieve(
+            query=query,
+            n_results=5 if rec.get("forced_source") else 2,
+            preferred_service=svc if not rec.get("wrong_service_pair") else None,
+        )
         matches = list(result.get("matches") or [])
+        forced_src = rec.get("forced_source")
+        if forced_src:
+            # Place the designated wrong sibling candidate at rank 1 to capture authentic sibling-collision features.
+            hit = [m for m in matches if str(m.get("source_file", "")) == forced_src]
+            rest = [m for m in matches if str(m.get("source_file", "")) != forced_src]
+            if not hit:
+                continue
+            matches = (hit + rest)[:2]
         sig = extract_retrieval_signals(
             query,
             matches,
@@ -157,7 +169,7 @@ def main() -> None:
 
     pipe = make_pipeline(
         StandardScaler(),
-        LogisticRegression(C=0.1, class_weight="balanced", max_iter=1000),
+        LogisticRegression(alpha=10.0, class_weight="balanced", max_iter=1000),
     )
     pipe.fit(x_tr, y_tr, logisticregression__sample_weight=w_tr)
     cal_logits = pipe.decision_function(x_cal)
@@ -186,7 +198,7 @@ def main() -> None:
     # Fit final production coefficients on full pool while keeping calibration-derived thresholds!
     final_pipe = make_pipeline(
         StandardScaler(),
-        LogisticRegression(C=0.1, class_weight="balanced", max_iter=1000),
+        LogisticRegression(alpha=10.0, class_weight="balanced", max_iter=1000),
     )
     final_pipe.fit(x_all, y_all, logisticregression__sample_weight=w_all)
     scaler: StandardScaler = final_pipe.named_steps["standardscaler"]

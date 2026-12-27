@@ -258,17 +258,21 @@ def _run_dev_suite() -> None:
         )
     )
 
-    # 2. Retry-masked failure: Redis cut briefly so attempt 1 fails, retries absorb it after restore -> HTTP 200!
+    # 2. Retry-masked failure: deterministic reset_peer toxic closes initial attempts at 250ms, then clears
+    # mid-flight so retries absorb the transient blip cleanly and return HTTP 200 with retries > 0.
     def _workload_retry_masked(_onset: dict[str, float]) -> tuple[int | None, float, str]:
-        httpx.post(f"{TOXIPROXY_URL}/proxies/redis", json={"enabled": False})
+        httpx.post(
+            f"{TOXIPROXY_URL}/proxies/redis/toxics",
+            json={"name": "retry_blip", "type": "timeout", "stream": "downstream", "toxicity": 1.0, "attributes": {"timeout": 250}},
+        )
 
         def _restore() -> None:
-            time.sleep(0.05)
-            httpx.post(f"{TOXIPROXY_URL}/proxies/redis", json={"enabled": True})
+            time.sleep(0.35)
+            httpx.delete(f"{TOXIPROXY_URL}/proxies/redis/toxics/retry_blip")
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             fut = pool.submit(_restore)
-            res = _http_get(f"{NGINX_URL}/cache?retries=4", timeout=6.0)
+            res = _http_get(f"{NGINX_URL}/cache?retries=8", timeout=8.0)
             fut.result()
             return res
 

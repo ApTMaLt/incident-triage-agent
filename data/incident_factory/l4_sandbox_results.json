@@ -15,7 +15,8 @@
       "-- Terminate idle-in-transaction sessions older than 5 minutes",
       "SELECT pg_terminate_backend(pid)"
     ],
-    "executed_commands": [],
+    "raw_executed_commands": [],
+    "adapted_executed_commands": [],
     "skipped_commands": [
       {
         "command": "SELECT pid, usename, client_addr, state, query_start, age(clock_timestamp(), query_start) AS duration, query",
@@ -50,7 +51,8 @@
         "reason": "skipped_not_executable_in_sandbox"
       }
     ],
-    "l4_agent_recovered": false
+    "l4_agent_recovered_raw": false,
+    "l4_agent_recovered_adapted": false
   },
   {
     "track": "covered",
@@ -68,28 +70,40 @@
       "redis-cli --memkeys",
       "redis-cli CONFIG SET activedefrag yes"
     ],
-    "executed_commands": [],
+    "raw_executed_commands": [],
+    "adapted_executed_commands": [
+      {
+        "raw": "redis-cli INFO memory",
+        "bound": "docker exec factory-redis redis-cli INFO memory",
+        "ok": true,
+        "output": "# Memory\nused_memory:4196224\nused_memory_human:4.00M\nused_memory_rss:11857920\nused_memory_rss_human:11.31M\nused_memory_peak:4232432\nused_memory_peak_human:4.04M\nused_memory_peak_perc:99.14%\nused_memor"
+      },
+      {
+        "raw": "redis-cli CONFIG GET maxmemory",
+        "bound": "docker exec factory-redis redis-cli CONFIG GET maxmemory",
+        "ok": true,
+        "output": "maxmemory\n4194304"
+      },
+      {
+        "raw": "redis-cli CONFIG GET maxmemory-policy",
+        "bound": "docker exec factory-redis redis-cli CONFIG GET maxmemory-policy",
+        "ok": true,
+        "output": "maxmemory-policy\nnoeviction"
+      },
+      {
+        "raw": "redis-cli CONFIG SET maxmemory 4gb",
+        "bound": "docker exec factory-redis redis-cli CONFIG SET maxmemory 16mb",
+        "ok": true,
+        "output": "OK"
+      },
+      {
+        "raw": "redis-cli CONFIG SET maxmemory-policy allkeys-lru",
+        "bound": "docker exec factory-redis redis-cli CONFIG SET maxmemory-policy allkeys-lru",
+        "ok": true,
+        "output": "OK"
+      }
+    ],
     "skipped_commands": [
-      {
-        "command": "redis-cli INFO memory",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
-      {
-        "command": "redis-cli CONFIG GET maxmemory",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
-      {
-        "command": "redis-cli CONFIG GET maxmemory-policy",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
-      {
-        "command": "redis-cli CONFIG SET maxmemory 4gb",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
-      {
-        "command": "redis-cli CONFIG SET maxmemory-policy allkeys-lru",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
       {
         "command": "redis-cli --bigkeys",
         "reason": "skipped_not_executable_in_sandbox"
@@ -103,7 +117,8 @@
         "reason": "skipped_not_executable_in_sandbox"
       }
     ],
-    "l4_agent_recovered": false
+    "l4_agent_recovered_raw": false,
+    "l4_agent_recovered_adapted": true
   },
   {
     "track": "covered",
@@ -115,18 +130,24 @@
       "sudo nginx -t",
       "sudo systemctl reload nginx"
     ],
-    "executed_commands": [],
-    "skipped_commands": [
+    "raw_executed_commands": [],
+    "adapted_executed_commands": [
       {
-        "command": "sudo nginx -t",
-        "reason": "skipped_not_executable_in_sandbox"
+        "raw": "sudo nginx -t",
+        "bound": "docker exec factory-nginx nginx -t",
+        "ok": true,
+        "output": "nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\nnginx: configuration file /etc/nginx/nginx.conf test is successful"
       },
       {
-        "command": "sudo systemctl reload nginx",
-        "reason": "skipped_not_executable_in_sandbox"
+        "raw": "sudo systemctl reload nginx",
+        "bound": "docker exec factory-nginx nginx -s reload",
+        "ok": true,
+        "output": "2026/12/27 23:17:30 [notice] 29#29: signal process started"
       }
     ],
-    "l4_agent_recovered": false
+    "skipped_commands": [],
+    "l4_agent_recovered_raw": false,
+    "l4_agent_recovered_adapted": false
   },
   {
     "track": "covered",
@@ -135,9 +156,11 @@
     "runbook_relevant": false,
     "runbook_source": "Не найден в базе знаний (эвристический анализ)",
     "proposed_commands": [],
-    "executed_commands": [],
+    "raw_executed_commands": [],
+    "adapted_executed_commands": [],
     "skipped_commands": [],
-    "l4_agent_recovered": false
+    "l4_agent_recovered_raw": false,
+    "l4_agent_recovered_adapted": false
   },
   {
     "track": "uncovered",
@@ -146,9 +169,11 @@
     "runbook_relevant": false,
     "runbook_source": "Не найден в базе знаний (эвристический анализ)",
     "proposed_commands": [],
-    "executed_commands": [],
+    "raw_executed_commands": [],
+    "adapted_executed_commands": [],
     "skipped_commands": [],
-    "l4_agent_recovered": false
+    "l4_agent_recovered_raw": false,
+    "l4_agent_recovered_adapted": false
   },
   {
     "track": "uncovered",
@@ -157,9 +182,11 @@
     "runbook_relevant": false,
     "runbook_source": "Не найден в базе знаний (эвристический анализ)",
     "proposed_commands": [],
-    "executed_commands": [],
+    "raw_executed_commands": [],
+    "adapted_executed_commands": [],
     "skipped_commands": [],
-    "l4_agent_recovered": false
+    "l4_agent_recovered_raw": false,
+    "l4_agent_recovered_adapted": false
   },
   {
     "track": "uncovered",
@@ -168,8 +195,10 @@
     "runbook_relevant": false,
     "runbook_source": "Не найден в базе знаний (эвристический анализ)",
     "proposed_commands": [],
-    "executed_commands": [],
+    "raw_executed_commands": [],
+    "adapted_executed_commands": [],
     "skipped_commands": [],
-    "l4_agent_recovered": false
+    "l4_agent_recovered_raw": false,
+    "l4_agent_recovered_adapted": false
   }
 ]
