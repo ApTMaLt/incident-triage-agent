@@ -241,8 +241,8 @@ Adding **186 structural same-service / different-root-cause sibling negative pai
   - Clean separation: true hits **`0.870–0.988`** (`nginx_413` `0.986 / 0.988`, `pg_pool` `0.911 / 0.881`, `redis_oom` `0.905 / 0.870`) vs non-hits **`0.000–0.032`**.
   - **`SAFE_ABSTAIN` safety net:** jumped **`9/22 → 16/22`**.
   - **`FALSE_FAST`: `0`**, **`FAST_PATH`: `0/22`** *(honest trade-off: conformal `tau_hi=0.99` sat `0.002` above `nginx_413`'s `0.988` due to 2 noisy calibration negatives at `0.991–0.992`).*
-- **External independent benchmark (`docs/EXTERNAL_EVAL_REPORT.md`, `n=20`, zero new runbooks):**
-  - Covered external `Recall@1`: **`8/8 (1.000)`**, `FAST_PATH`: **`1/8`** (`etcd_quota` `p=0.992`).
+- **Curated canonical symptoms (`docs/EXTERNAL_EVAL_REPORT.md`, `n=20`, zero new runbooks; not an independent external benchmark):**
+  - Covered curated `Recall@1`: **`8/8 (1.000)`**, `FAST_PATH`: **`1/8`** (`etcd_quota` `p=0.992`).
   - Uncovered public postmortems/external faults (`n=12`): **`SAFE_ABSTAIN = 10/12 (0.833)`**, **`FALSE_FAST = 0/12 (0.000)`**.
 
 ### Isolated Continual-Learning Replay Verification (`scripts/verify_jev_replay.py`)

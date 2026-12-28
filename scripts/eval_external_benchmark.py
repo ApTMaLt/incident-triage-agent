@@ -1,4 +1,4 @@
-"""Read-only external independent benchmark (zero new runbooks, zero threshold tuning)."""
+"""Read-only curated canonical symptoms report (not an independent external benchmark)."""
 
 import json
 import math
@@ -27,7 +27,7 @@ def _wilson_ci_95(hits: int, total: int) -> tuple[float, float]:
 
 
 def main() -> None:
-    """Evaluate unmodified active SRE-Jev + hybrid RAG pipeline on provenance-tagged external cases."""
+    """Evaluate unmodified active SRE-Jev + hybrid RAG pipeline on curated canonical symptom cases."""
     cases = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
     store = get_vector_store()
     retriever = RunbookRetriever(store=store)
@@ -84,19 +84,19 @@ def main() -> None:
     ff_ci = _wilson_ci_95(uncovered_false_fast, uncovered_total)
 
     lines = [
-        "# External Independent Benchmark Report",
+        "# Curated Canonical Symptoms Report (not an independent external benchmark)",
         "",
         f"**Active router artifact:** `{model_ver}` (unmodified, zero new runbooks added, zero threshold tuning).",
-        f"**Fixture:** `{FIXTURE_PATH}` (`n={len(cases)}`: `{covered_total}` covered external symptoms + `{uncovered_total}` uncovered public postmortems/external faults).",
+        f"**Fixture:** `{FIXTURE_PATH}` (`n={len(cases)}`: `{covered_total}` covered curated canonical symptoms + `{uncovered_total}` uncovered curated postmortem paraphrases).",
         "",
-        "> **Provenance & honesty note:** Cases are manually curated from public postmortems (Cloudflare, GitLab, GitHub, Slack, Fastly, Meta, AWS) and official troubleshooting docs with source URLs in `data/external_eval_cases.json`. They share zero generation code with `data/runbooks/` or `incident_factory/`. With `n=20`, Wilson 95% intervals remain wide.",
+        "> **Provenance & honesty note:** Cases are manually curated canonical error strings and one-line paraphrases of public postmortems (Cloudflare, GitLab, GitHub, Slack, Fastly, Meta, AWS) and official troubleshooting docs with source URLs in `data/external_eval_cases.json`. They are **not** raw production alerts and **not** an independent external benchmark; they share zero generation code with `data/runbooks/` or `incident_factory/`. For a real external benchmark on raw telemetry, see `docs/RCAEVAL_BENCHMARK.md`. With `n=20`, Wilson 95% intervals remain wide.",
         "",
         "## Summary Metrics",
         "",
         "| Metric | Score | Wilson 95% CI |",
         "|---|---:|---:|",
-        f"| Covered external Retrieval `Recall@1` | **{covered_hits}/{covered_total} ({covered_hits / max(1, covered_total):.3f})** | `[{cov_ci[0]:.3f}, {cov_ci[1]:.3f}]` |",
-        f"| Covered external `FAST_PATH` (correct) | **{covered_fast}/{covered_total} ({covered_fast / max(1, covered_total):.3f})** | `[{fast_ci[0]:.3f}, {fast_ci[1]:.3f}]` |",
+        f"| Covered curated Retrieval `Recall@1` | **{covered_hits}/{covered_total} ({covered_hits / max(1, covered_total):.3f})** | `[{cov_ci[0]:.3f}, {cov_ci[1]:.3f}]` |",
+        f"| Covered curated `FAST_PATH` (correct) | **{covered_fast}/{covered_total} ({covered_fast / max(1, covered_total):.3f})** | `[{fast_ci[0]:.3f}, {fast_ci[1]:.3f}]` |",
         f"| Uncovered `SAFE_ABSTAIN` rate | **{uncovered_safe_abstain}/{uncovered_total} ({uncovered_safe_abstain / max(1, uncovered_total):.3f})** | `[{abstain_ci[0]:.3f}, {abstain_ci[1]:.3f}]` |",
         f"| Uncovered `FALSE_FAST` rate (safety!) | **{uncovered_false_fast}/{uncovered_total} ({uncovered_false_fast / max(1, uncovered_total):.3f})** | `[{ff_ci[0]:.3f}, {ff_ci[1]:.3f}]` |",
         "",

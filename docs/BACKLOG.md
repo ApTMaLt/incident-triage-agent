@@ -27,7 +27,7 @@
 
 - **Честный L4 (Track A):** привязать распознанные безопасные команды ранбуков к контейнерам `factory-*` через отдельный адаптер внутри `scripts/eval_l4_sandbox.py` (не трогая `CommandRiskGuardrail` и Track B).
 - **Stage 2 `retry_masked_degradation`:** устранить гонку `HTTP 500` при инъекции токсика в `scripts/run_factory_v2.py`.
-- **Внешний независимый бенчмарк:** прогнать пайплайн без изменения ранбуков и порогов на внешнем наборе (Loghub/постмортемы) и зафиксировать честный отчёт в `docs/EXTERNAL_EVAL_REPORT.md`.
+- **Curated canonical symptoms (не независимый внешний бенчмарк):** `docs/EXTERNAL_EVAL_REPORT.md` / `data/external_eval_cases.json` — канонические строки ошибок и однострочные пересказы постмортемов; настоящий внешний бенчмарк на сырой телеметрии — `docs/RCAEVAL_BENCHMARK.md` (`scripts/eval_rcaeval.py`).
 
 ---
 
