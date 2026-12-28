@@ -16,7 +16,9 @@ import numpy as np
 from src.agent.command_extractor import extract_fenced_commands
 from src.agent.report_builder import finalize_report
 from src.core.config import settings
+from src.jev.exemplar_memory import ExemplarMemory
 from src.jev.features import (
+    EMBEDDING_DIM,
     SCALAR_FEATURE_COUNT,
     V3_SCALAR_FEATURE_COUNT,
     RetrievalSignals,
@@ -127,12 +129,32 @@ class RouteDecision:
 class SREJevArbiter:
     """System-1 CPU router gating FAST_PATH vs SLOW_PATH with strict SLA timeout and fail-safe."""
 
-    def __init__(self, model_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        model_path: str | Path | None = None,
+        exemplar_memory: ExemplarMemory | None = None,
+    ) -> None:
         self._lock = threading.RLock()
         self._model_path = Path(model_path if model_path is not None else settings.jev_model_path)
+        if exemplar_memory is not None:
+            self._exemplar_memory: ExemplarMemory | None = exemplar_memory
+        elif settings.jev_exemplar_enabled:
+            default_ex_path = (
+                self._model_path.parent / "exemplar_memory.json"
+                if model_path is not None
+                else Path(settings.jev_exemplar_path)
+            )
+            self._exemplar_memory = ExemplarMemory(default_ex_path)
+        else:
+            self._exemplar_memory = None
         self._model: JevModelArtifact | None = None
         self._executor: ThreadPoolExecutor | None = None
         self._load_if_exists()
+
+    @property
+    def exemplar_memory(self) -> ExemplarMemory | None:
+        """Return attached non-parametric ExemplarMemory store (or None)."""
+        return self._exemplar_memory
 
     def _get_executor(self) -> ThreadPoolExecutor:
         with self._lock:
@@ -175,7 +197,90 @@ class SREJevArbiter:
         """Return configured JSON model path."""
         return self._model_path
 
-    def _score_sync(self, embedding: list[float] | np.ndarray, signals: RetrievalSignals) -> RouteDecision:
+    def _check_exemplar_memory(
+        self,
+        embedding: list[float] | np.ndarray,
+        signals: RetrievalSignals,
+        *,
+        top_source: str | None = None,
+        detected_service: str | None = None,
+    ) -> RouteDecision | None:
+        """Evaluate non-parametric kNN exemplar layer after service_mismatch check and before LR."""
+        if not settings.jev_exemplar_enabled or self._exemplar_memory is None or len(self._exemplar_memory) == 0:
+            return None
+        if not top_source or signals.service_mismatch >= 0.5:
+            return None
+        arr = np.asarray(embedding, dtype=np.float32).reshape(-1)
+        if arr.size != EMBEDDING_DIM:
+            return None
+
+        match = self._exemplar_memory.lookup(arr, detected_service=detected_service)
+        if match is None:
+            return None
+        sim_thr = settings.jev_exemplar_sim_threshold
+        margin_thr = settings.jev_exemplar_margin
+        top_name = Path(top_source).name
+
+        # Competing/stronger negative exemplar blocks FAST_PATH unconditionally.
+        if match.best_neg_sim >= sim_thr and (match.best_pos_sim - match.best_neg_sim) < margin_thr:
+            return RouteDecision(
+                route="SAFE_ABSTAIN",
+                confidence=round(match.best_neg_sim, 4),
+                reason="negative_exemplar_blocked",
+                agreement_passed=False,
+            )
+        if (
+            match.best_pos_sim >= sim_thr
+            and (match.best_pos_sim - match.best_neg_sim) >= margin_thr
+            and match.best_pos_source == top_name
+        ):
+            return RouteDecision(
+                route="FAST_PATH",
+                confidence=round(match.best_pos_sim, 4),
+                reason="exemplar_memory_match",
+                agreement_passed=True,
+            )
+        return None
+
+    def _score_sync(
+        self,
+        embedding: list[float] | np.ndarray,
+        signals: RetrievalSignals,
+        *,
+        top_source: str | None = None,
+        detected_service: str | None = None,
+    ) -> RouteDecision:
+        # Hard safety net: never auto-route a runbook whose service explicitly contradicts detected_service.
+        if signals.service_mismatch >= 0.5:
+            confidence = 0.0
+            with self._lock:
+                model = self._model
+            if model is not None:
+                feats = (
+                    np.asarray(signals.as_list_v3(), dtype=np.float32)
+                    if model.feature_dim == V3_SCALAR_FEATURE_COUNT
+                    else np.asarray(signals.as_list(), dtype=np.float32)
+                    if model.feature_dim == SCALAR_FEATURE_COUNT
+                    else build_feature_vector(embedding, signals)
+                )
+                confidence = model.predict_proba(feats)
+            return RouteDecision(
+                route="SAFE_ABSTAIN",
+                confidence=round(confidence, 4),
+                reason="service_mismatch_blocked",
+                agreement_passed=False,
+            )
+
+        # Layer 2: Instant 1-shot non-parametric Exemplar Memory (zero retraining, zero dilution).
+        exemplar_decision = self._check_exemplar_memory(
+            embedding,
+            signals,
+            top_source=top_source,
+            detected_service=detected_service,
+        )
+        if exemplar_decision is not None:
+            return exemplar_decision
+
         with self._lock:
             model = self._model
         if model is None:
@@ -188,15 +293,6 @@ class SREJevArbiter:
         else:
             features = build_feature_vector(embedding, signals)
         confidence = model.predict_proba(features)
-
-        # Hard safety net: never auto-route a runbook whose service explicitly contradicts detected_service.
-        if signals.service_mismatch >= 0.5:
-            return RouteDecision(
-                route="SAFE_ABSTAIN",
-                confidence=round(confidence, 4),
-                reason="service_mismatch_blocked",
-                agreement_passed=False,
-            )
 
         active_tau_hi = model.tau_hi if model.tau_hi is not None else settings.jev_confidence_threshold
         agreement_passed = (signals.bm25_hit >= 0.5) or (signals.rrf_margin >= settings.effective_min_rrf_margin)
@@ -227,12 +323,18 @@ class SREJevArbiter:
         embedding: list[float] | np.ndarray,
         signals: RetrievalSignals,
         timeout_seconds: float | None = None,
+        *,
+        top_source: str | None = None,
+        detected_service: str | None = None,
     ) -> RouteDecision:
         """Evaluate routing decision under hard SLA timeout; fail safe to SLOW_PATH on error/timeout."""
         if not settings.jev_enabled:
             return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="jev_disabled", agreement_passed=False)
 
         model = self.active_model
+        call_kwargs: dict[str, Any] = {}
+        if top_source is not None or detected_service is not None:
+            call_kwargs = {"top_source": top_source, "detected_service": detected_service}
         # Fast inline path for compact scalar scoring (8 or 11 dim) avoids thread-pool overhead.
         if (
             model is not None
@@ -240,13 +342,13 @@ class SREJevArbiter:
             and timeout_seconds is None
         ):
             try:
-                return self._score_sync(embedding, signals)
+                return self._score_sync(embedding, signals, **call_kwargs)
             except (ValueError, RuntimeError, TypeError) as exc:
                 logger.warning("SRE-Jev error (%s); failing safe to SLOW_PATH", exc)
                 return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="error_failsafe", agreement_passed=False)
 
         timeout = settings.jev_timeout_seconds if timeout_seconds is None else timeout_seconds
-        future = self._get_executor().submit(self._score_sync, embedding, signals)
+        future = self._get_executor().submit(self._score_sync, embedding, signals, **call_kwargs)
         try:
             return future.result(timeout=max(0.01, timeout))
         except (FuturesTimeoutError, TimeoutError):

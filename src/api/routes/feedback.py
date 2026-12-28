@@ -80,6 +80,23 @@ def submit_incident_feedback(
         "source": "human_feedback",
     }
     append_feedback_jsonl(settings.jev_feedback_path, record)
+
+    # Register instant 1-shot exemplar in memory (zero retraining wait, zero dilution).
+    exemplar_store = jev_arbiter.exemplar_memory
+    if settings.jev_exemplar_enabled and exemplar_store is not None and (runbook_file or not payload.helpful):
+        try:
+            emb = store.generate_embeddings([safe_log])[0]
+            exemplar_store.add(
+                emb,
+                runbook_source=runbook_file or "",
+                label=1 if payload.helpful else 0,
+                service=safe_service,
+                signature=safe_signature,
+                source="human_feedback",
+            )
+        except (RuntimeError, ValueError, TypeError, OSError) as exc:
+            logger.warning("Skipping exemplar memory registration: %s", exc)
+
     logger.info("Stored human feedback for service=%s helpful=%s", safe_service, payload.helpful)
     return FeedbackResponse(
         status="recorded",

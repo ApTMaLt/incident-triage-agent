@@ -101,6 +101,11 @@ class Settings(BaseSettings):
     jev_confidence_threshold: float = 0.90
     # 0.0 => derive theoretical single-rank RRF gap 1/(rrf_k+1) - 1/(rrf_k+2) dynamically.
     jev_min_rrf_margin: float = 0.0
+    # Non-parametric Exemplar Memory (cosine kNN over verified feedback embeddings).
+    jev_exemplar_enabled: bool = True
+    jev_exemplar_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "exemplar_memory.json")
+    jev_exemplar_sim_threshold: float = 0.80
+    jev_exemplar_margin: float = 0.05
 
     # API CORS Origins & Bot HTTP Client Target
     api_base_url: str = ""

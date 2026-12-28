@@ -252,6 +252,22 @@ Verified on a temporary model copy (`tmp_path`, zero mutation to `data/jev_model
 - **Target probability lift:** `pg_pool: 0.5528 → 0.9940`, `redis_oom: 0.8019 → 0.9982`.
 - **Frozen `unseen_v2` (`9a393e6`):** **`fast_hits=3/3`**, **`false_fast=0/3`**, **`safe_abstain=2`** (including blocking `u2_billing_paused` even at raw `p=0.990` via `service_mismatch_blocked`!).
 
+## Stage 8 — `SRE-Jev v4`: Non-Parametric Exemplar Memory (`scripts/eval_exemplar_memory.py`)
+
+Phase 6b showed why global `LogisticRegression` (`2,163` rows) cannot do 1-shot learning from `2` feedback rows (`0.18%` weight → `0/6` `SRE-Jev FAST_PATH`). Stage 8 adds a thread-safe, pure-JSON cosine kNN layer (`src/jev/exemplar_memory.py`, zero `pickle`, `<1 ms` lookup, atomic `os.replace`) **after** the hard `service_mismatch` safety check and **before** the global `v3` LR model.
+
+Threshold calibrated **strictly on 215 disjoint base-runbook sibling pairs** (never on `unseen_v3`): `sib_mean=0.4653`, `sib_p95=0.6982`, `sib_p99=0.7592`, `sib_max=0.8785` → `calibrated_sim_threshold=0.70` (production default kept conservative at `0.80`). Exemplar registration took **`73.8 ms`** (vs `107.2 s` LR retraining!).
+
+| Slice | `n` | `strict_rule` | `v3_LR` | **`v4` (Exemplar + LR)** | Metric |
+|---|---:|---:|---:|---:|---|
+| `machine_exact` (`unseen_v3` repeats) | `2` | **`2/2`** | `0/2` | **`2/2` (`sim=1.00`)** | correct `FAST_PATH` |
+| `human_en_ru` (no signature tokens) | `4` | `2/4` | `0/4` | **`0/4` (`sim=0.41–0.50`)** | correct `FAST_PATH` |
+| `neg_control` (siblings + uncovered) | `4` | **`1/4` (FP!)** | **`0/4`** | **`0/4`** | **false `FAST_PATH`** |
+
+**Honest engineering takeaways (see `docs/PRODUCTION_APPLICABILITY.md`):**
+1. **What `v4` solved:** instant **1-shot `FAST_PATH`** (`0/2 → 2/2` in `74 ms`, zero retraining wait) **AND eliminated `strict_rule`'s sibling false positive** (`pg_stmt_timeout_sibling`: `strict_rule = HIT [FP]` vs `v4 = SAFE_ABSTAIN`).
+2. **Honest embedding limit:** on vague human EN/RU tickets without technical tokens, `paraphrase-multilingual-MiniLM-L12-v2` scored **wrong same-service machine logs HIGHER (`sim=0.58–0.69`) than true human paraphrases (`sim=0.41–0.50`)**. No threshold on this 118M-param encoder separates them — meaning **vague human tickets genuinely belong on `SAFE_ABSTAIN` → Teacher LLM (or a stronger multilingual encoder like `bge-m3`)**, NOT a lowered threshold.
+
 ## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
 
 Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 runbooks (478 chunks), comparing hybrid RRF baseline vs RRF + CPU ONNX `TextCrossEncoder` (`Xenova/ms-marco-MiniLM-L-6-v2`):

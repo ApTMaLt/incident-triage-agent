@@ -27,3 +27,12 @@ def state_store(tmp_path: Path) -> Generator[SQLiteStateStore, None, None]:
     finally:
         app.dependency_overrides.pop(get_state_store, None)
         store.close()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_exemplar_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prevent pytest feedback tests from polluting data/jev_models/exemplar_memory.json."""
+    from src.jev.arbiter import jev_arbiter
+    from src.jev.exemplar_memory import ExemplarMemory
+
+    monkeypatch.setattr(jev_arbiter, "_exemplar_memory", ExemplarMemory(tmp_path / "test_exemplars.json"))

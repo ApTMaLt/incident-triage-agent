@@ -236,19 +236,33 @@ class AgentOrchestrator:
             matches = list(search_res.get("matches") or [])
             if not matches:
                 return None, 0.0, [], "SLOW_PATH"
-            if self.arbiter.active_model.feature_dim in {SCALAR_FEATURE_COUNT, V3_SCALAR_FEATURE_COUNT}:
-                embedding = np.zeros(0, dtype=np.float32)
-            else:
+            need_embedding = (
+                self.arbiter.active_model.feature_dim not in {SCALAR_FEATURE_COUNT, V3_SCALAR_FEATURE_COUNT}
+                or (
+                    settings.jev_exemplar_enabled
+                    and self.arbiter.exemplar_memory is not None
+                    and len(self.arbiter.exemplar_memory) > 0
+                )
+            )
+            if need_embedding:
                 from src.agent.tools import get_vector_store
 
                 embedding = get_vector_store().generate_embeddings([retrieval_query])[0]
+            else:
+                embedding = np.zeros(0, dtype=np.float32)
             signals = extract_retrieval_signals(
                 retrieval_query,
                 matches,
                 detected_service=service,
                 telemetry_grounded=telemetry_grounded,
             )
-            decision = self.arbiter.route(embedding, signals)
+            top_source = str(matches[0].get("source_file") or "")
+            decision = self.arbiter.route(
+                embedding,
+                signals,
+                top_source=top_source,
+                detected_service=service,
+            )
             if decision.route != "FAST_PATH":
                 return None, decision.confidence, matches, decision.route
             target_service = service or str(matches[0].get("source_file", "unknown")).split("_")[0]
