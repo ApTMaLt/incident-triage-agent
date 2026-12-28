@@ -5,6 +5,7 @@ from typing import Any
 
 from src.agent.command_extractor import extract_fenced_commands
 from src.agent.command_guardrail import command_guardrail
+from src.agent.execution_templates import render_runbook_templates
 from src.core.metrics import metrics_registry
 from src.schemas.incident import IncidentReport, RiskLevel, SeverityLevel
 
@@ -59,6 +60,8 @@ class ReportBuilder:
         detected_service: str | None = None,
         authoritative_service: str | None = None,
         matched_runbook_content: str | None = None,
+        env_context: dict[str, Any] | None = None,
+        probe_facts: Any = None,
     ) -> IncidentReport:
         """Validate and enrich report dictionary into IncidentReport object."""
         report_data["severity"] = self.resolve_severity(report_data.get("severity", "HIGH"))
@@ -89,6 +92,19 @@ class ReportBuilder:
             report_data["process_mining_insight"] = process_mining_insight
 
         cleaned_commands = self._clean_code_artifacts(list(report_data.get("fix_commands") or []))
+        if report_data["runbook_relevant"] and matched_runbook_content:
+            template_results = render_runbook_templates(
+                matched_runbook_content,
+                env_context=env_context,
+                probe_facts=probe_facts,
+            )
+            rendered_commands = [result.command for result in template_results if result.ok and result.command]
+            if rendered_commands:
+                cleaned_commands = self._clean_code_artifacts(rendered_commands)
+                steps.append(f"Execution templates rendered ({len(cleaned_commands)})")
+            failed_templates = [result for result in template_results if not result.ok]
+            if failed_templates:
+                steps.append(f"Execution templates skipped ({len(failed_templates)})")
         if not cleaned_commands and report_data["runbook_relevant"] and matched_runbook_content:
             fallback_cmds = extract_fenced_commands(matched_runbook_content, limit=8)
             if fallback_cmds:

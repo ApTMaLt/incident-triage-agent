@@ -6,53 +6,29 @@
     "runbook_relevant": true,
     "runbook_source": "postgresql_pool_exhaustion.md [Раздел: Symptoms] [+ Remediation]",
     "proposed_commands": [
-      "SELECT pid, usename, client_addr, state, query_start, age(clock_timestamp(), query_start) AS duration, query",
-      "FROM pg_stat_activity",
-      "WHERE state != 'idle'",
-      "ORDER BY query_start ASC;",
-      "-- Terminate specific stuck PID",
-      "SELECT pg_terminate_backend(12345);",
-      "-- Terminate idle-in-transaction sessions older than 5 minutes",
-      "SELECT pg_terminate_backend(pid)"
+      "docker exec factory-postgres psql -U app -d shop -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'idle in transaction' AND age(clock_timestamp(), state_change) > interval '5 minutes' AND pid <> pg_backend_pid();\"",
+      "docker exec factory-postgres psql -U app -d shop -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state <> 'idle' AND now() - query_start > make_interval(secs => 1);\"",
+      "docker restart factory-postgres"
     ],
-    "raw_executed_commands": [],
-    "adapted_executed_commands": [],
-    "skipped_commands": [
+    "raw_executed_commands": [
       {
-        "command": "SELECT pid, usename, client_addr, state, query_start, age(clock_timestamp(), query_start) AS duration, query",
-        "reason": "skipped_not_executable_in_sandbox"
+        "command": "docker exec factory-postgres psql -U app -d shop -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'idle in transaction' AND age(clock_timestamp(), state_change) > interval '5 minutes' AND pid <> pg_backend_pid();\"",
+        "ok": false,
+        "output": "psql: error: connection to server on socket \"/run/postgresql/.s.PGSQL.5432\" failed: FATAL:  sorry, too many clients already"
       },
       {
-        "command": "FROM pg_stat_activity",
-        "reason": "skipped_not_executable_in_sandbox"
+        "command": "docker exec factory-postgres psql -U app -d shop -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state <> 'idle' AND now() - query_start > make_interval(secs => 1);\"",
+        "ok": false,
+        "output": "psql: error: connection to server on socket \"/run/postgresql/.s.PGSQL.5432\" failed: FATAL:  sorry, too many clients already"
       },
       {
-        "command": "WHERE state != 'idle'",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
-      {
-        "command": "ORDER BY query_start ASC;",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
-      {
-        "command": "-- Terminate specific stuck PID",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
-      {
-        "command": "SELECT pg_terminate_backend(12345);",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
-      {
-        "command": "-- Terminate idle-in-transaction sessions older than 5 minutes",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
-      {
-        "command": "SELECT pg_terminate_backend(pid)",
-        "reason": "skipped_not_executable_in_sandbox"
+        "command": "docker restart factory-postgres",
+        "ok": true,
+        "output": "factory-postgres"
       }
     ],
-    "l4_agent_recovered_raw": false,
-    "l4_agent_recovered_adapted": false
+    "skipped_commands": [],
+    "l4_agent_recovered_raw": true
   },
   {
     "track": "covered",
@@ -61,64 +37,23 @@
     "runbook_relevant": true,
     "runbook_source": "redis_oom_maxmemory.md [Раздел: Symptoms] [+ Remediation]",
     "proposed_commands": [
-      "redis-cli INFO memory",
-      "redis-cli CONFIG GET maxmemory",
-      "redis-cli CONFIG GET maxmemory-policy",
-      "redis-cli CONFIG SET maxmemory 4gb",
-      "redis-cli CONFIG SET maxmemory-policy allkeys-lru",
-      "redis-cli --bigkeys",
-      "redis-cli --memkeys",
-      "redis-cli CONFIG SET activedefrag yes"
+      "docker exec factory-redis redis-cli CONFIG SET maxmemory 16mb",
+      "docker exec factory-redis redis-cli CONFIG SET maxmemory-policy allkeys-lru"
     ],
-    "raw_executed_commands": [],
-    "adapted_executed_commands": [
+    "raw_executed_commands": [
       {
-        "raw": "redis-cli INFO memory",
-        "bound": "docker exec factory-redis redis-cli INFO memory",
-        "ok": true,
-        "output": "# Memory\nused_memory:4196224\nused_memory_human:4.00M\nused_memory_rss:11857920\nused_memory_rss_human:11.31M\nused_memory_peak:4232432\nused_memory_peak_human:4.04M\nused_memory_peak_perc:99.14%\nused_memor"
-      },
-      {
-        "raw": "redis-cli CONFIG GET maxmemory",
-        "bound": "docker exec factory-redis redis-cli CONFIG GET maxmemory",
-        "ok": true,
-        "output": "maxmemory\n4194304"
-      },
-      {
-        "raw": "redis-cli CONFIG GET maxmemory-policy",
-        "bound": "docker exec factory-redis redis-cli CONFIG GET maxmemory-policy",
-        "ok": true,
-        "output": "maxmemory-policy\nnoeviction"
-      },
-      {
-        "raw": "redis-cli CONFIG SET maxmemory 4gb",
-        "bound": "docker exec factory-redis redis-cli CONFIG SET maxmemory 16mb",
+        "command": "docker exec factory-redis redis-cli CONFIG SET maxmemory 16mb",
         "ok": true,
         "output": "OK"
       },
       {
-        "raw": "redis-cli CONFIG SET maxmemory-policy allkeys-lru",
-        "bound": "docker exec factory-redis redis-cli CONFIG SET maxmemory-policy allkeys-lru",
+        "command": "docker exec factory-redis redis-cli CONFIG SET maxmemory-policy allkeys-lru",
         "ok": true,
         "output": "OK"
       }
     ],
-    "skipped_commands": [
-      {
-        "command": "redis-cli --bigkeys",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
-      {
-        "command": "redis-cli --memkeys",
-        "reason": "skipped_not_executable_in_sandbox"
-      },
-      {
-        "command": "redis-cli CONFIG SET activedefrag yes",
-        "reason": "skipped_not_executable_in_sandbox"
-      }
-    ],
-    "l4_agent_recovered_raw": false,
-    "l4_agent_recovered_adapted": true
+    "skipped_commands": [],
+    "l4_agent_recovered_raw": true
   },
   {
     "track": "covered",
@@ -127,27 +62,23 @@
     "runbook_relevant": true,
     "runbook_source": "nginx_413_request_entity_too_large.md [Раздел: Overview] [+ Remediation]",
     "proposed_commands": [
-      "sudo nginx -t",
-      "sudo systemctl reload nginx"
+      "docker exec factory-nginx nginx -t",
+      "docker exec factory-nginx nginx -s reload"
     ],
-    "raw_executed_commands": [],
-    "adapted_executed_commands": [
+    "raw_executed_commands": [
       {
-        "raw": "sudo nginx -t",
-        "bound": "docker exec factory-nginx nginx -t",
+        "command": "docker exec factory-nginx nginx -t",
         "ok": true,
         "output": "nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\nnginx: configuration file /etc/nginx/nginx.conf test is successful"
       },
       {
-        "raw": "sudo systemctl reload nginx",
-        "bound": "docker exec factory-nginx nginx -s reload",
+        "command": "docker exec factory-nginx nginx -s reload",
         "ok": true,
-        "output": "2026/12/27 23:17:30 [notice] 29#29: signal process started"
+        "output": "2026/12/28 16:17:44 [notice] 104#104: signal process started"
       }
     ],
     "skipped_commands": [],
-    "l4_agent_recovered_raw": false,
-    "l4_agent_recovered_adapted": false
+    "l4_agent_recovered_raw": false
   },
   {
     "track": "covered",
@@ -157,10 +88,8 @@
     "runbook_source": "Не найден в базе знаний (эвристический анализ)",
     "proposed_commands": [],
     "raw_executed_commands": [],
-    "adapted_executed_commands": [],
     "skipped_commands": [],
-    "l4_agent_recovered_raw": false,
-    "l4_agent_recovered_adapted": false
+    "l4_agent_recovered_raw": false
   },
   {
     "track": "uncovered",
@@ -170,10 +99,8 @@
     "runbook_source": "Не найден в базе знаний (эвристический анализ)",
     "proposed_commands": [],
     "raw_executed_commands": [],
-    "adapted_executed_commands": [],
     "skipped_commands": [],
-    "l4_agent_recovered_raw": false,
-    "l4_agent_recovered_adapted": false
+    "l4_agent_recovered_raw": false
   },
   {
     "track": "uncovered",
@@ -183,10 +110,8 @@
     "runbook_source": "Не найден в базе знаний (эвристический анализ)",
     "proposed_commands": [],
     "raw_executed_commands": [],
-    "adapted_executed_commands": [],
     "skipped_commands": [],
-    "l4_agent_recovered_raw": false,
-    "l4_agent_recovered_adapted": false
+    "l4_agent_recovered_raw": false
   },
   {
     "track": "uncovered",
@@ -196,9 +121,7 @@
     "runbook_source": "Не найден в базе знаний (эвристический анализ)",
     "proposed_commands": [],
     "raw_executed_commands": [],
-    "adapted_executed_commands": [],
     "skipped_commands": [],
-    "l4_agent_recovered_raw": false,
-    "l4_agent_recovered_adapted": false
+    "l4_agent_recovered_raw": false
   }
 ]

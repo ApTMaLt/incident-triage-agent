@@ -18,5 +18,31 @@ The request body exceeds Nginx's default `client_max_body_size` limit (`1m`).
    sudo systemctl reload nginx
    ```
 
+**Execution Templates** (rendered deterministically from runtime env/probe facts; placeholders are not shell commands):
+
+```execution-template
+{
+  "id": "nginx_test_config",
+  "service": "nginx",
+  "description": "Validate Nginx configuration",
+  "command": "docker exec {container} nginx -t",
+  "slots": {
+    "container": {"type": "container_name", "source": "env.nginx.container"}
+  }
+}
+```
+
+```execution-template
+{
+  "id": "nginx_reload",
+  "service": "nginx",
+  "description": "Reload Nginx after configuration change",
+  "command": "docker exec {container} nginx -s reload",
+  "slots": {
+    "container": {"type": "container_name", "source": "env.nginx.container"}
+  }
+}
+```
+
 ## Source
 - Reviewed from StackOverflow #18908426 (score: 212/264): https://stackoverflow.com/questions/18908426

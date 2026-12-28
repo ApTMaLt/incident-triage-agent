@@ -43,3 +43,30 @@ redis-cli --memkeys
 ```bash
 redis-cli CONFIG SET activedefrag yes
 ```
+
+**Execution Templates** (rendered deterministically from runtime env/probe facts; placeholders are not shell commands):
+
+```execution-template
+{
+  "id": "redis_raise_maxmemory",
+  "service": "redis",
+  "description": "Raise Redis maxmemory to the runtime ceiling",
+  "command": "docker exec {container} redis-cli CONFIG SET maxmemory {maxmemory}",
+  "slots": {
+    "container": {"type": "container_name", "source": "env.redis.container"},
+    "maxmemory": {"type": "memory_size", "source": "env.redis.maxmemory"}
+  }
+}
+```
+
+```execution-template
+{
+  "id": "redis_enable_eviction",
+  "service": "redis",
+  "description": "Enable allkeys-lru eviction policy",
+  "command": "docker exec {container} redis-cli CONFIG SET maxmemory-policy allkeys-lru",
+  "slots": {
+    "container": {"type": "container_name", "source": "env.redis.container"}
+  }
+}
+```

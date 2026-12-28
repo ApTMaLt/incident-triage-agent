@@ -282,6 +282,8 @@ class SREJevArbiter:
         processing_time_sec: float,
         service_health: str | None = None,
         raw_log: str = "",
+        env_context: dict[str, Any] | None = None,
+        probe_facts: Any = None,
     ) -> IncidentReport:
         """Build a validated IncidentReport directly from a matched runbook without GPU LLM inference."""
         content = str(top_match.get("runbook_content") or "")
@@ -306,6 +308,9 @@ class SREJevArbiter:
             matched_runbook_source=source,
             service_health_str=service_health,
             agent_steps=[f"SRE-Jev (System 1): FAST_PATH confidence={confidence:.3f} -> {source}"],
+            matched_runbook_content=remediation_text,
+            env_context=env_context,
+            probe_facts=probe_facts,
         )
         return report.model_copy(
             update={

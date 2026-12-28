@@ -62,14 +62,17 @@ class RunbookRetriever:
     ) -> tuple[str, str, str]:
         """Attach companion remediation chunk(s) from the same runbook when match is non-remediation."""
         formatted_source = runbook_service.format_source(source_file, matched_content, section_title=section_title)
-        if is_remediation or not source_file:
+        if not source_file:
             return matched_content, formatted_source, matched_content if is_remediation else ""
 
         remediation_chunks = self.store.get_by_source(source_file, only_remediation=True)
-        if not remediation_chunks:
-            return matched_content, formatted_source, ""
-
-        remediation_text = "\n\n".join(str(chunk["document"]) for chunk in remediation_chunks if chunk.get("document"))
+        remediation_text = "\n\n".join(
+            str(chunk["document"]) for chunk in (remediation_chunks or []) if chunk.get("document")
+        )
+        if is_remediation:
+            # Always expose the complete remediation section (including execution templates)
+            # even when the matched chunk itself is only one slice of a long remediation section.
+            return matched_content, formatted_source, remediation_text or matched_content
         if not remediation_text or remediation_text in matched_content:
             return matched_content, formatted_source, ""
 

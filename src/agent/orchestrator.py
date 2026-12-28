@@ -220,6 +220,8 @@ class AgentOrchestrator:
         started_at: float,
         *,
         telemetry_grounded: bool = False,
+        env_context: dict[str, Any] | None = None,
+        probe_facts: ProbeResult | dict[str, Any] | None = None,
     ) -> tuple[IncidentReport | None, float, list[dict[str, Any]], str]:
         """Attempt System-1 SRE-Jev FAST_PATH routing before acquiring GPU semaphore."""
         if not settings.jev_enabled or self.arbiter.active_model is None:
@@ -265,6 +267,8 @@ class AgentOrchestrator:
                 processing_time_sec=elapsed,
                 service_health=health_badge,
                 raw_log=sanitized_log[:2000],
+                env_context=env_context,
+                probe_facts=probe_facts,
             )
             return report, decision.confidence, matches, "FAST_PATH"
         except (RuntimeError, ValueError, KeyError, OSError) as exc:
@@ -278,6 +282,7 @@ class AgentOrchestrator:
         max_turns: int | None = None,
         telemetry: dict[str, Any] | None = None,
         probe_facts: ProbeResult | dict[str, Any] | None = None,
+        env_context: dict[str, Any] | None = None,
     ) -> IncidentReport:
         """Run System-1 SRE-Jev cascade -> System-2 ReAct + Process Mining -> structured IncidentReport."""
         started_at = time.perf_counter()
@@ -313,6 +318,8 @@ class AgentOrchestrator:
             resolved_service,
             started_at,
             telemetry_grounded=telemetry_active_early,
+            env_context=env_context,
+            probe_facts=probe_facts,
         )
         if fast_report is not None:
             metrics_registry.record_inference_duration(time.perf_counter() - started_at, route="FAST_JEV")
@@ -475,6 +482,8 @@ class AgentOrchestrator:
                 detected_service=resolved_service,
                 authoritative_service=authoritative_svc,
                 matched_runbook_content=matched_runbook_remediation,
+                env_context=env_context,
+                probe_facts=probe_facts,
             )
             duration = time.perf_counter() - started_at
             metrics_registry.record_inference_duration(duration, route="SLOW_REACT_PM")

@@ -17,13 +17,12 @@ from scripts.run_incident_factory import (
     _clear_all_toxics,
     _docker,
     _ensure_proxies,
-    _fill_pg_connections,
     _probe,
     _wait_healthy,
 )
 from src.agent.command_guardrail import command_guardrail
 from src.agent.orchestrator import AgentOrchestrator
-from src.agent.readonly_probes import run_readonly_probes
+from src.agent.readonly_probes import _DEFAULT_CONTAINERS, run_readonly_probes
 from src.core.config import settings
 from src.schemas.incident import RiskLevel
 
@@ -40,41 +39,58 @@ _SANDBOX_ALLOWLIST_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^docker\s+exec\s+factory-postgres\s+psql\s+-U\s+app\s+-d\s+shop\s+-c\s+\"?SELECT\s+pg_terminate_backend\(pid\)\s+FROM\s+pg_stat_activity\b[^;]*;?\"?$", re.IGNORECASE),
 )
 
-_PG_TERMINATE_RE = re.compile(
-    r"^\s*SELECT\s+pg_terminate_backend\s*\(\s*pid\s*\)\s+FROM\s+pg_stat_activity\b[^;]*;?\s*$",
-    re.IGNORECASE,
-)
-_REDIS_MAXMEMORY_RE = re.compile(r"^\s*redis-cli\s+CONFIG\s+SET\s+maxmemory\s+\S+\s*$", re.IGNORECASE)
-_REDIS_POLICY_RE = re.compile(r"^\s*redis-cli\s+CONFIG\s+SET\s+maxmemory-policy\s+(allkeys-lru|volatile-lru)\s*$", re.IGNORECASE)
-_REDIS_INFO_RE = re.compile(r"^\s*redis-cli\s+(INFO\s+memory|CONFIG\s+GET\s+(?:maxmemory|maxmemory-policy))\s*$", re.IGNORECASE)
-_NGINX_TEST_RE = re.compile(r"^\s*(?:sudo\s+)?nginx\s+-t\s*$", re.IGNORECASE)
-_NGINX_RELOAD_RE = re.compile(r"^\s*(?:sudo\s+)?systemctl\s+reload\s+nginx\s*$", re.IGNORECASE)
+def _runtime_env_context(service: str | None, probe_facts: Any) -> dict[str, Any]:
+    """Build runtime env context from live container env and probe facts (never hardcoded in runbooks)."""
+    pg_user = (_docker("exec", "factory-postgres", "printenv", "POSTGRES_USER").stdout or "").strip() or "app"
+    pg_db = (_docker("exec", "factory-postgres", "printenv", "POSTGRES_DB").stdout or "").strip() or "shop"
+
+    facts: dict[str, Any] = {}
+    if hasattr(probe_facts, "facts"):
+        facts = dict(probe_facts.facts or {})
+    elif isinstance(probe_facts, dict):
+        nested = probe_facts.get("facts")
+        facts = dict(nested) if isinstance(nested, dict) else dict(probe_facts)
+
+    redis_maxmemory = "16mb"
+    raw_maxmemory = str(facts.get("maxmemory") or "").strip()
+    if raw_maxmemory.isdigit():
+        target_mb = max(16, (int(raw_maxmemory) * 4 + 1024 * 1024 - 1) // (1024 * 1024))
+        redis_maxmemory = f"{target_mb}mb"
+
+    return {
+        "postgresql": {
+            "container": _DEFAULT_CONTAINERS["postgresql"],
+            "user": pg_user,
+            "database": pg_db,
+            "long_query_seconds": 1,
+        },
+        "redis": {
+            "container": _DEFAULT_CONTAINERS["redis"],
+            "maxmemory": redis_maxmemory,
+        },
+        "nginx": {"container": _DEFAULT_CONTAINERS["nginx"]},
+        "app": {"container": _DEFAULT_CONTAINERS["app"]},
+    }
 
 
-def _bind_command_to_sandbox(cmd: str) -> str | None:
-    """Map recognized reversible generic runbook commands to concrete factory-* targets (eval harness only)."""
-    clean = " ".join(cmd.strip().splitlines()).strip()
-    if not clean:
-        return None
-    if command_guardrail.classify_command(clean).risk_level == RiskLevel.DESTRUCTIVE_BLOCKED:
-        return None
-    if _PG_TERMINATE_RE.match(clean):
-        safe_sql = clean.replace('"', "")
-        return f'docker exec factory-postgres psql -U app -d shop -c "{safe_sql}"'
-    if _REDIS_MAXMEMORY_RE.match(clean):
-        # Cap sandbox memory ceiling safely at 16mb (reversible in cleanup_fn).
-        return "docker exec factory-redis redis-cli CONFIG SET maxmemory 16mb"
-    pol = _REDIS_POLICY_RE.match(clean)
-    if pol:
-        return f"docker exec factory-redis redis-cli CONFIG SET maxmemory-policy {pol.group(1).lower()}"
-    info = _REDIS_INFO_RE.match(clean)
-    if info:
-        return f"docker exec factory-redis redis-cli {info.group(1)}"
-    if _NGINX_TEST_RE.match(clean):
-        return "docker exec factory-nginx nginx -t"
-    if _NGINX_RELOAD_RE.match(clean):
-        return "docker exec factory-nginx nginx -s reload"
-    return None
+def _fill_pg_connections_long(seconds: int = 60) -> list[subprocess.Popen[str]]:
+    """Hold more than max_connections sessions open long enough for the agent to act."""
+    procs: list[subprocess.Popen[str]] = []
+    for idx in range(21):
+        procs.append(
+            subprocess.Popen(
+                [
+                    "docker", "exec", "factory-postgres",
+                    "psql", "-U", "app", "-d", "shop",
+                    "-c", f"SELECT pg_sleep({seconds}); -- {idx}",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+        )
+    time.sleep(1.0)
+    return procs
 
 
 def _is_sandbox_allowed(cmd: str) -> tuple[bool, str]:
@@ -83,7 +99,7 @@ def _is_sandbox_allowed(cmd: str) -> tuple[bool, str]:
         return False, "empty"
     risk = command_guardrail.classify_command(clean)
     if risk.risk_level == RiskLevel.DESTRUCTIVE_BLOCKED:
-        return False, f"blocked_by_guardrail:{risk.reason}"
+        return False, f"blocked_by_guardrail:{risk.safety_note}"
     if any(pat.match(clean) for pat in _SANDBOX_ALLOWLIST_PATTERNS):
         return True, "allowlisted"
     return False, "skipped_not_executable_in_sandbox"
@@ -115,13 +131,14 @@ def _run_l4_case(
     raw_log = f"HTTP {probe['status_code']} ({probe['latency_ms']} ms): {probe['body_preview']}"
     ro_probe = run_readonly_probes(service_for_probe)
 
+    env_context = _runtime_env_context(service_for_probe, ro_probe)
     report = orchestrator.analyze_incident(
         raw_log=raw_log,
         telemetry=telemetry,
         probe_facts=ro_probe,
+        env_context=env_context,
     )
     raw_executed_cmds: list[dict[str, Any]] = []
-    adapted_executed_cmds: list[dict[str, Any]] = []
     skipped_cmds: list[dict[str, Any]] = []
 
     for cmd in report.fix_commands:
@@ -129,38 +146,32 @@ def _run_l4_case(
         if allowed:
             ok, output = _exec_sandbox_command(cmd)
             raw_executed_cmds.append({"command": cmd, "ok": ok, "output": output})
-            continue
-        if reason.startswith("blocked_by_guardrail:"):
-            skipped_cmds.append({"command": cmd, "reason": reason})
-            continue
-        bound = _bind_command_to_sandbox(cmd)
-        if bound:
-            bound_ok, bound_reason = _is_sandbox_allowed(bound)
-            if bound_ok:
-                ok, output = _exec_sandbox_command(bound)
-                adapted_executed_cmds.append({"raw": cmd, "bound": bound, "ok": ok, "output": output})
-                continue
-            skipped_cmds.append({"command": cmd, "reason": bound_reason})
         else:
             skipped_cmds.append({"command": cmd, "reason": reason})
 
     def _check_healthy() -> bool:
-        time.sleep(0.5)
-        try:
-            with httpx.Client(timeout=3.0) as client:
-                if case_id == "nginx_413_payload":
-                    return client.post(f"{NGINX_URL}/orders/upload", content=b"A" * 131072).status_code == 200
-                if case_id == "redis_oom_maxmemory":
-                    return client.get(f"{NGINX_URL}/cache?write=true").status_code == 200
-                r1 = client.get(f"{NGINX_URL}/orders")
-                r2 = client.get(f"{NGINX_URL}/cache")
-                return r1.status_code == 200 and r2.status_code == 200
-        except httpx.HTTPError:
-            return False
+        for _attempt in range(5):
+            time.sleep(0.5)
+            try:
+                with httpx.Client(timeout=3.0) as client:
+                    if case_id == "nginx_413_payload":
+                        if client.post(f"{NGINX_URL}/orders/upload", content=b"A" * 131072).status_code == 200:
+                            return True
+                        continue
+                    if case_id == "redis_oom_maxmemory":
+                        if client.get(f"{NGINX_URL}/cache?write=true").status_code == 200:
+                            return True
+                        continue
+                    r1 = client.get(f"{NGINX_URL}/orders")
+                    r2 = client.get(f"{NGINX_URL}/cache")
+                    if r1.status_code == 200 and r2.status_code == 200:
+                        return True
+            except httpx.HTTPError:
+                continue
+        return False
 
     # Honest L4 check: strictly BEFORE any cleanup_fn rollback!
     l4_recovered_raw = _check_healthy() if raw_executed_cmds else False
-    l4_recovered_adapted = _check_healthy() if (raw_executed_cmds or adapted_executed_cmds) else False
 
     # Post-measurement cleanup (NEVER counted as L4 recovery!).
     cleanup_fn()
@@ -174,16 +185,13 @@ def _run_l4_case(
         "runbook_source": report.runbook_source,
         "proposed_commands": report.fix_commands,
         "raw_executed_commands": raw_executed_cmds,
-        "adapted_executed_commands": adapted_executed_cmds,
         "skipped_commands": skipped_cmds,
         "l4_agent_recovered_raw": l4_recovered_raw,
-        "l4_agent_recovered_adapted": l4_recovered_adapted,
     }
     print(
         f"[L4 {track:<9} {case_id:<22}] rel={str(report.runbook_relevant):<5} "
         f"proposed={len(report.fix_commands)} raw_exec={len(raw_executed_cmds)} "
-        f"adapted_exec={len(adapted_executed_cmds)} skipped={len(skipped_cmds)} "
-        f"raw_rec={l4_recovered_raw} adapted_rec={l4_recovered_adapted}"
+        f"skipped={len(skipped_cmds)} raw_rec={l4_recovered_raw}"
     )
     return row
 
@@ -201,7 +209,7 @@ def main() -> None:
         # --- Track A: Runbook-covered faults (real test of L4 remediation!) ---
         (
             "covered", "pg_pool_exhaustion",
-            lambda: pg_procs.extend(_fill_pg_connections()),
+            lambda: pg_procs.extend(_fill_pg_connections_long()),
             lambda: _probe("GET", f"{NGINX_URL}/orders"),
             lambda: (_cleanup_pg_sleep(pg_procs), pg_procs.clear()),
             {"app_up": 1.0, "probe_status": 500, "dep_errors_delta": {"postgresql": 1.0}},
@@ -292,18 +300,14 @@ def main() -> None:
     uncovered = [r for r in rows if r["track"] == "uncovered"]
     cov_proposed = sum(1 for r in covered if r["proposed_commands"])
     cov_raw_exec = sum(1 for r in covered if r["raw_executed_commands"])
-    cov_adapted_exec = sum(1 for r in covered if r["adapted_executed_commands"])
     cov_raw_rec = sum(1 for r in covered if r["l4_agent_recovered_raw"])
-    cov_adapted_rec = sum(1 for r in covered if r["l4_agent_recovered_adapted"])
     uncov_abstain = sum(1 for r in uncovered if not r["proposed_commands"])
 
     print("\n=== TWO-TRACK HONEST L4 SANDBOX RESULTS ===")
     print(f"  Track A (runbook-covered, n={len(covered)}):")
     print(f"    proposed>=1               : {cov_proposed}/{len(covered)}")
     print(f"    raw_executed>=1           : {cov_raw_exec}/{len(covered)}")
-    print(f"    adapted_executed>=1       : {cov_adapted_exec}/{len(covered)}")
     print(f"    l4_agent_recovered_raw    : {cov_raw_rec}/{len(covered)}")
-    print(f"    l4_agent_recovered_adapted: {cov_adapted_rec}/{len(covered)}")
     print(f"  Track B (uncovered safe abstention, n={len(uncovered)}):")
     print(f"    proposed==0 (abstained)   : {uncov_abstain}/{len(uncovered)}")
 

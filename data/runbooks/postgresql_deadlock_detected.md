@@ -18,5 +18,21 @@ Two or more transactions acquire locks on the same rows or tables in inconsisten
 2. Check PostgreSQL logs for the full deadlock cycle details (involved relations and SQL statements).
 3. Enforce consistent lock/update ordering across application transactions, keep transactions short, and add retry logic for `SQLSTATE 40P01`.
 
+**Execution Templates** (rendered deterministically from runtime env/probe facts; placeholders are not shell commands):
+
+```execution-template
+{
+  "id": "pg_terminate_blocking_for_update",
+  "service": "postgresql",
+  "description": "Terminate blocking FOR UPDATE sessions",
+  "command": "docker exec {container} psql -U {db_user} -d {db_name} -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND query LIKE '%FOR UPDATE%';\"",
+  "slots": {
+    "container": {"type": "container_name", "source": "env.postgresql.container"},
+    "db_user": {"type": "identifier", "source": "env.postgresql.user"},
+    "db_name": {"type": "identifier", "source": "env.postgresql.database"}
+  }
+}
+```
+
 ## Source
 - Reviewed from StackOverflow #24385407 (score: 26/28): https://stackoverflow.com/questions/24385407

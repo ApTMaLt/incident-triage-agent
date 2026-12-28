@@ -48,3 +48,46 @@ sudo systemctl restart postgresql
 sudo systemctl status pgbouncer
 sudo systemctl restart pgbouncer
 ```
+
+**Execution Templates** (rendered deterministically from runtime env/probe facts; placeholders are not shell commands):
+
+```execution-template
+{
+  "id": "pg_terminate_idle_in_transaction",
+  "service": "postgresql",
+  "description": "Terminate idle-in-transaction sessions older than 5 minutes",
+  "command": "docker exec {container} psql -U {db_user} -d {db_name} -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'idle in transaction' AND age(clock_timestamp(), state_change) > interval '5 minutes' AND pid <> pg_backend_pid();\"",
+  "slots": {
+    "container": {"type": "container_name", "source": "env.postgresql.container"},
+    "db_user": {"type": "identifier", "source": "env.postgresql.user"},
+    "db_name": {"type": "identifier", "source": "env.postgresql.database"}
+  }
+}
+```
+
+```execution-template
+{
+  "id": "pg_terminate_long_running",
+  "service": "postgresql",
+  "description": "Terminate active queries running longer than the runtime threshold",
+  "command": "docker exec {container} psql -U {db_user} -d {db_name} -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state <> 'idle' AND now() - query_start > make_interval(secs => {long_query_seconds});\"",
+  "slots": {
+    "container": {"type": "container_name", "source": "env.postgresql.container"},
+    "db_user": {"type": "identifier", "source": "env.postgresql.user"},
+    "db_name": {"type": "identifier", "source": "env.postgresql.database"},
+    "long_query_seconds": {"type": "integer", "source": "env.postgresql.long_query_seconds", "min": 1, "max": 300}
+  }
+}
+```
+
+```execution-template
+{
+  "id": "pg_restart_emergency",
+  "service": "postgresql",
+  "description": "Emergency restart PostgreSQL when connection slots are fully exhausted",
+  "command": "docker restart {container}",
+  "slots": {
+    "container": {"type": "container_name", "source": "env.postgresql.container"}
+  }
+}
+```
