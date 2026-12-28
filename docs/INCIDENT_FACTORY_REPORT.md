@@ -80,11 +80,26 @@ With the shared deterministic command extractor (`src/agent/command_extractor.py
 - **Track A (`runbook-covered, n=4`):** `proposed>=1: 3/4`, `raw_executed>=1: 0/4`, `adapted_executed>=1: 2/4`, **`l4_agent_recovered_raw=0/4`**, **`l4_agent_recovered_adapted=1/4`**.
 - **Track B (`uncovered safe abstention, n=3`):** **`proposed==0: 3/3`**.
 
-## 6. Reproducing
+## 6. Phase 3–6 Summary (Frozen `unseen_v3`, Raw L4, RCAEval, Cost-Cascade)
+
+- **Frozen `unseen_v3` (`db86fd2`, `n=8`, config-drift + true cascade + new fault classes):**
+  - Deterministic RED L1: **`7/8`** (only miss: `u3_cascade_redis_latency_pg`, where the localizer predicts downstream `postgresql` instead of earliest-onset `redis`).
+  - Generalized config-drift L2-cause: **`4/4`** (`lock_timeout`, `idle_in_transaction_session_timeout`, `maxclients`, `proxy_read_timeout`).
+  - True cascade root (earliest onset, zero errors at root): **`1/1`** via deterministic cascade rule.
+  - Covered runbook L3: **`3/3`**; uncovered safe abstention: **`5/5`**.
+- **Typed-slot executable runbooks + honest raw L4 (`5a5f580`):** raw L4 **`2/4`** on covered cases (no sandbox adapter), Track B uncovered safe abstention **`3/3`**.
+- **Real external benchmark — RCAEval `RE1-OB` (`82add9f`, `n=25`):** localizer **`1/25` (4.0%)** Top-1 vs graphless max z-score **`19/25` (76.0%)** Top-1 — honest negative result, no tuning to the benchmark; see `docs/RCAEVAL_BENCHMARK.md`.
+- **Curated canonical symptoms (`docs/EXTERNAL_EVAL_REPORT.md`, `n=20`):** not an independent external benchmark; covered `Recall@1 8/8`, `FAST_PATH 1/8`, uncovered `SAFE_ABSTAIN 10/12`, `FALSE_FAST 0/12`.
+- **Phase 6 Cost-Cascade (`docs/COST_CASCADE_REPORT.md`, `data/incident_factory/cost_cascade_results.json`):** on the same frozen `unseen_v3` (`n=8`), deterministic core gets L1 `7/8`, L2-cause `5/5`, L3 `8/8` at `$0.00`; remote `deepseek-v4.1-flash` `single_turn` gets L1 `7/8`, L2-cause `4/5`, L3 `4/8` with `30,724` real tokens (`$0.013301` equivalent); `react` gets L1 `7/8`, L2-cause `3/5`, L3 `6/8` with `58,926` tokens (`$0.014234`). The 100-alert analytical simulation (explicitly a model over measured tokens, not production traffic) shows conservative local closure (covered runbook + config-drift rule) at **Cost Deflection Rate `86.96%`** and equivalent savings **`76.23%`** (`single_turn`) / **`82.49%`** (`react`); inclusive closure (adds cascade rule) reaches **`100%`** deflection and **`91.97%`** / **`91.94%`** savings. `SRE-Jev FAST_PATH` fired **`0/8`** on `unseen_v3`, so no Jev savings are claimed. Local `qwen2.5:3b` is **N/A on WSL** (Ollama unavailable; Stage 1/2 baseline above).
+
+## 7. Reproducing
 
 ```bash
 docker compose -f incident_factory/docker-compose.yml up --build -d
 python -m scripts.run_factory_v2 --mode dev
 $env:LLM_MODEL='qwen2.5:3b'; python -m scripts.eval_factory_v2
 $env:LLM_MODEL='qwen2.5:3b'; python -m scripts.eval_l4_sandbox
+# Phase 6 (remote endpoint/key via local env vars, never committed):
+LLM_BASE_URL=... LLM_MODEL=deepseek-v4.1-flash LLM_API_KEY=... \
+  PYTHONPATH=/tmp/opencode/pylibs:. python3 scripts/eval_cost_cascade.py
 ```

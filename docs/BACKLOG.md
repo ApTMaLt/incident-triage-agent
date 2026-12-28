@@ -48,8 +48,10 @@
    - Починить экстрактор многострочного SQL (не резать построчно и выкидывать `--`-комментарии).
    - Перемерить **чистый `raw L4`** без `_bind_command_to_sandbox()`.
 4. **Настоящая внешняя проверка (RCAEval / OpenRCA):**
-   - Честно переименовать текущий [EXTERNAL_EVAL_REPORT.md](EXTERNAL_EVAL_REPORT.md) / `data/external_eval_cases.json` как `curated canonical symptoms` (это не сырые прод-алерты).
-   - Скачать и прогнать **20–30 реальных кейсов из `RCAEval` (или `OpenRCA`)** с метриками и разметкой как есть, без добавления новых ранбуков.
+   - Честно переименовать текущий [EXTERNAL_EVAL_REPORT.md](EXTERNAL_EVAL_REPORT.md) / `data/external_eval_cases.json` как `curated canonical symptoms` (это не сырые прод-алерты). — **DONE (`82add9f`)**
+   - Скачать и прогнать **20–30 реальных кейсов из `RCAEval` (или `OpenRCA`)** с метриками и разметкой как есть, без добавления новых ранбуков. — **DONE (`82add9f`)**: `RE1-OB` `n=25`, localizer `1/25 (4.0%)` Top-1 vs graphless max z-score `19/25 (76.0%)` Top-1; см. [RCAEVAL_BENCHMARK.md](RCAEVAL_BENCHMARK.md).
+5. **[FUTURE] Обобщённый z-score scorer сервисных метрик:**
+   - Добавить отдельный обобщённый z-score скорер сервисных метрик (по отклонению от baseline, без подгонки под конкретный датасет) и провалидировать его на другом датасете RCAEval (`RE1-TT` / `RE1-SS`), а не только на `RE1-OB`. Не ослаблять строгие safety-гейты (`0.000` FPR) и не трогать `telemetry_localizer.py` под конкретный бенчмарк.
 
 ---
 
@@ -63,10 +65,11 @@
   2. После проверки человеком (`draft-first` + `replay`) решение превращается в **верифицированный ранбук** и **обучающий пример**.
   3. На всех **повторных** инцидентах этого класса локальный детерминированный слой + `SRE-Jev` отдают решение за `<0.1 с` за **`$0.00` токенов**, не оплачивая дорогую LLM снова.
 - **Как честно доказать эту гипотезу (план эксперимента):**
-  - Добавить счётчик `estimated_llm_cost_usd` (по `prompt_tokens` / `completion_tokens` из ответа OpenAI-совместимого API) и метрику **Cost Deflection Rate** (% повторных инцидентов, решённых локально без платного вызова).
+  - Добавить счётчик `estimated_llm_cost_usd` (по `prompt_tokens` / `completion_tokens` из ответа OpenAI-совместимого API) и метрику **Cost Deflection Rate** (% повторных инцидентов, решённых локально без платного вызова). — **DONE (`3776d91`)**
   - Сравнить **на одном и том же `unseen v3` / `RCAEval`**:
     1. Только детерминированное ядро (`$0.00`).
     2. Локальная `qwen2.5:3b` (`$0.00`).
     3. Сильная удалённая модель (Teacher) **без** кэширования/Jev (`100%` стоимости).
     4. **Каскад (Teacher на 1-й раз → Runbook + `SRE-Jev` replay на повторы)** — показать реальную точность *и* реальную экономию `$` на потоке повторяющихся алертов.
+  - **Статус Phase 6 — DONE:** `scripts/eval_cost_cascade.py`, `data/incident_factory/cost_cascade_results.json`, [COST_CASCADE_REPORT.md](COST_CASCADE_REPORT.md). На frozen `unseen_v3` (`n=8`): deterministic L1 `7/8`, L2-cause `5/5`, L3 `8/8`, `$0.00`; remote `deepseek-v4.1-flash` `single_turn` L1 `7/8`, L2 `4/5`, L3 `4/8`, `30,724` tokens, `$0.013301`; `react` L1 `7/8`, L2 `3/5`, L3 `6/8`, `58,926` tokens, `$0.014234`. 100-alert analytical simulation: conservative Cost Deflection Rate `86.96%` (savings `76.23%` / `82.49%`), inclusive `100%` (`91.97%` / `91.94%`). `SRE-Jev FAST_PATH` `0/8` — Jev savings not claimed. Local `qwen2.5:3b` N/A on WSL (Ollama unavailable).
 

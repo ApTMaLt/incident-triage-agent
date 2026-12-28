@@ -262,3 +262,11 @@ Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 ru
 | RRF + CrossEncoder (`RERANKER_ENABLED=true`) | 0.971 (102/105) | 0.971 (102/105) | 0.971 | 2,618.1 ms |
 
 **Decision:** Keep `RERANKER_ENABLED=false` by default. On CPU, the English-centric `ms-marco-MiniLM-L-6-v2` cross-encoder adds ~132× latency while slightly lowering `Recall@3` and `MRR` on the bilingual EN+RU corpus.
+
+## Phase 6 — Cost-Cascade Evaluation on Frozen `unseen_v3` (`n=8`)
+
+Measured with the active `v3-scaled-11-conformal` artifact on `data/incident_factory/unseen_v3_episodes.jsonl` (`db86fd2`):
+
+- **`FAST_PATH`: `0/8`** (conformal `tau_hi=0.99`; no false fast-paths).
+- **`SAFE_ABSTAIN`: `4/8`**; **`SLOW_PATH`: `4/8`**.
+- Because `FAST_PATH` did not fire on `unseen_v3`, the Phase 6 Cost-Cascade report (`docs/COST_CASCADE_REPORT.md`) attributes **no savings to `SRE-Jev`**; local savings come from covered runbook matching and deterministic config-drift/cascade rules, reported separately. `SRE-Jev` was disabled during the remote Teacher token measurements so every episode reached the Teacher LLM.

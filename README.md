@@ -1,12 +1,26 @@
-# AIOps SRE Incident Triage Agent (`v1.3.0`)
+# Hybrid Cost-Cascade SRE Triage
 
-Локальный (on-premise) **R&D / PoC** ИИ-агент для локализации сбоев, анализа логов, честных TCP-проверок (`DEMO_MODE=false` по умолчанию), опциональных read-only коннекторов Prometheus/Loki/Kubernetes и выдачи проверенных команд восстановления на базе локальной LLM и гибридного двуязычного (EN+RU) RAG.
+**Telemetry-First + Config Drift + Typed-Slot Runbooks + Optional Remote Frontier Teacher LLM**
+
+Локальный (on-premise) **R&D / PoC** ИИ-агент для локализации сбоев, анализа логов, честных TCP-проверок (`DEMO_MODE=false` по умолчанию), опциональных read-only коннекторов Prometheus/Loki/Kubernetes и выдачи проверенных команд восстановления на базе детерминированного телеметрического ядра, локальной LLM и гибридного двуязычного (EN+RU) RAG. Сильная удалённая модель может подключаться как опциональный **Teacher LLM** через OpenAI-совместимый endpoint; повторяющиеся классы инцидентов закрываются локально за `$0.00`.
 
 ![AIOps Incident Triage Agent Demo](docs/aiops_triage_demo.gif)
 
+## Честные результаты (frozen benchmarks)
+
+| Бенчмарк / эксперимент | Результат | Где смотреть |
+|---|---|---|
+| `unseen_v2` (frozen `9a393e6`, `n=6`) | **RED L1 `6/6` (100%)**, blast radius `5/5`, covered L3 `3/3`, uncovered abstention `3/3` | [docs/INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) |
+| `unseen_v3` (frozen `db86fd2`, `n=8`) | **RED L1 `7/8` (87.5%)**, config drift L2-cause **`4/4`**, cascade root **`1/1`**, covered runbook **`3/3`**, uncovered abstention **`5/5`**, **raw L4 `2/4`**, **Track B `3/3`** | [docs/INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md), [docs/COST_CASCADE_REPORT.md](docs/COST_CASCADE_REPORT.md) |
+| `RCAEval RE1-OB` (`n=25`, real external metrics) | localizer **`1/25` (4.0%)** Top-1 vs graphless max z-score **`19/25` (76.0%)** Top-1 — честный отрицательный результат, без подгонки локализатора | [docs/RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) |
+| Curated Canonical Symptoms (`n=20`, не независимый внешний бенчмарк) | covered Recall@1 **`8/8`**, `FAST_PATH` **`1/8`**, uncovered `SAFE_ABSTAIN` **`10/12`**, `FALSE_FAST` **`0/12`** | [docs/EXTERNAL_EVAL_REPORT.md](docs/EXTERNAL_EVAL_REPORT.md) |
+| Cost-Cascade (`unseen_v3`, `n=8`, real tokens) | deterministic: L1 `7/8`, L2-cause `5/5`, L3 `8/8`, `$0.00`; `deepseek-v4.1-flash` `single_turn`: L1 `7/8`, L2 `4/5`, L3 `4/8`, `30,724` tokens, `$0.013301`; `react`: L1 `7/8`, L2 `3/5`, L3 `6/8`, `58,926` tokens, `$0.014234` | [docs/COST_CASCADE_REPORT.md](docs/COST_CASCADE_REPORT.md) |
+
+> **Cost-Cascade 100-alert analytical simulation** (explicitly a model over measured `unseen_v3` tokens, not production traffic): conservative local closure (covered runbook + config-drift rule) gives **Cost Deflection Rate `86.96%`** and equivalent savings **`76.23%`** (`single_turn`) / **`82.49%`** (`react`); inclusive closure (adds cascade earliest-onset rule) gives **`100%`** deflection and **`91.97%`** / **`91.94%`** savings. `SRE-Jev FAST_PATH` fired **`0/8`** on `unseen_v3`, so **no Jev savings are claimed**; local savings are attributed separately to runbook matching and deterministic config-drift/cascade rules. Local `qwen2.5:3b` is **N/A on WSL** (Ollama unavailable; see Stage 1/2 baseline in [docs/INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md)).
+
 ## Стек технологий
 
-- **LLM Инференс (GPU):** Ollama (`qwen2.5-coder:7b` или кастомный профиль `qwen2.5-devops:7b` из `Modelfile`)
+- **LLM Инференс:** локальный Ollama (`qwen2.5-coder:7b` или кастомный профиль `qwen2.5-devops:7b` из `Modelfile`) **или** любой OpenAI-совместимый endpoint (`LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY`) как опциональный удалённый Teacher LLM; режимы `AGENT_MODE=single_turn|react`
 - **Эмбеддинги (CPU):** FastEmbed (`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` через ONNX Runtime с постоянным кэшем в `./data/fastembed_cache`)
 - **Векторная БД:** ChromaDB (`PersistentClient` в `./data/chroma_db`, единый переиспользуемый клиент)
 - **Бэкенд:** FastAPI + Uvicorn (REST API, Swagger `/docs`, `X-Request-ID`, опциональный `X-API-Key`)
@@ -90,7 +104,12 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 |---|---|---|
 | `OLLAMA_HOST` | Адрес Ollama API | `http://127.0.0.1:11434` |
 | `OLLAMA_MODEL` | Модель LLM | `qwen2.5-coder:7b` |
-| `OLLAMA_TIMEOUT_SECONDS` | Таймаут запроса к Ollama (сек.) | `120` |
+| `LLM_BASE_URL` | Опциональный OpenAI-совместимый endpoint (перекрывает `OLLAMA_HOST`) | *(пусто)* |
+| `LLM_MODEL` | Опциональное имя модели на `LLM_BASE_URL` (перекрывает `OLLAMA_MODEL`) | *(пусто)* |
+| `LLM_API_KEY` | Опциональный Bearer-токен для `LLM_BASE_URL` (маскируется в логах) | *(пусто)* |
+| `AGENT_MODE` | Режим агента: `single_turn` (детерминированный сбор фактов + 1 LLM-вызов) или `react` (multi-turn tool calling) | `single_turn` |
+| `LLM_INPUT_COST_PER_1M_USD` / `LLM_OUTPUT_COST_PER_1M_USD` | Справочные ставки для оценки equivalent cost по реальным токенам | `0.15` / `0.60` |
+| `OLLAMA_TIMEOUT_SECONDS` | Таймаут запроса к LLM (сек.) | `120` |
 | `MAX_CONCURRENT_INFERENCES` | Лимит параллельных запросов к GPU | `1` |
 | `EMBEDDING_MODEL` | Модель эмбеддингов FastEmbed | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` |
 | `FASTEMBED_CACHE_DIR` | Постоянный каталог кэша модели | `./data/fastembed_cache` |
@@ -147,7 +166,7 @@ docker compose --profile monitoring up --build -d
 `CommandRiskGuardrail` классифицирует каждую команду на 3 уровня (`SAFE_READONLY` / `NEEDS_APPROVAL` / `DESTRUCTIVE_BLOCKED`; неизвестные команды по fail-safe попадают в `NEEDS_APPROVAL`). Для `NEEDS_APPROVAL` и `DESTRUCTIVE_BLOCKED` Telegram-бот показывает инлайн-кнопки **«✅ Подтвердить» / «❌ Отклонить»** и кнопку **`👍 Помогло`**. Решение оператора записывается в аудит-лог (`approval_audit` / `POST /api/v1/approvals`) — команды **никогда не выполняются автоматически**.
 
 ### Каскадный роутер `SRE-Jev` (calibrated logistic router), Process Mining и самообучение
-- **`SRE-Jev` (`src/jev/`):** по сути компактный **calibrated logistic router** (`StandardScaler` + `LogisticRegression` + out-of-fold Platt scaling `GroupKFold(5)`, безопасные JSON-веса в `data/jev_models/router_model.json`, 0 MB VRAM). Обучен на пуле **`2 631`** уникальных строк (фильтр по 100 ранбукам, 1 068 Loghub OOD, 459 StackOverflow, 71 тяжёлый негатив с `sample_weight=3.0`). На сбалансированном held-out `data/jev_adversarial_eval.json` (**132** кейса; `49` pos / `83` neg после ретривера): `acc=0.977`, `bal_acc=0.969`, `pr_auc=0.997`, `brier=0.0231`, `ece=0.0496`, `fast_path_rate=0.265`, `fp_prec=1.000`, `neg_fpr=0.000` *(95% верхняя граница по Правилу Трёх на 83 негативах ≈ **3.6%**)*. На живом `core20` прогоне: `FAST_JEV` **`9/9` HIT (`0.56 s`)** против `SLOW_REACT_PM` (`86.5 s`, 16/20 завершились до 120s-таймаута). Подробности и ограничения: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
+- **`SRE-Jev` (`src/jev/`):** компактный **calibrated logistic router** (`StandardScaler` + `LogisticRegression` + out-of-fold Platt scaling, безопасные JSON-веса в `data/jev_models/router_model.json`, 0 MB VRAM). Активный артефакт **`v3-scaled-11-conformal`** обучен на `3,107` строках (включая `186` структурных sibling-негативов) и на held-out `data/jev_adversarial_eval.json` (`152` кейса) даёт `acc=0.947`, `bal_acc=0.947`, `pr_auc=0.984`, `brier=0.0364`, `ece=0.0202`, `neg_fpr=0.000`, `hard_neg_fpr=0.000`, `raw_mismatch_fast=0` (Clopper-Pearson 95% upper `0.0354`). На живом Docker chaos factory (`stage1_dev` + frozen `unseen_v2`, `n=22`): `SAFE_ABSTAIN 16/22`, `FAST_PATH 0/22` (conformal `tau_hi=0.99`), `0` false fast-paths; на `unseen_v3`: `FAST_PATH 0/8`, `SAFE_ABSTAIN 4/8`. Подробности и ограничения: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
 - **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий, кэш по `st_mtime_ns`) на `networkx.DiGraph` (инструмент агента и MCP: `discover_process_trace`).
 - **Draft-first Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/runbooks/drafts`, `POST /api/v1/runbooks/drafts/{name}/promote`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и сохраняет черновики в `data/runbooks_drafts/` (`verified: false`) — в боевую ChromaDB они попадают только после явного `promote`. Переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback --save` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap**).
 
@@ -197,7 +216,7 @@ ruff check .
 pytest -v
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**155** параметризованных проверок в **26** файлах), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
+GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**235** проверок в **32** файлах), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
 
 ---
 
