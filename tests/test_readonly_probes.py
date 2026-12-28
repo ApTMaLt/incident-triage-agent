@@ -88,9 +88,9 @@ def test_postgres_probe_detects_new_unseen_parameters_and_baseline_drift() -> No
     drifted = run_readonly_probes("postgresql", runner=lambda _argv: (True, output), pg_baseline=baseline)
     assert drifted.facts["drift_available"] is True
     drift = drifted.facts["config_drift"]
-    assert drift["lock_timeout"] == {"baseline": "0", "current": "5s"}
-    assert drift["max_connections"] == {"baseline": "100", "current": "50"}
-    assert drift["idle_in_transaction_session_timeout"] == {"baseline": "0", "current": "30s"}
+    assert drift["lock_timeout"] == {"baseline": "0", "current": "5s", "source": "session"}
+    assert drift["max_connections"] == {"baseline": "100", "current": "50", "source": "configuration file"}
+    assert drift["idle_in_transaction_session_timeout"] == {"baseline": "0", "current": "30s", "source": "session"}
     assert "statement_timeout" not in drift
     assert "lock_timeout: 0 -> 5s" in drifted.summary
 
@@ -202,3 +202,63 @@ def test_container_probe_reports_restart_count() -> None:
     assert res.status == "ok"
     assert res.facts["restart_count"] == 3
     assert "restart_count=3" in res.summary
+
+
+def test_redis_parser_preserves_empty_values_in_config_get_star() -> None:
+    """Empty Redis values (requirepass/masterauth) must not shift subsequent key/value pairs."""
+    output = (
+        "requirepass\n\n"
+        "masterauth\n\n"
+        "maxmemory-policy\nallkeys-lru\n"
+        "maxclients\n5000\n"
+        "appendonly\nyes\n"
+    )
+
+    def fake_runner(argv: list[str]) -> tuple[bool, str]:
+        if "INFO" in argv:
+            return True, "used_memory_human:1M\n"
+        return True, output
+
+    res = run_readonly_probes("redis", runner=fake_runner)
+    assert res.facts["maxmemory-policy"] == "allkeys-lru"
+    assert res.facts["maxclients"] == "5000"
+    assert res.facts["appendonly"] == "yes"
+    assert res.facts["requirepass_enabled"] is False
+
+
+def test_capture_baselines_redact_secrets_and_include_all_keys() -> None:
+    """Baseline capture helpers return redacted full snapshots for generic drift diffing."""
+    from src.agent.readonly_probes import capture_pg_baseline, capture_redis_baseline
+
+    pg_out = (
+        "pg_setting|lock_timeout|0|default|\n"
+        "pg_setting|ssl_passphrase|topsecret|configuration file|/etc/pg.conf\n"
+        "pg_setting|max_connections|20|command line|\n"
+    )
+    pg_baseline = capture_pg_baseline(runner=lambda _argv: (True, pg_out))
+    assert pg_baseline["lock_timeout"] == "0"
+    assert pg_baseline["max_connections"] == "20"
+    assert pg_baseline["ssl_passphrase"] == "<redacted:set>"
+    assert "topsecret" not in str(pg_baseline)
+
+    redis_out = "requirepass\nsecret_pw\nmaxclients\n10000\nappendonly\nno\n"
+    redis_baseline = capture_redis_baseline(runner=lambda _argv: (True, redis_out))
+    assert redis_baseline["maxclients"] == "10000"
+    assert redis_baseline["appendonly"] == "no"
+    assert redis_baseline["requirepass"] == "<redacted:set>"
+    assert "secret_pw" not in str(redis_baseline)
+
+
+def test_postgres_drift_includes_source_field() -> None:
+    """PG config_drift entries carry the pg_settings source for each changed parameter."""
+    output = "pg_setting|lock_timeout|50|database|\n"
+    res = run_readonly_probes(
+        "postgresql",
+        runner=lambda _argv: (True, output),
+        pg_baseline={"lock_timeout": "0"},
+    )
+    assert res.facts["config_drift"]["lock_timeout"] == {
+        "baseline": "0",
+        "current": "50",
+        "source": "database",
+    }

@@ -116,11 +116,11 @@ def _format_drift_summary(drift: dict[str, dict[str, Any]], limit: int = 6) -> s
     return ", ".join(parts)
 
 
-def _probe_postgres(
+def _fetch_pg_settings(
     container: str,
     runner: ProbeRunner,
-    pg_baseline: dict[str, str] | None = None,
-) -> ProbeResult:
+) -> tuple[bool, str, dict[str, str], dict[str, str], list[str]]:
+    """Read all non-default PostgreSQL settings plus activity, with secret redaction."""
     sql = (
         "SELECT 'pg_setting|' || name || '|' || setting || '|' || source || '|' "
         "|| COALESCE(sourcefile,'') FROM pg_settings WHERE source NOT IN ('default','override') "
@@ -136,11 +136,11 @@ def _probe_postgres(
         ]
     )
     if not ok or not output.strip():
-        return ProbeResult("postgresql", "unavailable", {}, f"PostgreSQL probe unavailable: {output[:120]}")
+        return False, output, {}, {}, []
 
-    facts: dict[str, Any] = {"pg_stat_activity": []}
     settings: dict[str, str] = {}
     sources: dict[str, str] = {}
+    activity: list[str] = []
     for raw_line in output.splitlines():
         line = raw_line.strip()
         if line.startswith("pg_setting|"):
@@ -153,7 +153,7 @@ def _probe_postgres(
             settings[name] = value
             sources[name] = source
         elif line.startswith("pg_stat_activity:"):
-            facts["pg_stat_activity"].append(line.removeprefix("pg_stat_activity:"))
+            activity.append(line.removeprefix("pg_stat_activity:"))
         elif "=" in line:
             # Backward-compatible parsing of legacy key=value probe output.
             key, value = line.split("=", 1)
@@ -161,6 +161,28 @@ def _probe_postgres(
             if key in {"default_transaction_read_only", "statement_timeout"}:
                 settings[key] = _redact_pg_setting(key, value.strip())
                 sources.setdefault(key, "session")
+    return True, output, settings, sources, activity
+
+
+def capture_pg_baseline(
+    container: str = "factory-postgres",
+    runner: ProbeRunner | None = None,
+) -> dict[str, str]:
+    """Capture a redacted snapshot of all non-default PostgreSQL settings before fault injection."""
+    ok, _output, settings, _sources, _activity = _fetch_pg_settings(container, runner or _default_runner)
+    return settings if ok else {}
+
+
+def _probe_postgres(
+    container: str,
+    runner: ProbeRunner,
+    pg_baseline: dict[str, str] | None = None,
+) -> ProbeResult:
+    ok, output, settings, sources, activity = _fetch_pg_settings(container, runner)
+    if not ok:
+        return ProbeResult("postgresql", "unavailable", {}, f"PostgreSQL probe unavailable: {output[:120]}")
+
+    facts: dict[str, Any] = {"pg_stat_activity": activity}
 
     # Preserve legacy top-level facts for existing callers/tests.
     for legacy_key in ("default_transaction_read_only", "statement_timeout"):
@@ -173,6 +195,8 @@ def _probe_postgres(
 
     if pg_baseline is not None:
         drift = _compute_drift(pg_baseline, settings, redact=_redact_pg_setting)
+        for name, entry in drift.items():
+            entry["source"] = sources.get(name, "missing")
         facts["drift_available"] = True
         facts["config_drift"] = dict(list(drift.items())[:_MAX_DRIFT_ITEMS])
         facts["config_drift_total"] = len(drift)
@@ -205,11 +229,37 @@ def _probe_postgres(
 
 
 def _parse_redis_config_pairs(text: str) -> dict[str, str]:
-    tokens = [line.strip() for line in text.splitlines() if line.strip()]
+    # Keep empty value lines: CONFIG GET * legitimately returns empty strings for unset
+    # options (requirepass, masterauth, aclfile, ...), and dropping them would shift pairs.
+    tokens = [line.strip() for line in text.splitlines()]
+    if len(tokens) % 2 == 1 and tokens and tokens[-1] == "":
+        tokens.pop()
     pairs: dict[str, str] = {}
     for idx in range(0, len(tokens) - 1, 2):
         pairs[tokens[idx].lower()] = tokens[idx + 1]
     return pairs
+
+
+def _fetch_redis_config(
+    container: str,
+    runner: ProbeRunner,
+) -> tuple[bool, str, dict[str, str], dict[str, str]]:
+    """Read Redis CONFIG GET * and return (ok, output, raw_pairs, redacted_pairs)."""
+    ok_cfg, out_cfg = runner(["docker", "exec", container, "redis-cli", "CONFIG", "GET", "*"])
+    if "NOAUTH" in out_cfg.upper() or not ok_cfg:
+        return False, out_cfg, {}, {}
+    raw_cfg = _parse_redis_config_pairs(out_cfg)
+    cfg = {key: _redact_redis_value(key, value) for key, value in raw_cfg.items()}
+    return True, out_cfg, raw_cfg, cfg
+
+
+def capture_redis_baseline(
+    container: str = "factory-redis",
+    runner: ProbeRunner | None = None,
+) -> dict[str, str]:
+    """Capture a redacted snapshot of all Redis CONFIG GET * keys before fault injection."""
+    ok, _output, _raw, cfg = _fetch_redis_config(container, runner or _default_runner)
+    return cfg if ok else {}
 
 
 def _probe_redis(
@@ -217,7 +267,7 @@ def _probe_redis(
     runner: ProbeRunner,
     redis_baseline: dict[str, str] | None = None,
 ) -> ProbeResult:
-    ok_cfg, out_cfg = runner(["docker", "exec", container, "redis-cli", "CONFIG", "GET", "*"])
+    ok_cfg, out_cfg, raw_cfg, cfg = _fetch_redis_config(container, runner)
     # redis-cli can exit with code 0 even when stdout reports NOAUTH Authentication required.
     if "NOAUTH" in out_cfg.upper():
         return ProbeResult(
@@ -234,10 +284,6 @@ def _probe_redis(
         )
     if not ok_cfg:
         return ProbeResult("redis", "unavailable", {}, f"Redis probe unavailable: {out_cfg[:120]}")
-
-    raw_cfg = _parse_redis_config_pairs(out_cfg)
-    # Redact secrets BEFORE anything is stored or diffed.
-    cfg = {key: _redact_redis_value(key, value) for key, value in raw_cfg.items()}
 
     facts: dict[str, Any] = {
         "maxmemory": cfg.get("maxmemory", "unknown"),

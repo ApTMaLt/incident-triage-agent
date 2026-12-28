@@ -69,13 +69,20 @@ def _query_postgres(delay_ms: int = 0) -> object:
         )
 
 
-def _call_redis(key: str = "hot:1", write: bool = False, retries: int = 0, timeout_s: float = 2.0) -> object:
+def _call_redis(
+    key: str = "hot:1",
+    write: bool = False,
+    retries: int = 0,
+    timeout_s: float = 2.0,
+    hold_ms: float = 0.0,
+) -> object:
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
         if attempt > 0:
             DEPENDENCY_RETRIES.labels(service=SERVICE_NAME, dependency="redis").inc()
         dep_started = time.perf_counter()
         DEPENDENCY_INFLIGHT.labels(service=SERVICE_NAME, dependency="redis").inc()
+        client = None
         try:
             client = redis.Redis(
                 host=REDIS_HOST,
@@ -85,11 +92,16 @@ def _call_redis(key: str = "hot:1", write: bool = False, retries: int = 0, timeo
             )
             if write:
                 client.set(f"tmp:{time.time_ns()}", "x" * 1024)
-            return client.get(key)
+            value = client.get(key)
+            if hold_ms > 0:
+                time.sleep(hold_ms / 1000.0)
+            return value
         except Exception as exc:
             last_exc = exc
             DEPENDENCY_ERRORS.labels(service=SERVICE_NAME, dependency="redis").inc()
         finally:
+            if client is not None:
+                client.close()
             DEPENDENCY_INFLIGHT.labels(service=SERVICE_NAME, dependency="redis").dec()
             DEPENDENCY_LATENCY.labels(service=SERVICE_NAME, dependency="redis").observe(
                 time.perf_counter() - dep_started
@@ -197,3 +209,93 @@ def checkout(response: Response, retries: int = 2) -> dict[str, object]:
     finally:
         REQUESTS.labels(service=SERVICE_NAME, endpoint="/checkout", status=status).inc()
         LATENCY.labels(service=SERVICE_NAME, endpoint="/checkout").observe(time.perf_counter() - started)
+
+
+@app.get("/orders/idle_tx")
+def get_orders_idle_tx(response: Response, idle_ms: int = 500) -> dict[str, object]:
+    """Open a transaction, stay idle in it, then reuse the connection (idle-in-tx timeout probe)."""
+    started = time.perf_counter()
+    dep_started = time.perf_counter()
+    status = "200"
+    DEPENDENCY_INFLIGHT.labels(service=SERVICE_NAME, dependency="postgresql").inc()
+    try:
+        with psycopg.connect(PG_DSN) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+            time.sleep(idle_ms / 1000.0)
+            with conn.cursor() as cur:
+                cur.execute("SELECT id, note FROM items WHERE id = 1")
+                row = cur.fetchone()
+        return {"ok": True, "service": SERVICE_NAME, "item": row}
+    except Exception as exc:
+        DEPENDENCY_ERRORS.labels(service=SERVICE_NAME, dependency="postgresql").inc()
+        status = "500"
+        response.status_code = 500
+        logger.error("request failed on /orders/idle_tx: %s: %s", exc.__class__.__name__, exc)
+        return {"ok": False, "error": f"{exc.__class__.__name__}: {exc}"}
+    finally:
+        DEPENDENCY_INFLIGHT.labels(service=SERVICE_NAME, dependency="postgresql").dec()
+        DEPENDENCY_LATENCY.labels(service=SERVICE_NAME, dependency="postgresql").observe(
+            time.perf_counter() - dep_started
+        )
+        REQUESTS.labels(service=SERVICE_NAME, endpoint="/orders/idle_tx", status=status).inc()
+        LATENCY.labels(service=SERVICE_NAME, endpoint="/orders/idle_tx").observe(time.perf_counter() - started)
+
+
+@app.get("/checkout_hold")
+def checkout_hold(response: Response, retries: int = 0) -> dict[str, object]:
+    """Hold a Postgres connection while waiting on Redis (cascade pressure path)."""
+    started = time.perf_counter()
+    dep_started = time.perf_counter()
+    status = "200"
+    DEPENDENCY_INFLIGHT.labels(service=SERVICE_NAME, dependency="postgresql").inc()
+    try:
+        with psycopg.connect(PG_DSN) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+            _call_redis(key="cart:1", retries=retries, timeout_s=2.0)
+            with conn.cursor() as cur:
+                cur.execute("SELECT id, note FROM items WHERE id = 1")
+                row = cur.fetchone()
+        return {"ok": True, "service": SERVICE_NAME, "item": row}
+    except Exception as exc:
+        DEPENDENCY_ERRORS.labels(service=SERVICE_NAME, dependency="postgresql").inc()
+        status = "500"
+        response.status_code = 500
+        logger.error("request failed on /checkout_hold: %s: %s", exc.__class__.__name__, exc)
+        return {"ok": False, "error": f"{exc.__class__.__name__}: {exc}"}
+    finally:
+        DEPENDENCY_INFLIGHT.labels(service=SERVICE_NAME, dependency="postgresql").dec()
+        DEPENDENCY_LATENCY.labels(service=SERVICE_NAME, dependency="postgresql").observe(
+            time.perf_counter() - dep_started
+        )
+        REQUESTS.labels(service=SERVICE_NAME, endpoint="/checkout_hold", status=status).inc()
+        LATENCY.labels(service=SERVICE_NAME, endpoint="/checkout_hold").observe(time.perf_counter() - started)
+
+
+@app.get("/slow")
+def slow(response: Response, delay_ms: int = 3000) -> dict[str, object]:
+    """Dependency-free slow response used to exercise proxy read timeouts."""
+    started = time.perf_counter()
+    time.sleep(delay_ms / 1000.0)
+    REQUESTS.labels(service=SERVICE_NAME, endpoint="/slow", status="200").inc()
+    LATENCY.labels(service=SERVICE_NAME, endpoint="/slow").observe(time.perf_counter() - started)
+    return {"ok": True, "service": SERVICE_NAME, "delay_ms": delay_ms}
+
+
+@app.get("/cache/hold")
+def get_cache_hold(response: Response, hold_ms: int = 500) -> dict[str, object]:
+    """Hold a Redis connection open for hold_ms (maxclients drift probe)."""
+    started = time.perf_counter()
+    status = "200"
+    try:
+        val = _call_redis(key="hot:1", hold_ms=hold_ms)
+        return {"ok": True, "service": SERVICE_NAME, "hit": val is not None}
+    except Exception as exc:
+        status = "500"
+        response.status_code = 500
+        logger.error("request failed on /cache/hold: %s: %s", exc.__class__.__name__, exc)
+        return {"ok": False, "error": f"{exc.__class__.__name__}: {exc}"}
+    finally:
+        REQUESTS.labels(service=SERVICE_NAME, endpoint="/cache/hold", status=status).inc()
+        LATENCY.labels(service=SERVICE_NAME, endpoint="/cache/hold").observe(time.perf_counter() - started)
