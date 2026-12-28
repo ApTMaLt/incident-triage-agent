@@ -1,5 +1,6 @@
 """Service-scoped, strictly read-only diagnostic probes with secret redaction."""
 
+import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -13,6 +14,32 @@ _DEFAULT_CONTAINERS: dict[str, str] = {
     "app": "factory-app",
     "nginx": "factory-nginx",
 }
+
+# Compact output limits so probe facts never bloat the LLM prompt.
+_MAX_PG_SETTINGS = 40
+_MAX_REDIS_CONFIG_KEYS = 40
+_MAX_DRIFT_ITEMS = 20
+_MAX_SUMMARY_CHARS = 1200
+
+_PG_SECRET_NAME_RE = re.compile(
+    r"(pass|secret|token|ssl_.*_key|ssl_key|private_key|credential)",
+    re.IGNORECASE,
+)
+_REDIS_SECRET_KEY_RE = re.compile(
+    r"(pass|auth|secret|token|acl|tls-key|key-file)",
+    re.IGNORECASE,
+)
+
+# Key Redis constraints/flags surfaced when no baseline is supplied.
+_REDIS_KEY_CONSTRAINTS = (
+    "maxmemory",
+    "maxmemory-policy",
+    "maxclients",
+    "appendonly",
+    "min-replicas-to-write",
+    "timeout",
+    "save",
+)
 
 
 @dataclass(frozen=True)
@@ -42,10 +69,61 @@ def _default_runner(argv: list[str]) -> tuple[bool, str]:
         return False, str(exc)
 
 
-def _probe_postgres(container: str, runner: ProbeRunner) -> ProbeResult:
+def _redact_value(value: str) -> str:
+    """Hide a secret value while preserving whether it is set or empty."""
+    return "<redacted:set>" if str(value).strip() else "<redacted:empty>"
+
+
+def _redact_pg_setting(name: str, value: str) -> str:
+    if _PG_SECRET_NAME_RE.search(name):
+        return _redact_value(value)
+    return value
+
+
+def _redact_redis_value(key: str, value: str) -> str:
+    if _REDIS_SECRET_KEY_RE.search(key):
+        return _redact_value(value)
+    return value
+
+
+def _compute_drift(
+    baseline: dict[str, str],
+    current: dict[str, str],
+    *,
+    redact: Callable[[str, str], str],
+) -> dict[str, dict[str, Any]]:
+    """Return changed/added/removed keys relative to baseline, with redacted values."""
+    drift: dict[str, dict[str, Any]] = {}
+    for name in sorted(set(baseline) | set(current)):
+        old_raw = baseline.get(name)
+        new_raw = current.get(name)
+        old = redact(name, old_raw) if old_raw is not None else None
+        new = redact(name, new_raw) if new_raw is not None else None
+        if old != new:
+            drift[name] = {"baseline": old, "current": new}
+    return drift
+
+
+def _format_drift_summary(drift: dict[str, dict[str, Any]], limit: int = 6) -> str:
+    if not drift:
+        return "none"
+    parts: list[str] = []
+    for name in list(drift)[:limit]:
+        entry = drift[name]
+        parts.append(f"{name}: {entry.get('baseline')} -> {entry.get('current')}")
+    if len(drift) > limit:
+        parts.append(f"... (+{len(drift) - limit} more)")
+    return ", ".join(parts)
+
+
+def _probe_postgres(
+    container: str,
+    runner: ProbeRunner,
+    pg_baseline: dict[str, str] | None = None,
+) -> ProbeResult:
     sql = (
-        "SELECT 'default_transaction_read_only=' || current_setting('default_transaction_read_only') "
-        "UNION ALL SELECT 'statement_timeout=' || current_setting('statement_timeout') "
+        "SELECT 'pg_setting|' || name || '|' || setting || '|' || source || '|' "
+        "|| COALESCE(sourcefile,'') FROM pg_settings WHERE source NOT IN ('default','override') "
         "UNION ALL SELECT 'pg_stat_activity:' || COALESCE(state,'none') || ':' "
         "|| COALESCE(wait_event_type,'none') || '=' || count(*)::text "
         "FROM pg_stat_activity GROUP BY state, wait_event_type;"
@@ -61,21 +139,69 @@ def _probe_postgres(container: str, runner: ProbeRunner) -> ProbeResult:
         return ProbeResult("postgresql", "unavailable", {}, f"PostgreSQL probe unavailable: {output[:120]}")
 
     facts: dict[str, Any] = {"pg_stat_activity": []}
+    settings: dict[str, str] = {}
+    sources: dict[str, str] = {}
     for raw_line in output.splitlines():
         line = raw_line.strip()
-        if line.startswith("default_transaction_read_only="):
-            facts["default_transaction_read_only"] = line.split("=", 1)[1].strip()
-        elif line.startswith("statement_timeout="):
-            facts["statement_timeout"] = line.split("=", 1)[1].strip()
+        if line.startswith("pg_setting|"):
+            parts = line.split("|", 4)
+            if len(parts) < 4:
+                continue
+            name = parts[1].strip()
+            value = _redact_pg_setting(name, parts[2].strip())
+            source = parts[3].strip()
+            settings[name] = value
+            sources[name] = source
         elif line.startswith("pg_stat_activity:"):
             facts["pg_stat_activity"].append(line.removeprefix("pg_stat_activity:"))
+        elif "=" in line:
+            # Backward-compatible parsing of legacy key=value probe output.
+            key, value = line.split("=", 1)
+            key = key.strip()
+            if key in {"default_transaction_read_only", "statement_timeout"}:
+                settings[key] = _redact_pg_setting(key, value.strip())
+                sources.setdefault(key, "session")
+
+    # Preserve legacy top-level facts for existing callers/tests.
+    for legacy_key in ("default_transaction_read_only", "statement_timeout"):
+        if legacy_key in settings:
+            facts[legacy_key] = settings[legacy_key]
+
+    facts["pg_settings"] = dict(list(settings.items())[:_MAX_PG_SETTINGS])
+    facts["pg_settings_total"] = len(settings)
+    facts["pg_config_sources"] = dict(list(sources.items())[:_MAX_PG_SETTINGS])
+
+    if pg_baseline is not None:
+        drift = _compute_drift(pg_baseline, settings, redact=_redact_pg_setting)
+        facts["drift_available"] = True
+        facts["config_drift"] = dict(list(drift.items())[:_MAX_DRIFT_ITEMS])
+        facts["config_drift_total"] = len(drift)
+        drift_summary = _format_drift_summary(drift)
+    else:
+        facts["drift_available"] = False
+        facts["config_drift"] = {}
+        drift_summary = "baseline not provided"
+
+    legacy_summary = ""
+    if "default_transaction_read_only" in facts or "statement_timeout" in facts:
+        legacy_summary = (
+            f"default_transaction_read_only={facts.get('default_transaction_read_only', 'unknown')}, "
+            f"statement_timeout={facts.get('statement_timeout', 'unknown')}; "
+        )
+    preview_items = [
+        f"{k}={v}"
+        for k, v in settings.items()
+        if k not in {"default_transaction_read_only", "statement_timeout"}
+    ]
+    preview = ", ".join(preview_items[:6]) or "none"
+    settings_summary = f"{len(settings)} non-default settings ({preview}); "
 
     summary = (
-        f"PostgreSQL config: default_transaction_read_only={facts.get('default_transaction_read_only', 'unknown')}, "
-        f"statement_timeout={facts.get('statement_timeout', 'unknown')}; "
-        f"activity={', '.join(facts['pg_stat_activity'][:6]) or 'none'}"
+        f"PostgreSQL config: {legacy_summary}{settings_summary}"
+        f"activity={', '.join(facts['pg_stat_activity'][:6]) or 'none'}; "
+        f"config_drift={drift_summary}"
     )
-    return ProbeResult("postgresql", "ok", facts, summary)
+    return ProbeResult("postgresql", "ok", facts, summary[:_MAX_SUMMARY_CHARS])
 
 
 def _parse_redis_config_pairs(text: str) -> dict[str, str]:
@@ -86,35 +212,70 @@ def _parse_redis_config_pairs(text: str) -> dict[str, str]:
     return pairs
 
 
-def _probe_redis(container: str, runner: ProbeRunner) -> ProbeResult:
-    ok_cfg, out_cfg = runner(
-        ["docker", "exec", container, "redis-cli", "CONFIG", "GET", "maxmemory", "maxmemory-policy", "min-replicas-to-write"]
-    )
+def _probe_redis(
+    container: str,
+    runner: ProbeRunner,
+    redis_baseline: dict[str, str] | None = None,
+) -> ProbeResult:
+    ok_cfg, out_cfg = runner(["docker", "exec", container, "redis-cli", "CONFIG", "GET", "*"])
     # redis-cli can exit with code 0 even when stdout reports NOAUTH Authentication required.
     if "NOAUTH" in out_cfg.upper():
         return ProbeResult(
             "redis",
             "ok",
-            {"requirepass_enabled": True, "auth_error": "NOAUTH"},
+            {
+                "requirepass_enabled": True,
+                "auth_required": True,
+                "auth_error": "NOAUTH",
+                "drift_available": False,
+                "config_drift": {},
+            },
             "Redis probe: requirepass_enabled=true (server rejected unauthenticated CONFIG GET with NOAUTH)",
         )
     if not ok_cfg:
         return ProbeResult("redis", "unavailable", {}, f"Redis probe unavailable: {out_cfg[:120]}")
 
-    cfg = _parse_redis_config_pairs(out_cfg)
+    raw_cfg = _parse_redis_config_pairs(out_cfg)
+    # Redact secrets BEFORE anything is stored or diffed.
+    cfg = {key: _redact_redis_value(key, value) for key, value in raw_cfg.items()}
+
     facts: dict[str, Any] = {
         "maxmemory": cfg.get("maxmemory", "unknown"),
         "maxmemory-policy": cfg.get("maxmemory-policy", "unknown"),
         "min-replicas-to-write": cfg.get("min-replicas-to-write", "unknown"),
+        "auth_required": False,
     }
+    for key in ("maxclients", "appendonly"):
+        if key in cfg:
+            facts[key] = cfg[key]
 
     # Check requirepass presence as boolean ONLY — never store or return the password string.
-    ok_pw, out_pw = runner(["docker", "exec", container, "redis-cli", "CONFIG", "GET", "requirepass"])
-    if "NOAUTH" in out_pw.upper():
-        facts["requirepass_enabled"] = True
-    elif ok_pw:
-        pw_pairs = _parse_redis_config_pairs(out_pw)
-        facts["requirepass_enabled"] = bool(pw_pairs.get("requirepass", "").strip())
+    if "requirepass" in raw_cfg:
+        facts["requirepass_enabled"] = bool(raw_cfg["requirepass"].strip())
+    else:
+        ok_pw, out_pw = runner(["docker", "exec", container, "redis-cli", "CONFIG", "GET", "requirepass"])
+        if "NOAUTH" in out_pw.upper():
+            facts["requirepass_enabled"] = True
+            facts["auth_required"] = True
+        elif ok_pw:
+            pw_pairs = _parse_redis_config_pairs(out_pw)
+            facts["requirepass_enabled"] = bool(pw_pairs.get("requirepass", "").strip())
+
+    facts["redis_config"] = {
+        key: cfg[key] for key in _REDIS_KEY_CONSTRAINTS if key in cfg
+    }
+    facts["redis_config_total"] = len(cfg)
+
+    if redis_baseline is not None:
+        drift = _compute_drift(redis_baseline, cfg, redact=_redact_redis_value)
+        facts["drift_available"] = True
+        facts["config_drift"] = dict(list(drift.items())[:_MAX_DRIFT_ITEMS])
+        facts["config_drift_total"] = len(drift)
+        drift_summary = _format_drift_summary(drift)
+    else:
+        facts["drift_available"] = False
+        facts["config_drift"] = {}
+        drift_summary = "baseline not provided"
 
     ok_mem, out_mem = runner(["docker", "exec", container, "redis-cli", "INFO", "memory"])
     if ok_mem:
@@ -127,16 +288,18 @@ def _probe_redis(container: str, runner: ProbeRunner) -> ProbeResult:
         f"Redis config: used_memory={facts.get('used_memory_human', facts.get('used_memory', 'unknown'))}, "
         f"maxmemory={facts.get('maxmemory_human', facts.get('maxmemory', 'unknown'))}, "
         f"policy={facts.get('maxmemory-policy')}, min-replicas-to-write={facts.get('min-replicas-to-write')}, "
-        f"requirepass_enabled={facts.get('requirepass_enabled', 'unknown')}"
+        f"requirepass_enabled={facts.get('requirepass_enabled', 'unknown')}; "
+        f"config_drift={drift_summary}"
     )
-    return ProbeResult("redis", "ok", facts, summary)
+    return ProbeResult("redis", "ok", facts, summary[:_MAX_SUMMARY_CHARS])
 
 
 def _probe_container(service: str, container: str, runner: ProbeRunner) -> ProbeResult:
     ok, output = runner(
         [
             "docker", "inspect",
-            "--format", "{{.State.Status}}|{{.State.Paused}}|{{.State.OOMKilled}}|{{.State.ExitCode}}",
+            "--format",
+            "{{.State.Status}}|{{.State.Paused}}|{{.State.OOMKilled}}|{{.State.ExitCode}}|{{.RestartCount}}",
             container,
         ]
     )
@@ -146,16 +309,19 @@ def _probe_container(service: str, container: str, runner: ProbeRunner) -> Probe
     if len(parts) < 4:
         return ProbeResult(service, "error", {}, f"Unexpected inspect output: {output[:120]}")
     status_val, paused_raw, oom_raw, exit_raw = parts[:4]
+    restart_raw = parts[4] if len(parts) > 4 else "0"
     facts = {
         "container": container,
         "status": status_val,
         "paused": paused_raw.lower() == "true",
         "oom_killed": oom_raw.lower() == "true",
         "exit_code": int(exit_raw) if exit_raw.isdigit() else exit_raw,
+        "restart_count": int(restart_raw) if restart_raw.isdigit() else restart_raw,
     }
     summary = (
         f"Container {container}: status={facts['status']}, paused={facts['paused']}, "
-        f"oom_killed={facts['oom_killed']}, exit_code={facts['exit_code']}"
+        f"oom_killed={facts['oom_killed']}, exit_code={facts['exit_code']}, "
+        f"restart_count={facts['restart_count']}"
     )
     return ProbeResult(service, "ok", facts, summary)
 
@@ -165,6 +331,8 @@ def run_readonly_probes(
     *,
     container_map: dict[str, str] | None = None,
     runner: ProbeRunner | None = None,
+    pg_baseline: dict[str, str] | None = None,
+    redis_baseline: dict[str, str] | None = None,
 ) -> ProbeResult:
     """Run strictly read-only inspection probes scoped to the localized service."""
     if not service:
@@ -178,9 +346,9 @@ def run_readonly_probes(
         return ProbeResult(svc, "unavailable", {}, f"No probe adapter configured for service={svc}")
     active_runner = runner or _default_runner
     if svc == "postgresql":
-        return _probe_postgres(container, active_runner)
+        return _probe_postgres(container, active_runner, pg_baseline=pg_baseline)
     if svc == "redis":
-        return _probe_redis(container, active_runner)
+        return _probe_redis(container, active_runner, redis_baseline=redis_baseline)
     return _probe_container(svc, container, active_runner)
 
 
