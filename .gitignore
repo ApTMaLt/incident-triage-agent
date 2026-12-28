@@ -10,3 +10,9 @@ data/chroma_db/
 data/fastembed_cache/
 src/bot/data/
 *.log
+data/external/
+data/jev_models/feedback_dataset.jsonl
+data/runbooks_drafts/
+data/runbooks_staging/
+data/state.db*
+*.pdf
