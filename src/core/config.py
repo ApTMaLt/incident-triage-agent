@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     max_react_turns: int = 5
     # "single_turn" gathers evidence deterministically then runs 1 LLM synthesis call; "react" uses multi-turn tool calling.
     agent_mode: str = "single_turn"
+    # Equivalent public DeepSeek API reference rates (USD per 1M tokens, off-peak).
+    # Used only to estimate what the same tokens would cost on a paid public endpoint;
+    # a corporate/free endpoint still reports $0.00 actual spend.
+    llm_input_cost_per_1m_usd: float = 0.15
+    llm_output_cost_per_1m_usd: float = 0.60
 
     # ChromaDB & RAG Configuration
     runbooks_dir: Path = PROJECT_ROOT / "data" / "runbooks"
@@ -124,6 +129,14 @@ class Settings(BaseSettings):
         """Return configured LLM model name or fall back to OLLAMA_MODEL."""
         explicit = self.llm_model.strip()
         return explicit if explicit else self.ollama_model
+
+    def estimate_llm_cost_usd(self, prompt_tokens: int, completion_tokens: int) -> float:
+        """Estimate equivalent public API cost in USD from token counts."""
+        cost = (
+            max(0, prompt_tokens) / 1_000_000 * self.llm_input_cost_per_1m_usd
+            + max(0, completion_tokens) / 1_000_000 * self.llm_output_cost_per_1m_usd
+        )
+        return round(cost, 8)
 
     @property
     def effective_min_rrf_margin(self) -> float:

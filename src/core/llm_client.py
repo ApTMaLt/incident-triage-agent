@@ -93,7 +93,30 @@ class OpenAICompatibleLLMClient:
         choices = data.get("choices") or []
         if not choices or not isinstance(choices[0], dict) or "message" not in choices[0]:
             raise ValueError("LLM response missing choices[0].message")
-        return {"message": choices[0]["message"]}
+        return {"message": choices[0]["message"], "usage": self._normalize_usage(data.get("usage"))}
+
+    @staticmethod
+    def _normalize_usage(raw_usage: Any) -> dict[str, int]:
+        """Normalize OpenAI-compatible usage; servers that omit it yield zero counts."""
+        if not isinstance(raw_usage, dict):
+            return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+        def _as_int(value: Any) -> int:
+            try:
+                return max(0, int(value))
+            except (TypeError, ValueError):
+                return 0
+
+        prompt_tokens = _as_int(raw_usage.get("prompt_tokens"))
+        completion_tokens = _as_int(raw_usage.get("completion_tokens"))
+        total_tokens = _as_int(raw_usage.get("total_tokens"))
+        if total_tokens == 0:
+            total_tokens = prompt_tokens + completion_tokens
+        return {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": total_tokens,
+        }
 
     def check_health(self, model_name: str | None = None) -> tuple[bool, bool, str | None]:
         """Query GET {base_url}/models to verify server reachability and model availability."""

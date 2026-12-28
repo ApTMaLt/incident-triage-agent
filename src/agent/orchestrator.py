@@ -104,6 +104,18 @@ class AgentOrchestrator:
         haystack = f"{match.get('source_file', '')} {match.get('title', '')}".lower()
         return token in haystack
 
+    @staticmethod
+    def _accumulate_usage(accumulator: dict[str, int], response: dict[str, Any]) -> None:
+        """Add token usage from one LLM response into the per-incident accumulator."""
+        usage = response.get("usage") or {}
+        if not isinstance(usage, dict):
+            return
+        for key in ("prompt_tokens", "completion_tokens"):
+            try:
+                accumulator[key] = accumulator.get(key, 0) + max(0, int(usage.get(key) or 0))
+            except (TypeError, ValueError):
+                continue
+
     def _run_tool_calling_loop(
         self,
         messages: list[dict[str, Any]],
@@ -112,6 +124,7 @@ class AgentOrchestrator:
         service: str | None = None,
         initial_matched_runbook: str | None = None,
         initial_service_match: bool = False,
+        usage_accumulator: dict[str, int] | None = None,
     ) -> tuple[str | None, str | None, str | None]:
         """Execute iterative ReAct tool calling turns with Ollama."""
         matched_runbook: str | None = initial_matched_runbook
@@ -125,6 +138,8 @@ class AgentOrchestrator:
                 messages=messages,
                 tools=get_tool_definitions(),
             )
+            if usage_accumulator is not None:
+                self._accumulate_usage(usage_accumulator, response)
             assistant_msg = response["message"]
             messages.append(assistant_msg)
 
@@ -182,7 +197,11 @@ class AgentOrchestrator:
 
         return matched_runbook, service_health, process_trace
 
-    def _request_structured_report(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
+    def _request_structured_report(
+        self,
+        messages: list[dict[str, Any]],
+        usage_accumulator: dict[str, int] | None = None,
+    ) -> dict[str, Any]:
         """Request constrained JSON report output using IncidentReport schema."""
         messages.append({"role": "user", "content": get_report_prompt()})
         final_response = self.ollama_client.chat(
@@ -190,6 +209,8 @@ class AgentOrchestrator:
             messages=messages,
             format=IncidentReport.model_json_schema(),
         )
+        if usage_accumulator is not None:
+            self._accumulate_usage(usage_accumulator, final_response)
         return json.loads(final_response["message"]["content"])
 
     def _try_fast_path(
@@ -362,6 +383,7 @@ class AgentOrchestrator:
                 reason = "no service match" if not top_service_match else f"weak lexical match bm25_rank={bm25_rank}"
                 agent_steps.append(f"Pre-fetched RAG candidate skipped on SLOW_PATH ({reason})")
 
+        usage_accumulator: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
         acquired = _inference_semaphore.acquire(timeout=settings.inference_queue_timeout_seconds)
         if not acquired:
             raise ModelBusyError(
@@ -431,13 +453,14 @@ class AgentOrchestrator:
                         service=resolved_service,
                         initial_matched_runbook=matched_runbook,
                         initial_service_match=initial_service_match,
+                        usage_accumulator=usage_accumulator,
                     )
                 with log_stage_duration(logger, "ensure_missing_context"):
                     matched_runbook, service_health = ensure_missing_context(
                         messages, sanitized_log, service, matched_runbook, service_health, agent_steps
                     )
             with log_stage_duration(logger, "structured_report"):
-                report_data = self._request_structured_report(messages)
+                report_data = self._request_structured_report(messages, usage_accumulator=usage_accumulator)
             authoritative_svc = (
                 telemetry_loc.root_service
                 if telemetry and telemetry_loc.reason not in {"healthy_telemetry", "no_telemetry"}
@@ -455,11 +478,19 @@ class AgentOrchestrator:
             )
             duration = time.perf_counter() - started_at
             metrics_registry.record_inference_duration(duration, route="SLOW_REACT_PM")
+            prompt_tokens = usage_accumulator["prompt_tokens"]
+            completion_tokens = usage_accumulator["completion_tokens"]
             return report.model_copy(
                 update={
                     "execution_route": ExecutionRoute.SLOW_REACT_PM,
                     "jev_confidence": round(jev_confidence, 4),
                     "processing_time_sec": round(duration, 4),
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "estimated_llm_cost_usd": settings.estimate_llm_cost_usd(
+                        prompt_tokens, completion_tokens
+                    ),
+                    "llm_model_used": self.model_name,
                 }
             )
         except (RuntimeError, ValueError, KeyError, json.JSONDecodeError, OSError, TimeoutError) as exc:

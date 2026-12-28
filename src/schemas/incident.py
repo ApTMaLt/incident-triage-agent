@@ -142,6 +142,22 @@ class IncidentReport(BaseModel):
         default_factory=list,
         description="Trace of autonomous ReAct reasoning turns and invoked tools",
     )
+    prompt_tokens: int = Field(
+        default=0,
+        description="Total prompt tokens across all LLM calls for this incident (0 on deterministic paths)",
+    )
+    completion_tokens: int = Field(
+        default=0,
+        description="Total completion tokens across all LLM calls for this incident (0 on deterministic paths)",
+    )
+    estimated_llm_cost_usd: float = Field(
+        default=0.0,
+        description="Equivalent public API cost estimate in USD (0.0 on deterministic paths)",
+    )
+    llm_model_used: str | None = Field(
+        default=None,
+        description="LLM model that produced the report, or None when no LLM was called",
+    )
 
 
 class AnalyzeRequest(BaseModel):
