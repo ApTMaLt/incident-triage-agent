@@ -1,0 +1,21 @@
+2026-12-29 00:37:41.155 | WARNING  | fastembed.common.model_management:download_files_from_huggingface:228 - Local file sizes do not match the metadata.
+Loaded 8 frozen episodes and 3107 base pool rows
+Remote Teacher endpoint healthy; model=deepseek-v4.1-flash
+Building temporary runbook index...
+Temporary index ready in 40.0s
+Cold Teacher synthesis: u3_pg_lock_timeout
+Cold Teacher synthesis: u3_redis_maxclients
+Human approve + promote: u3_pg_lock_timeout
+Human approve + promote: u3_redis_maxclients
+Retraining SRE-Jev on temporary model copy...
+Retraining finished in 107.2s
+Warm replay variants...
+Negative control replay...
+
+=== PHASE 6b SUMMARY ===
+Cold: {'n': 2, 'completed': 2, 'errors': 0, 'prompt_tokens': 1277, 'completion_tokens': 2582, 'total_tokens': 3859, 'total_cost_usd': 0.00174075, 'mean_latency_s': 12.1811, 'drafts_created': 2, 'commands_total': 10, 'commands_passed_guardrail': 10, 'commands_filtered': 0}
+Retrain: swapped=True bal_acc=0.9542 tau=0.99/0.39
+Warm: {'n': 6, 'hit_new_runbook': 6, 'strict_rule_hits': 6, 'jev_fast_paths': 0, 'jev_slow_paths': 5, 'jev_safe_abstains': 1, 'system_fast_paths': 6, 'system_local_rate': 1.0, 'mean_latency_s': 0.025701, 'max_latency_s': 0.073126, 'total_llm_calls': 0, 'total_cost_usd': 0.0}
+Negative: {'n': 3, 'raw_jev_false_fast_path_count': 0, 'system_false_fast_path_count': 0, 'strict_rule_false_hits': 0}
+Results JSON: data/incident_factory/live_distillation_e2e_results.json
+Report: docs/LIVE_DISTILLATION_REPORT.md

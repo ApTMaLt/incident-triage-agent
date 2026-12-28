@@ -1,0 +1,8 @@
+RCAEval RE1-OB slice: n=25
+  localizer Top-1             : 1/25 (0.040)  CI [0.007, 0.195]
+  constant Top-1              : 5/25 (0.200)  CI [0.089, 0.391]
+  max z-score Top-1           : 19/25 (0.760)  CI [0.566, 0.885]
+  max z-score Top-3           : 22/25 (0.880)  CI [0.700, 0.958]
+  max relative spike Top-1    : 16/25 (0.640)  CI [0.445, 0.798]
+  max relative spike Top-3    : 21/25 (0.840)  CI [0.653, 0.936]
+Wrote docs/RCAEVAL_BENCHMARK.md and data/incident_factory/rcaeval_results.json
