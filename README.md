@@ -15,8 +15,17 @@
 | `RCAEval RE1-OB` (`n=25`, real external metrics) | localizer **`1/25` (4.0%)** Top-1 vs graphless max z-score **`19/25` (76.0%)** Top-1 — честный отрицательный результат, без подгонки локализатора | [docs/RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) |
 | Curated Canonical Symptoms (`n=20`, не независимый внешний бенчмарк) | covered Recall@1 **`8/8`**, `FAST_PATH` **`1/8`**, uncovered `SAFE_ABSTAIN` **`10/12`**, `FALSE_FAST` **`0/12`** | [docs/EXTERNAL_EVAL_REPORT.md](docs/EXTERNAL_EVAL_REPORT.md) |
 | Cost-Cascade (`unseen_v3`, `n=8`, real tokens) | deterministic: L1 `7/8`, L2-cause `5/5`, L3 `8/8`, `$0.00`; `deepseek-v4.1-flash` `single_turn`: L1 `7/8`, L2 `4/5`, L3 `4/8`, `30,724` tokens, `$0.013301`; `react`: L1 `7/8`, L2 `3/5`, L3 `6/8`, `58,926` tokens, `$0.014234` | [docs/COST_CASCADE_REPORT.md](docs/COST_CASCADE_REPORT.md) |
+| Live Closed-Loop Distillation (`unseen_v3`, Phase 6b) | cold Teacher `2/2` drafts, `3,859` tokens, `$0.001741` equivalent; warm strict rule `6/6` local `FAST_PATH` at `$0.00` / `0.0257 s`; retrained SRE-Jev `FAST_PATH 0/6`; negative control `0/3` false `FAST_PATH` | [docs/LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md) |
 
 > **Cost-Cascade 100-alert analytical simulation** (explicitly a model over measured `unseen_v3` tokens, not production traffic): conservative local closure (covered runbook + config-drift rule) gives **Cost Deflection Rate `86.96%`** and equivalent savings **`76.23%`** (`single_turn`) / **`82.49%`** (`react`); inclusive closure (adds cascade earliest-onset rule) gives **`100%`** deflection and **`91.97%`** / **`91.94%`** savings. `SRE-Jev FAST_PATH` fired **`0/8`** on `unseen_v3`, so **no Jev savings are claimed**; local savings are attributed separately to runbook matching and deterministic config-drift/cascade rules. Local `qwen2.5:3b` is **N/A on WSL** (Ollama unavailable; see Stage 1/2 baseline in [docs/INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md)).
+
+### Итоговая 4-слойная схема ролей
+1. **Детерминированный слой (L1/L2/L3):** телеметрическая локализация, config-drift/cascade-правила, exact/token strict rule и `CommandRiskGuardrail`; `$0.00`, `<0.1 s`.
+2. **`SRE-Jev` (calibrated CPU router):** `FAST_PATH`-гейт для покрытых ранбуков; переобучение через Atomic Shadow Swap со строгими гейтами; `0` false `FAST_PATH` на negative control.
+3. **Teacher LLM (опциональная удалённая frontier-модель):** холодный синтез черновиков ранбуков для непокрытых инцидентов; санитизация + guardrail; обязательное одобрение человеком.
+4. **Человек (HITL):** одобряет/промотирует черновики и даёт взвешенный фидбек; команды `NEEDS_APPROVAL` / `DESTRUCTIVE_BLOCKED` никогда не выполняются автоматически.
+
+Подробности Phase 6b: [docs/LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md).
 
 ## Стек технологий
 
@@ -168,7 +177,7 @@ docker compose --profile monitoring up --build -d
 ### Каскадный роутер `SRE-Jev` (calibrated logistic router), Process Mining и самообучение
 - **`SRE-Jev` (`src/jev/`):** компактный **calibrated logistic router** (`StandardScaler` + `LogisticRegression` + out-of-fold Platt scaling, безопасные JSON-веса в `data/jev_models/router_model.json`, 0 MB VRAM). Активный артефакт **`v3-scaled-11-conformal`** обучен на `3,107` строках (включая `186` структурных sibling-негативов) и на held-out `data/jev_adversarial_eval.json` (`152` кейса) даёт `acc=0.947`, `bal_acc=0.947`, `pr_auc=0.984`, `brier=0.0364`, `ece=0.0202`, `neg_fpr=0.000`, `hard_neg_fpr=0.000`, `raw_mismatch_fast=0` (Clopper-Pearson 95% upper `0.0354`). На живом Docker chaos factory (`stage1_dev` + frozen `unseen_v2`, `n=22`): `SAFE_ABSTAIN 16/22`, `FAST_PATH 0/22` (conformal `tau_hi=0.99`), `0` false fast-paths; на `unseen_v3`: `FAST_PATH 0/8`, `SAFE_ABSTAIN 4/8`. Подробности и ограничения: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
 - **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий, кэш по `st_mtime_ns`) на `networkx.DiGraph` (инструмент агента и MCP: `discover_process_trace`).
-- **Draft-first Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/runbooks/drafts`, `POST /api/v1/runbooks/drafts/{name}/promote`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и сохраняет черновики в `data/runbooks_drafts/` (`verified: false`) — в боевую ChromaDB они попадают только после явного `promote`. Переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback --save` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap**).
+- **Draft-first Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/runbooks/drafts`, `POST /api/v1/runbooks/drafts/{name}/promote`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и сохраняет черновики в `data/runbooks_drafts/` (`verified: false`) — в боевую ChromaDB они попадают только после явного `promote`. Переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback --save` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap**). Живой замкнутый цикл «cold Teacher → human approve → promote + feedback → SRE-Jev replay» на `unseen_v3`: [docs/LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md).
 
 ### MCP-сервер (Model Context Protocol)
 Файл `src/mcp_server.py` реализует stdio JSON-RPC 2.0 сервер (`initialize`, `tools/list`, `tools/call`) поверх тех же инструментов (`search_knowledge_base`, `check_service_health`, `parse_log_stacktrace`) без внешних зависимостей.
@@ -216,7 +225,7 @@ ruff check .
 pytest -v
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**235** проверок в **32** файлах), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
+GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**236** проверок в **33** файлах), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
 
 ---
 
