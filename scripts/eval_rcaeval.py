@@ -19,7 +19,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from src.agent.log_localizer import is_error_log_line, normalize_log_template
+from src.agent.log_localizer import summarize_log_entries
 from src.agent.telemetry_localizer import localize_from_telemetry
 
 HF_BASE = "https://huggingface.co/datasets/phamquiluan/RCAEval/resolve/main"
@@ -124,99 +124,23 @@ def logs_to_summary(
 ) -> dict[str, dict[str, dict[str, list[int]]]]:
     """Extract per-service 1-second ``error_rate_series`` and ``novel_template_series``.
 
-    Matches the verified RCAEval RE2/RE3 3-column schema: ``timestamp`` (epoch seconds),
-    ``container_name``, ``message``. Never reads ``root_cause.txt``.
+    Thin wrapper over pure-stdlib ``summarize_log_entries()`` matching the verified
+    RCAEval RE2/RE3 3-column schema: ``timestamp``, ``container_name``, ``message``.
+    Never reads ``root_cause.txt``.
     """
     required = {"timestamp", "container_name", "message"}
     if logs_df is None or logs_df.empty or not required.issubset(set(logs_df.columns)):
         return {}
-
-    non_svc = {name.lower() for name in NON_SERVICE_ENTITIES} | {"", "nan", "none", "<na>"}
-    work = logs_df[["timestamp", "container_name", "message"]].copy()
-    work["timestamp"] = work["timestamp"].astype("float64")
-    work = work.dropna(subset=["timestamp", "container_name", "message"])
+    work = logs_df[["timestamp", "container_name", "message"]].dropna(
+        subset=["timestamp", "container_name", "message"]
+    )
     if work.empty:
         return {}
-    work["sec"] = work["timestamp"].astype("int64")
-    work["svc"] = work["container_name"].astype(str).str.strip().str.lower()
-    work = work[~work["svc"].isin(non_svc)]
-    if work.empty:
-        return {}
-
-    before_df = work[work["sec"] < inject_time]
-    during_df = work[work["sec"] >= inject_time]
-    if before_df.empty or during_df.empty:
-        return {}
-
-    min_before = int(before_df["sec"].min())
-    max_during = int(during_df["sec"].max())
-    # Guard against malformed wide epoch ranges while keeping normal ~15-30 min cases dense.
-    if (inject_time - min_before) <= 86_400 and (max_during - inject_time + 1) <= 86_400:
-        n_before = inject_time - min_before
-        n_during = max_during - inject_time + 1
-        dense = True
-    else:
-        before_secs = sorted(before_df["sec"].unique().tolist())
-        during_secs = sorted(during_df["sec"].unique().tolist())
-        before_idx = {s: i for i, s in enumerate(before_secs)}
-        during_idx = {s: i for i, s in enumerate(during_secs)}
-        n_before = len(before_secs)
-        n_during = len(during_secs)
-        dense = False
-
-    def _slot_before(sec: int) -> int:
-        return (sec - min_before) if dense else before_idx[sec]
-
-    def _slot_during(sec: int) -> int:
-        return (sec - inject_time) if dense else during_idx[sec]
-
-    before_templates: dict[str, set[str]] = {}
-    err_before: dict[str, list[int]] = {}
-    err_during: dict[str, list[int]] = {}
-    novel_during: dict[str, list[int]] = {}
-
-    for svc, sec, msg in before_df[["svc", "sec", "message"]].itertuples(index=False, name=None):
-        svc_s = str(svc)
-        msg_s = str(msg)
-        tpl = normalize_log_template(msg_s)
-        if tpl:
-            before_templates.setdefault(svc_s, set()).add(tpl)
-        if is_error_log_line(msg_s):
-            bucket = err_before.setdefault(svc_s, [0] * n_before)
-            bucket[_slot_before(int(sec))] += 1
-
-    for svc, sec, msg in during_df[["svc", "sec", "message"]].itertuples(index=False, name=None):
-        svc_s = str(svc)
-        msg_s = str(msg)
-        idx = _slot_during(int(sec))
-        if is_error_log_line(msg_s):
-            bucket = err_during.setdefault(svc_s, [0] * n_during)
-            bucket[idx] += 1
-        tpl = normalize_log_template(msg_s)
-        seen = before_templates.get(svc_s)
-        if tpl and seen and tpl not in seen:
-            nbucket = novel_during.setdefault(svc_s, [0] * n_during)
-            nbucket[idx] += 1
-
-    zero_before = [0] * n_before
-    zero_during = [0] * n_during
-    anomalies: dict[str, dict[str, dict[str, list[int]]]] = {}
-    all_svcs = sorted(set(err_before) | set(err_during) | set(novel_during))
-    for svc_s in all_svcs:
-        entry: dict[str, dict[str, list[int]]] = {}
-        if svc_s in err_before or svc_s in err_during:
-            entry["error_rate_series"] = {
-                "before": err_before.get(svc_s, zero_before),
-                "during": err_during.get(svc_s, zero_during),
-            }
-        if svc_s in novel_during:
-            entry["novel_template_series"] = {
-                "before": zero_before,
-                "during": novel_during[svc_s],
-            }
-        if entry:
-            anomalies[svc_s] = entry
-    return anomalies
+    return summarize_log_entries(
+        work.itertuples(index=False, name=None),
+        inject_time,
+        exclude_entities=NON_SERVICE_ENTITIES,
+    )
 
 
 def traces_to_summary(

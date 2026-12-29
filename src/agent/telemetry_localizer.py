@@ -1,12 +1,14 @@
 """Deterministic L1 root-service localizer driven by RED/USE telemetry deltas and topology."""
 
 import math
+import time
 from dataclasses import dataclass
 from typing import Any
 
-from src.agent.log_localizer import combine_multimodal_scores, compute_log_zscores
+from src.agent.log_localizer import combine_multimodal_scores, compute_log_zscores, summarize_log_entries
 from src.agent.trace_localizer import combine_metric_and_trace_scores, compute_trace_zscores
 from src.core.config import settings
+from src.core.sanitizer import sanitize_log
 from src.mining.process_miner import process_miner
 
 DEFAULT_ZSCORE_THRESHOLD = 3.0
@@ -420,3 +422,119 @@ def collect_live_prometheus_telemetry(
         "dep_avg_latency_ms": dep_latency_ms,
         "dep_inflight": {k: v for k, v in dep_inflight.items() if v > 0},
     }
+
+
+def collect_live_multimodal_telemetry(
+    prom_client: Any = None,
+    loki_client: Any = None,
+    *,
+    metric_queries: dict[str, str] | None = None,
+    logql: str = '{service=~".+"}',
+    service_label: str = "service",
+    before_minutes: int = 10,
+    during_minutes: int = 2,
+    step: str | int = "15s",
+    log_window_limit: int = 500,
+    lookback: str = "2m",
+    probe_status: int | None = None,
+    now_ts: float | None = None,
+    include_logs: bool | None = None,
+) -> dict[str, Any] | None:
+    """Collect live Prometheus RED/range metrics and opt-in Loki log anomaly summaries.
+
+    Queries ``before`` and ``during`` Loki windows separately so an incident error burst
+    never truncates the baseline window. Gracefully degrades when connectors are unset
+    or return errors.
+    """
+    end_ts = float(now_ts if now_ts is not None else time.time())
+    during_sec = max(60, int(during_minutes) * 60)
+    before_sec = max(60, int(before_minutes) * 60)
+    split_ts = int(end_ts - during_sec)
+    start_ts = float(split_ts - before_sec)
+
+    telemetry = collect_live_prometheus_telemetry(prom_client, lookback=lookback, probe_status=probe_status)
+    if telemetry is None:
+        telemetry = {}
+
+    if prom_client is not None and getattr(prom_client, "query_range", None):
+        queries = metric_queries or {
+            "error_rate": f'sum by (service) (rate(shop_dependency_errors_total[{lookback}]))',
+            "cpu": 'sum by (service) (rate(process_cpu_seconds_total[1m]))',
+        }
+        service_metric_series: dict[str, dict[str, dict[str, list[float]]]] = {}
+        for metric_name, promql in queries.items():
+            res = prom_client.query_range(promql, start=start_ts, end=end_ts, step=step)
+            if not isinstance(res, dict) or res.get("status") != "ok":
+                continue
+            for item in res.get("series") or ():
+                if not isinstance(item, dict):
+                    continue
+                labels = item.get("metric") or {}
+                svc = _normalize_service_name(
+                    str(labels.get(service_label) or labels.get("job") or labels.get("dependency") or "")
+                )
+                if not svc:
+                    continue
+                before_vals: list[float] = []
+                during_vals: list[float] = []
+                for pair in item.get("values") or ():
+                    if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+                        continue
+                    try:
+                        ts_v = float(pair[0])
+                        val_v = float(pair[1])
+                    except (TypeError, ValueError):
+                        continue
+                    if not (math.isfinite(ts_v) and math.isfinite(val_v)):
+                        continue
+                    if ts_v < split_ts:
+                        before_vals.append(val_v)
+                    else:
+                        during_vals.append(val_v)
+                if before_vals and during_vals:
+                    service_metric_series.setdefault(svc, {})[metric_name] = {
+                        "before": before_vals,
+                        "during": during_vals,
+                    }
+        if service_metric_series:
+            telemetry["service_metric_series"] = service_metric_series
+
+    logs_enabled = settings.multimodal_live_logs_enabled if include_logs is None else bool(include_logs)
+    if logs_enabled and loki_client is not None and getattr(loki_client, "query_window", None):
+        start_ns = int(start_ts * 1_000_000_000)
+        split_ns = int(split_ts * 1_000_000_000)
+        end_ns = int(end_ts * 1_000_000_000)
+        before_res = loki_client.query_window(logql, start_ns=start_ns, end_ns=split_ns, limit=log_window_limit)
+        during_res = loki_client.query_window(logql, start_ns=split_ns, end_ns=end_ns, limit=log_window_limit)
+        if (
+            isinstance(before_res, dict)
+            and before_res.get("status") == "ok"
+            and isinstance(during_res, dict)
+            and during_res.get("status") == "ok"
+        ):
+            entries: list[tuple[int, str, str]] = []
+            for raw_entry in [*(before_res.get("logs") or ()), *(during_res.get("logs") or ())]:
+                if not isinstance(raw_entry, dict):
+                    continue
+                labels = raw_entry.get("labels") or {}
+                svc = str(
+                    labels.get(service_label)
+                    or labels.get("container_name")
+                    or labels.get("container")
+                    or labels.get("app")
+                    or ""
+                ).strip().lower()
+                raw_ts_ns = raw_entry.get("timestamp_ns")
+                line = raw_entry.get("line")
+                if not svc or raw_ts_ns is None or line is None:
+                    continue
+                try:
+                    ts_sec = int(int(str(raw_ts_ns)) // 1_000_000_000)
+                except (TypeError, ValueError):
+                    continue
+                entries.append((ts_sec, svc, sanitize_log(str(line))))
+            log_anomalies = summarize_log_entries(entries, split_ts)
+            if log_anomalies:
+                telemetry["service_log_anomalies"] = log_anomalies
+
+    return telemetry or None

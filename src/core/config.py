@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     k8s_bearer_token: str = Field(default="", repr=False)
     k8s_ca_cert: str = ""
     connector_timeout_seconds: float = 5.0
+    # Opt-in live Loki log-anomaly fusion (honors Wave 5 opt-in verdict).
+    multimodal_live_logs_enabled: bool = False
 
     # Security, Webhooks, Persistence & Upload Limits (secrets masked in logs)
     api_key: str = Field(default="", repr=False)

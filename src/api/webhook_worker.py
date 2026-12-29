@@ -4,7 +4,11 @@ import logging
 import threading
 
 from src.agent.orchestrator import AgentOrchestrator
+from src.agent.telemetry_localizer import collect_live_multimodal_telemetry
 from src.api.telegram_notifier import notify_telegram_alert
+from src.connectors.loki import loki_client
+from src.connectors.prometheus import prometheus_client
+from src.core.config import settings
 from src.core.exceptions import ModelBusyError, ModelInferenceError
 from src.core.metrics import metrics_registry
 from src.core.storage import SQLiteStateStore
@@ -26,7 +30,13 @@ def triage_alert_sync(
 ) -> AlertTriageOutcome:
     """Execute triage for one firing alert, persist incident history, notify Telegram, and record metrics."""
     try:
-        report = orchestrator.analyze_incident(raw_log=raw_log, service=service_hint)
+        telemetry = None
+        if settings.prometheus_url.strip() or (settings.multimodal_live_logs_enabled and settings.loki_url.strip()):
+            telemetry = collect_live_multimodal_telemetry(prometheus_client, loki_client)
+        if telemetry is not None:
+            report = orchestrator.analyze_incident(raw_log=raw_log, service=service_hint, telemetry=telemetry)
+        else:
+            report = orchestrator.analyze_incident(raw_log=raw_log, service=service_hint)
         try:
             store.record_incident(report, source="webhook")
         except OSError as storage_exc:

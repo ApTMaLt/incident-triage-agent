@@ -38,6 +38,106 @@ def is_error_log_line(message: str) -> bool:
     return bool(ERROR_KEYWORD_RE.search(str(message or "")))
 
 
+def summarize_log_entries(
+    entries: Any,
+    split_ts: int,
+    *,
+    exclude_entities: set[str] | frozenset[str] | None = None,
+) -> dict[str, dict[str, dict[str, list[int]]]]:
+    """Pure-stdlib aggregation of ``(timestamp_sec, service, message)`` records into 1-second windows.
+
+    Computes ``error_rate_series`` and ``novel_template_series`` split at ``split_ts``
+    (``before``: ``ts < split_ts``, ``during``: ``ts >= split_ts``) with zero ``pandas`` dependency.
+    """
+    excluded = {str(name).strip().lower() for name in (exclude_entities or ())} | {"", "nan", "none", "<na>"}
+    before_rows: list[tuple[int, str, str]] = []
+    during_rows: list[tuple[int, str, str]] = []
+    for item in entries or ():
+        if not isinstance(item, (tuple, list)) or len(item) < 3:
+            continue
+        raw_ts, raw_svc, raw_msg = item[0], item[1], item[2]
+        if raw_ts is None or raw_svc is None or raw_msg is None:
+            continue
+        try:
+            ts_f = float(raw_ts)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(ts_f):
+            continue
+        svc_s = str(raw_svc).strip().lower()
+        if svc_s in excluded:
+            continue
+        msg_s = str(raw_msg)
+        sec = int(ts_f)
+        if sec < split_ts:
+            before_rows.append((sec, svc_s, msg_s))
+        else:
+            during_rows.append((sec, svc_s, msg_s))
+
+    if not before_rows or not during_rows:
+        return {}
+
+    min_before = min(sec for sec, _, _ in before_rows)
+    max_during = max(sec for sec, _, _ in during_rows)
+    if (split_ts - min_before) <= 86_400 and (max_during - split_ts + 1) <= 86_400:
+        n_before = split_ts - min_before
+        n_during = max_during - split_ts + 1
+        dense = True
+        before_idx: dict[int, int] = {}
+        during_idx: dict[int, int] = {}
+    else:
+        before_secs = sorted({sec for sec, _, _ in before_rows})
+        during_secs = sorted({sec for sec, _, _ in during_rows})
+        before_idx = {s: i for i, s in enumerate(before_secs)}
+        during_idx = {s: i for i, s in enumerate(during_secs)}
+        n_before = len(before_secs)
+        n_during = len(during_secs)
+        dense = False
+
+    before_templates: dict[str, set[str]] = {}
+    err_before: dict[str, list[int]] = {}
+    err_during: dict[str, list[int]] = {}
+    novel_during: dict[str, list[int]] = {}
+
+    for sec, svc_s, msg_s in before_rows:
+        tpl = normalize_log_template(msg_s)
+        if tpl:
+            before_templates.setdefault(svc_s, set()).add(tpl)
+        if is_error_log_line(msg_s):
+            bucket = err_before.setdefault(svc_s, [0] * n_before)
+            bucket[(sec - min_before) if dense else before_idx[sec]] += 1
+
+    for sec, svc_s, msg_s in during_rows:
+        idx = (sec - split_ts) if dense else during_idx[sec]
+        if is_error_log_line(msg_s):
+            bucket = err_during.setdefault(svc_s, [0] * n_during)
+            bucket[idx] += 1
+        tpl = normalize_log_template(msg_s)
+        seen = before_templates.get(svc_s)
+        if tpl and seen and tpl not in seen:
+            nbucket = novel_during.setdefault(svc_s, [0] * n_during)
+            nbucket[idx] += 1
+
+    zero_before = [0] * n_before
+    zero_during = [0] * n_during
+    anomalies: dict[str, dict[str, dict[str, list[int]]]] = {}
+    for svc_s in sorted(set(err_before) | set(err_during) | set(novel_during)):
+        entry: dict[str, dict[str, list[int]]] = {}
+        if svc_s in err_before or svc_s in err_during:
+            entry["error_rate_series"] = {
+                "before": err_before.get(svc_s, zero_before),
+                "during": err_during.get(svc_s, zero_during),
+            }
+        if svc_s in novel_during:
+            entry["novel_template_series"] = {
+                "before": zero_before,
+                "during": novel_during[svc_s],
+            }
+        if entry:
+            anomalies[svc_s] = entry
+    return anomalies
+
+
 def _extract_windows(windows: Any) -> tuple[list[float], list[float]]:
     if not isinstance(windows, dict):
         return [], []
