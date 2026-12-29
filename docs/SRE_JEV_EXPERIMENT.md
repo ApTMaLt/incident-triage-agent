@@ -268,6 +268,30 @@ Threshold calibrated **strictly on 215 disjoint base-runbook sibling pairs** (ne
 1. **What `v4` solved:** instant **1-shot `FAST_PATH`** (`0/2 → 2/2` in `74 ms`, zero retraining wait) **AND eliminated `strict_rule`'s sibling false positive** (`pg_stmt_timeout_sibling`: `strict_rule = HIT [FP]` vs `v4 = SAFE_ABSTAIN`).
 2. **Honest embedding limit:** on vague human EN/RU tickets without technical tokens, `paraphrase-multilingual-MiniLM-L12-v2` scored **wrong same-service machine logs HIGHER (`sim=0.58–0.69`) than true human paraphrases (`sim=0.41–0.50`)**. No threshold on this 118M-param encoder separates them — meaning **vague human tickets genuinely belong on `SAFE_ABSTAIN` → Teacher LLM (or a stronger multilingual encoder like `bge-m3`)**, NOT a lowered threshold.
 
+### Stage 8b — Apples-to-Apples `bge-m3` (1024-dim, Ollama) Check (`scripts/eval_exemplar_bge_m3.py`)
+
+Exact same 215 disjoint sibling pairs (`sib_mean=0.5637`, `sib_p95=0.7057`, `sib_p99=0.7659`, `sib_max=0.8514` → `calibrated_sim_threshold=0.71`), same 2 Phase 6b drafts, same 10 test cases:
+
+| Encoder | `human_en_ru` `Top-1` | `machine_exact` `FAST_PATH` | `human_en_ru` `FAST_PATH` | `neg_control` `false FAST_PATH` | `strict_rule` `false HIT` |
+|---|---:|---:|---:|---:|---:|
+| `MiniLM-L12` (`384-dim`, thr=`0.70`) | `2/4 (50%)` | **`2/2`** | `0/4` (`0.41–0.50`) | **`0/4`** (`0.58–0.69`) | `1/4` |
+| **`bge-m3`** (`1024-dim`, thr=`0.71`) | **`4/4 (100%)`** | **`2/2`** | `0/4` (`0.49–0.68`) | **`1/4`** (`0.722` cascade!) | **`2/4`** |
+
+**Verdict (proven across TWO encoders):** `bge-m3` dramatically improves **multilingual retrieval `Top-1` (`2/4 → 4/4`)**, lifting true human ticket similarities by `+0.08…+0.18` (~65 ms/query via Ollama). **However, even `bge-m3` cannot safely auto-route vague human tickets via raw cosine threshold alone**, because noisy same-service container logs sharing boilerplate still score `0.68–0.72` (above short human paraphrases `0.49–0.68`), causing `1/4` false `FAST_PATH` at `p95`. Keeping a conservative threshold + `config_drift` + `SAFE_ABSTAIN` → Teacher LLM remains strictly necessary.
+
+### Stage 8c — `Qwen/Qwen3-Embedding-0.6B-Q` (1024-dim, FastEmbed ONNX CPU, zero Ollama)
+
+Same 215 disjoint sibling pairs (`sib_mean=0.6705`, `sib_p95=0.8137`, `sib_p99=0.8788`, `sib_max=0.9017` → `calibrated_sim_threshold=0.81`), same 2 Phase 6b drafts, same 10 test cases (`scripts/eval_exemplar_qwen3.py`):
+
+| Encoder | Backend | Size | Query Latency | `human_en_ru` `Top-1` | `machine_exact` `FAST_PATH` | `neg_control` `false FAST` | EN Ticket vs PG Siblings |
+|---|---|---:|---:|---:|---:|---:|---|
+| `MiniLM-L12` (`384-dim`) | FastEmbed CPU | **`0.22 GB`** | **`~30–180 ms`** | `2/4 (50%)` | **`2/2`** | **`0/4`** | Inverted (`0.45–0.50` vs `0.58–0.69`) |
+| `mpnet-base-v2` (`768-dim`) | FastEmbed CPU | `1.00 GB` | **`~21–124 ms`** | `2/4 (50%)` | **`2/2`** | **`0/4`** | Mixed (`0.53–0.735` vs `0.57–0.62`; wrong `Top-1` on `redis_mc_en`) |
+| `bge-m3` (`1024-dim`) | Ollama | `1.16 GB` | **`~65 ms`** | **`4/4 (100%)`** | **`2/2`** | `1/4` (`0.722`) | Overlapping (`0.58–0.68` vs `0.68–0.72`) |
+| **`Qwen3-Embedding-0.6B-Q`** (`1024-dim`) | FastEmbed CPU | `1.12 GB` | `~1,150–1,850 ms` *(load `71 s`, index `206 s`)* | **`4/4 (100%)`** | **`2/2`** | **`0/4`** | **Positive (`0.703–0.804` vs `0.632–0.644`)** |
+
+**Key trade-off:** `mpnet-base-v2` (`sib_mean=0.5137`, `p95=0.6908`, `index=38.2 s`) is fast but strictly dominated by `MiniLM-L12` on `Top-1` (`2/4` vs `2/4`, 4.5× heavier). `Qwen3-Embedding-0.6B-Q` achieves the **best quality without Ollama** (`Top-1 = 4/4`, `false FAST = 0/4`, and `redis_mc_en_ticket` reached `0.804` — only `0.006` below `p95=0.81`), **at the cost of ~10× slower CPU inference (`1.1–1.8 s`/query, `71 s` cold load, `206 s` to index 102 runbooks)**. RU tickets without technical identifiers (`0.550–0.569`) still fell below `u3_cascade_redis_latency_pg` (`0.723`).
+
 ## Stage 1 — Live Cross-Encoder Reranker Benchmark (`scripts/eval_reranker.py`)
 
 Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 runbooks (478 chunks), comparing hybrid RRF baseline vs RRF + CPU ONNX `TextCrossEncoder` (`Xenova/ms-marco-MiniLM-L-6-v2`):
