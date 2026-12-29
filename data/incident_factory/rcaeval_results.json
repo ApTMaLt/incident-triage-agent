@@ -90,12 +90,12 @@
     "localizer_prediction": "frontend",
     "localizer_top3": [
       "frontend",
-      "adservice",
-      "productcatalogservice"
+      "currencyservice",
+      "adservice"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": false,
-    "localizer_top3_hit": false,
+    "localizer_top3_hit": true,
     "constant_top1_hit": false,
     "constant_top3_hit": false,
     "zscore_top1_hit": false,
@@ -266,14 +266,14 @@
     "case": "re1ob_productcatalogservice_delay_1",
     "fault": "delay",
     "root_cause_service": "productcatalogservice",
-    "localizer_prediction": "productcatalogservice",
+    "localizer_prediction": "frontend",
     "localizer_top3": [
+      "frontend",
       "productcatalogservice",
-      "recommendationservice",
-      "frontend"
+      "recommendationservice"
     ],
     "localizer_reason": "metric_zscore_anomaly",
-    "localizer_top1_hit": true,
+    "localizer_top1_hit": false,
     "localizer_top3_hit": true,
     "constant_top1_hit": false,
     "constant_top3_hit": false,
@@ -299,8 +299,8 @@
     "localizer_prediction": "adservice",
     "localizer_top3": [
       "adservice",
-      "cartservice",
-      "paymentservice"
+      "emailservice",
+      "cartservice"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -386,14 +386,14 @@
     "case": "re1ob_currencyservice_disk_1",
     "fault": "disk",
     "root_cause_service": "currencyservice",
-    "localizer_prediction": "adservice",
+    "localizer_prediction": "currencyservice",
     "localizer_top3": [
-      "adservice",
       "currencyservice",
+      "adservice",
       "checkoutservice"
     ],
     "localizer_reason": "metric_zscore_anomaly",
-    "localizer_top1_hit": false,
+    "localizer_top1_hit": true,
     "localizer_top3_hit": true,
     "constant_top1_hit": false,
     "constant_top3_hit": false,
@@ -508,8 +508,8 @@
     "localizer_prediction": "paymentservice",
     "localizer_top3": [
       "paymentservice",
-      "cartservice",
-      "checkoutservice"
+      "checkoutservice",
+      "cartservice"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": false,
@@ -565,14 +565,14 @@
     "case": "re1ob_productcatalogservice_loss_1",
     "fault": "loss",
     "root_cause_service": "productcatalogservice",
-    "localizer_prediction": "frontend",
+    "localizer_prediction": "productcatalogservice",
     "localizer_top3": [
-      "frontend",
-      "adservice",
-      "productcatalogservice"
+      "productcatalogservice",
+      "cartservice",
+      "adservice"
     ],
     "localizer_reason": "metric_zscore_anomaly",
-    "localizer_top1_hit": false,
+    "localizer_top1_hit": true,
     "localizer_top3_hit": true,
     "constant_top1_hit": false,
     "constant_top3_hit": false,
@@ -685,7 +685,7 @@
     "localizer_prediction": "currencyservice",
     "localizer_top3": [
       "currencyservice",
-      "checkoutservice",
+      "frontend",
       "adservice"
     ],
     "localizer_reason": "metric_zscore_anomaly",
@@ -716,7 +716,7 @@
     "localizer_top3": [
       "productcatalogservice",
       "recommendationservice",
-      "shippingservice"
+      "frontend"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,

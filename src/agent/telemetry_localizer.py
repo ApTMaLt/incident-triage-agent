@@ -25,16 +25,19 @@ def compute_metric_zscores(
     *,
     min_zscore: float = DEFAULT_ZSCORE_THRESHOLD,
 ) -> list[tuple[str, float, str]]:
-    """Rank services by max standardized positive spike (before vs during) across arbitrary metrics.
+    """Rank services by log-dampened multi-metric anomaly sum (``sum(log1p(z))`` for ``z >= min_zscore``).
 
     Expects ``{service: {metric_name: {"before": [...], "during": [...]}}}``.
-    Zero dataset- or service-specific rules; ignores constant and non-finite metrics.
+    Using ``log1p(z)`` across all anomalous metrics prevents a single near-constant counter blip
+    (``std_b == 0`` hitting the variance floor) from drowning out genuine multi-metric spikes on
+    the root service, with zero dataset- or service-specific rules and no extra thresholds.
     """
     scored: list[tuple[str, float, str]] = []
     for raw_svc, metrics in service_metric_series.items():
         svc = _normalize_service_name(raw_svc)
         if not svc or not isinstance(metrics, dict):
             continue
+        logsum = 0.0
         best_z = -1.0
         best_metric = ""
         for metric_name, windows in metrics.items():
@@ -54,11 +57,13 @@ def compute_metric_zscores(
             # Safe variance floor avoids division-by-zero on steady baseline counters.
             scale = max(std_b, abs(mean_b) * 1e-3, 1e-6)
             z = abs(delta) / scale
-            if z > best_z:
-                best_z = z
-                best_metric = str(metric_name)
-        if best_z >= min_zscore:
-            scored.append((svc, round(best_z, 3), best_metric))
+            if z >= min_zscore:
+                logsum += math.log1p(z)
+                if z > best_z:
+                    best_z = z
+                    best_metric = str(metric_name)
+        if logsum > 0.0:
+            scored.append((svc, round(logsum, 3), best_metric))
     scored.sort(key=lambda item: (-item[1], item[0]))
     return scored
 

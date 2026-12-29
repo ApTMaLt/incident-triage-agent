@@ -16,3 +16,4 @@ data/runbooks_drafts/
 data/runbooks_staging/
 data/state.db*
 *.pdf
+from_corp_pc/

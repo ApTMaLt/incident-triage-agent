@@ -202,3 +202,27 @@ def test_localize_multi_metric_zscore_handles_resource_faults_and_returns_top3()
     assert loc.top_candidates[0] == "cartservice"
     assert "adservice" in loc.top_candidates
     assert "paymentservice" not in loc.top_candidates
+
+
+def test_compute_metric_zscores_logsum_resists_single_zero_variance_blip() -> None:
+    """A single std=0 counter blip must not outvote a root service with multiple genuine multi-sigma spikes."""
+    loc = localize_from_telemetry(
+        {
+            "app_up": 1.0,
+            "service_metric_series": {
+                # Downstream victim: single tiny 0 -> 0.002 counter blip with zero baseline variance (z = 2000).
+                "edge-proxy": {
+                    "error": {"before": [0.0, 0.0, 0.0, 0.0], "during": [0.002, 0.002, 0.002]},
+                },
+                # True root: CPU, memory, and latency all spike sharply (> 30 sigma each).
+                "worker-svc": {
+                    "cpu": {"before": [10.0, 10.5, 9.5, 10.0], "during": [60.0, 62.0, 58.0]},
+                    "mem": {"before": [100.0, 101.0, 99.0, 100.0], "during": [220.0, 225.0, 218.0]},
+                    "latency": {"before": [20.0, 21.0, 19.0, 20.0], "during": [180.0, 190.0, 175.0]},
+                },
+            },
+        }
+    )
+    assert loc.root_service == "worker-svc"
+    assert loc.reason == "metric_zscore_anomaly"
+    assert loc.top_candidates[:2] == ("worker-svc", "edge-proxy")

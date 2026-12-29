@@ -451,7 +451,11 @@ def _write_report(rows: list[dict[str, Any]], constant_top3: list[str]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dataset", default=DATASET, choices=("RE1-OB", "RE1-SS", "RE1-TT"))
+    parser.add_argument(
+        "--dataset",
+        default=DATASET,
+        choices=("RE1-OB", "RE1-SS", "RE1-TT", "RE2-OB", "RE2-SS", "RE2-TT"),
+    )
     parser.add_argument("--no-write-report", action="store_true")
     args = parser.parse_args()
     rows, constant_top3 = _evaluate(args.dataset)

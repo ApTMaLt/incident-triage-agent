@@ -397,3 +397,67 @@ def test_report_builder_extracts_fallback_commands_only_when_runbook_confirmed()
         matched_runbook_content=runbook_md,
     )
     assert rejected.fix_commands == []
+
+
+def test_react_loop_sets_tool_call_id_on_tool_messages_and_assistant_calls(tmp_path: Path, monkeypatch) -> None:
+    """Strict OpenAI-compatible APIs require matching tool_call_id on every tool message and assistant tool_call."""
+    monkeypatch.setattr(settings, "jev_enabled", False)
+    monkeypatch.setattr(settings, "agent_mode", "react")
+
+    captured_tool_turn_messages: list[dict] = []
+    call_count = 0
+
+    class _StrictLLM:
+        def chat(self, *, messages, **_kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                return {
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {"function": {"name": "check_service_health", "arguments": {"service_name": "redis"}}}
+                        ],
+                    }
+                }
+            if call_count == 2:
+                captured_tool_turn_messages.extend(messages)
+                return {"message": {"role": "assistant", "content": "", "tool_calls": []}}
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "service_name": "redis",
+                            "error_signature": "OOM",
+                            "root_cause": "Redis hit maxmemory.",
+                            "severity": "HIGH",
+                            "remediation_steps": ["Increase maxmemory"],
+                            "fix_commands": [],
+                            "runbook_relevant": False,
+                        }
+                    ),
+                }
+            }
+
+    arbiter = SREJevArbiter(model_path=tmp_path / "missing.json")
+    orchestrator = AgentOrchestrator(arbiter=arbiter)
+    orchestrator.ollama_client = _StrictLLM()
+    with (
+        patch("src.agent.orchestrator.search_knowledge_base", return_value={"matches": []}),
+        patch.object(orchestrator, "_execute_tool", return_value={"status": "HEALTHY"}),
+    ):
+        orchestrator.analyze_incident("OOM command not allowed when used memory > 'maxmemory'", service="redis")
+
+    assistant_calls = [
+        tc
+        for msg in captured_tool_turn_messages
+        if msg.get("role") == "assistant" and msg.get("tool_calls")
+        for tc in msg["tool_calls"]
+    ]
+    tool_msgs = [msg for msg in captured_tool_turn_messages if msg.get("role") == "tool"]
+    assert len(assistant_calls) == 1
+    assert len(tool_msgs) == 1
+    assert assistant_calls[0].get("id")
+    assert tool_msgs[0].get("tool_call_id") == assistant_calls[0]["id"]

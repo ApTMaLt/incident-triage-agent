@@ -1,0 +1,902 @@
+[
+  {
+    "case": "re2ss_carts_cpu_1",
+    "fault": "cpu",
+    "root_cause_service": "carts",
+    "localizer_prediction": "carts",
+    "localizer_top3": [
+      "carts",
+      "orders",
+      "front-end"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "carts",
+      "orders",
+      "front-end"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "carts",
+      "shipping",
+      "rabbitmq-exporter"
+    ]
+  },
+  {
+    "case": "re2ss_catalogue_cpu_1",
+    "fault": "cpu",
+    "root_cause_service": "catalogue",
+    "localizer_prediction": "catalogue",
+    "localizer_top3": [
+      "catalogue",
+      "user-db",
+      "orders-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "catalogue",
+      "rabbitmq",
+      "user-db"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "catalogue",
+      "orders",
+      "rabbitmq-exporter"
+    ]
+  },
+  {
+    "case": "re2ss_orders_cpu_1",
+    "fault": "cpu",
+    "root_cause_service": "orders",
+    "localizer_prediction": "orders",
+    "localizer_top3": [
+      "orders",
+      "carts-db",
+      "user"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "orders",
+      "queue-master",
+      "shipping"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "orders",
+      "queue-master",
+      "shipping"
+    ]
+  },
+  {
+    "case": "re2ss_payment_cpu_1",
+    "fault": "cpu",
+    "root_cause_service": "payment",
+    "localizer_prediction": "payment",
+    "localizer_top3": [
+      "payment",
+      "orders",
+      "user-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "payment",
+      "queue-master",
+      "orders"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "payment",
+      "orders",
+      "rabbitmq-exporter"
+    ]
+  },
+  {
+    "case": "re2ss_user_cpu_1",
+    "fault": "cpu",
+    "root_cause_service": "user",
+    "localizer_prediction": "user",
+    "localizer_top3": [
+      "user",
+      "orders",
+      "front-end"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "user",
+      "orders",
+      "catalogue-db"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "user",
+      "orders",
+      "shipping"
+    ]
+  },
+  {
+    "case": "re2ss_carts_delay_1",
+    "fault": "delay",
+    "root_cause_service": "carts",
+    "localizer_prediction": "orders",
+    "localizer_top3": [
+      "orders",
+      "carts",
+      "front-end"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "orders",
+      "carts",
+      "front-end"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "carts",
+      "front-end",
+      "orders"
+    ]
+  },
+  {
+    "case": "re2ss_catalogue_delay_1",
+    "fault": "delay",
+    "root_cause_service": "catalogue",
+    "localizer_prediction": "catalogue",
+    "localizer_top3": [
+      "catalogue",
+      "carts-db",
+      "front-end"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "catalogue",
+      "rabbitmq",
+      "catalogue-db"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "catalogue",
+      "rabbitmq-exporter",
+      "front-end"
+    ]
+  },
+  {
+    "case": "re2ss_orders_delay_1",
+    "fault": "delay",
+    "root_cause_service": "orders",
+    "localizer_prediction": "shipping",
+    "localizer_top3": [
+      "shipping",
+      "payment",
+      "user"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": false,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "shipping",
+      "user",
+      "payment"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "shipping",
+      "payment",
+      "user"
+    ]
+  },
+  {
+    "case": "re2ss_payment_delay_1",
+    "fault": "delay",
+    "root_cause_service": "payment",
+    "localizer_prediction": "payment",
+    "localizer_top3": [
+      "payment",
+      "orders-db",
+      "carts-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "payment",
+      "queue-master",
+      "orders-db"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "payment",
+      "rabbitmq-exporter",
+      "orders"
+    ]
+  },
+  {
+    "case": "re2ss_user_delay_1",
+    "fault": "delay",
+    "root_cause_service": "user",
+    "localizer_prediction": "user",
+    "localizer_top3": [
+      "user",
+      "front-end",
+      "user-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "user",
+      "front-end",
+      "shipping"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "user",
+      "front-end",
+      "rabbitmq-exporter"
+    ]
+  },
+  {
+    "case": "re2ss_carts_disk_1",
+    "fault": "disk",
+    "root_cause_service": "carts",
+    "localizer_prediction": "carts",
+    "localizer_top3": [
+      "carts",
+      "carts-db",
+      "orders-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "carts",
+      "queue-master",
+      "orders"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "carts",
+      "queue-master",
+      "orders"
+    ]
+  },
+  {
+    "case": "re2ss_catalogue_disk_1",
+    "fault": "disk",
+    "root_cause_service": "catalogue",
+    "localizer_prediction": "catalogue",
+    "localizer_top3": [
+      "catalogue",
+      "orders-db",
+      "user-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "catalogue",
+      "catalogue-db",
+      "orders-db"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "catalogue",
+      "rabbitmq-exporter",
+      "orders-db"
+    ]
+  },
+  {
+    "case": "re2ss_orders_disk_1",
+    "fault": "disk",
+    "root_cause_service": "orders",
+    "localizer_prediction": "orders",
+    "localizer_top3": [
+      "orders",
+      "shipping",
+      "front-end"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "orders",
+      "front-end",
+      "rabbitmq"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "orders",
+      "front-end",
+      "rabbitmq-exporter"
+    ]
+  },
+  {
+    "case": "re2ss_payment_disk_1",
+    "fault": "disk",
+    "root_cause_service": "payment",
+    "localizer_prediction": "payment",
+    "localizer_top3": [
+      "payment",
+      "shipping",
+      "carts-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "payment",
+      "shipping",
+      "carts-db"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "payment",
+      "rabbitmq-exporter",
+      "carts"
+    ]
+  },
+  {
+    "case": "re2ss_user_disk_1",
+    "fault": "disk",
+    "root_cause_service": "user",
+    "localizer_prediction": "user",
+    "localizer_top3": [
+      "user",
+      "user-db",
+      "carts-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "user",
+      "rabbitmq-exporter",
+      "user-db"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "user",
+      "rabbitmq-exporter",
+      "front-end"
+    ]
+  },
+  {
+    "case": "re2ss_carts_loss_1",
+    "fault": "loss",
+    "root_cause_service": "carts",
+    "localizer_prediction": "orders",
+    "localizer_top3": [
+      "orders",
+      "front-end",
+      "carts"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "front-end",
+      "orders",
+      "carts"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "front-end",
+      "orders",
+      "carts"
+    ]
+  },
+  {
+    "case": "re2ss_catalogue_loss_1",
+    "fault": "loss",
+    "root_cause_service": "catalogue",
+    "localizer_prediction": "catalogue",
+    "localizer_top3": [
+      "catalogue",
+      "front-end",
+      "carts-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "front-end",
+      "catalogue",
+      "catalogue-db"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "front-end",
+      "catalogue",
+      "rabbitmq-exporter"
+    ]
+  },
+  {
+    "case": "re2ss_orders_loss_1",
+    "fault": "loss",
+    "root_cause_service": "orders",
+    "localizer_prediction": "orders",
+    "localizer_top3": [
+      "orders",
+      "front-end",
+      "user"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "front-end",
+      "orders",
+      "shipping"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "front-end",
+      "orders",
+      "shipping"
+    ]
+  },
+  {
+    "case": "re2ss_payment_loss_1",
+    "fault": "loss",
+    "root_cause_service": "payment",
+    "localizer_prediction": "orders",
+    "localizer_top3": [
+      "orders",
+      "payment",
+      "front-end"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "front-end",
+      "orders",
+      "payment"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "front-end",
+      "orders",
+      "payment"
+    ]
+  },
+  {
+    "case": "re2ss_user_loss_1",
+    "fault": "loss",
+    "root_cause_service": "user",
+    "localizer_prediction": "orders",
+    "localizer_top3": [
+      "orders",
+      "front-end",
+      "user"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "front-end",
+      "orders",
+      "user"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "front-end",
+      "orders",
+      "user"
+    ]
+  },
+  {
+    "case": "re2ss_carts_mem_1",
+    "fault": "mem",
+    "root_cause_service": "carts",
+    "localizer_prediction": "carts",
+    "localizer_top3": [
+      "carts",
+      "carts-db",
+      "front-end"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "carts",
+      "catalogue",
+      "carts-db"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "carts",
+      "orders",
+      "catalogue"
+    ]
+  },
+  {
+    "case": "re2ss_catalogue_mem_1",
+    "fault": "mem",
+    "root_cause_service": "catalogue",
+    "localizer_prediction": "catalogue",
+    "localizer_top3": [
+      "catalogue",
+      "front-end",
+      "rabbitmq"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "catalogue",
+      "rabbitmq",
+      "catalogue-db"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "catalogue",
+      "rabbitmq-exporter",
+      "front-end"
+    ]
+  },
+  {
+    "case": "re2ss_orders_mem_1",
+    "fault": "mem",
+    "root_cause_service": "orders",
+    "localizer_prediction": "orders",
+    "localizer_top3": [
+      "orders",
+      "front-end",
+      "user"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "front-end",
+      "orders",
+      "queue-master"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "front-end",
+      "orders",
+      "shipping"
+    ]
+  },
+  {
+    "case": "re2ss_payment_mem_1",
+    "fault": "mem",
+    "root_cause_service": "payment",
+    "localizer_prediction": "payment",
+    "localizer_top3": [
+      "payment",
+      "queue-master",
+      "orders-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "payment",
+      "orders",
+      "queue-master"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "payment",
+      "orders",
+      "queue-master"
+    ]
+  },
+  {
+    "case": "re2ss_user_mem_1",
+    "fault": "mem",
+    "root_cause_service": "user",
+    "localizer_prediction": "user",
+    "localizer_top3": [
+      "user",
+      "orders",
+      "front-end"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "user",
+      "catalogue-db",
+      "front-end"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "user",
+      "shipping",
+      "orders"
+    ]
+  },
+  {
+    "case": "re2ss_carts_socket_1",
+    "fault": "socket",
+    "root_cause_service": "carts",
+    "localizer_prediction": "catalogue",
+    "localizer_top3": [
+      "catalogue",
+      "carts",
+      "orders"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "catalogue",
+      "queue-master",
+      "orders"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "carts",
+      "orders",
+      "queue-master"
+    ]
+  },
+  {
+    "case": "re2ss_catalogue_socket_1",
+    "fault": "socket",
+    "root_cause_service": "catalogue",
+    "localizer_prediction": "catalogue",
+    "localizer_top3": [
+      "catalogue",
+      "user-db",
+      "orders-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "catalogue",
+      "rabbitmq",
+      "user"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "catalogue",
+      "rabbitmq-exporter",
+      "orders"
+    ]
+  },
+  {
+    "case": "re2ss_orders_socket_1",
+    "fault": "socket",
+    "root_cause_service": "orders",
+    "localizer_prediction": "user",
+    "localizer_top3": [
+      "user",
+      "orders-db",
+      "user-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": false,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "carts",
+      "user",
+      "catalogue"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "orders",
+      "rabbitmq-exporter",
+      "front-end"
+    ]
+  },
+  {
+    "case": "re2ss_payment_socket_1",
+    "fault": "socket",
+    "root_cause_service": "payment",
+    "localizer_prediction": "payment",
+    "localizer_top3": [
+      "payment",
+      "shipping",
+      "user-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "payment",
+      "shipping",
+      "queue-master"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "payment",
+      "rabbitmq-exporter",
+      "carts"
+    ]
+  },
+  {
+    "case": "re2ss_user_socket_1",
+    "fault": "socket",
+    "root_cause_service": "user",
+    "localizer_prediction": "user",
+    "localizer_top3": [
+      "user",
+      "front-end",
+      "user-db"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "user",
+      "session-db",
+      "front-end"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "user",
+      "rabbitmq-exporter",
+      "front-end"
+    ]
+  }
+]

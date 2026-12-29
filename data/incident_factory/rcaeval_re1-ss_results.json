@@ -6,8 +6,8 @@
     "localizer_prediction": "carts",
     "localizer_top3": [
       "carts",
-      "front-end",
-      "orders"
+      "catalogue",
+      "front-end"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -36,8 +36,8 @@
     "localizer_prediction": "catalogue",
     "localizer_top3": [
       "catalogue",
-      "carts",
-      "front-end"
+      "carts-db",
+      "carts"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -66,8 +66,8 @@
     "localizer_prediction": "orders",
     "localizer_top3": [
       "orders",
-      "carts",
-      "front-end"
+      "front-end",
+      "carts-db"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -96,8 +96,8 @@
     "localizer_prediction": "payment",
     "localizer_top3": [
       "payment",
-      "carts",
-      "carts-db"
+      "carts-db",
+      "carts"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -153,14 +153,14 @@
     "case": "re1ss_carts_delay_1",
     "fault": "delay",
     "root_cause_service": "carts",
-    "localizer_prediction": "orders",
+    "localizer_prediction": "carts",
     "localizer_top3": [
-      "orders",
       "carts",
+      "orders",
       "front-end"
     ],
     "localizer_reason": "metric_zscore_anomaly",
-    "localizer_top1_hit": false,
+    "localizer_top1_hit": true,
     "localizer_top3_hit": true,
     "constant_top1_hit": true,
     "constant_top3_hit": true,
@@ -187,7 +187,7 @@
     "localizer_top3": [
       "catalogue",
       "front-end",
-      "carts"
+      "carts-db"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -216,8 +216,8 @@
     "localizer_prediction": "orders",
     "localizer_top3": [
       "orders",
-      "front-end",
-      "carts"
+      "carts",
+      "front-end"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -306,8 +306,8 @@
     "localizer_prediction": "carts",
     "localizer_top3": [
       "carts",
-      "orders",
-      "catalogue"
+      "catalogue",
+      "orders"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -367,7 +367,7 @@
     "localizer_top3": [
       "orders",
       "catalogue",
-      "user"
+      "queue-master"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -397,7 +397,7 @@
     "localizer_top3": [
       "payment",
       "orders",
-      "carts-db"
+      "shipping"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -426,8 +426,8 @@
     "localizer_prediction": "user",
     "localizer_top3": [
       "user",
-      "orders",
-      "front-end"
+      "front-end",
+      "orders"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -456,8 +456,8 @@
     "localizer_prediction": "carts",
     "localizer_top3": [
       "carts",
-      "orders",
-      "front-end"
+      "front-end",
+      "orders"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -516,8 +516,8 @@
     "localizer_prediction": "orders",
     "localizer_top3": [
       "orders",
-      "shipping",
-      "payment"
+      "payment",
+      "shipping"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -546,8 +546,8 @@
     "localizer_prediction": "orders",
     "localizer_top3": [
       "orders",
-      "payment",
-      "front-end"
+      "carts",
+      "payment"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": false,
@@ -576,8 +576,8 @@
     "localizer_prediction": "user",
     "localizer_top3": [
       "user",
-      "front-end",
-      "orders"
+      "orders",
+      "front-end"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -606,8 +606,8 @@
     "localizer_prediction": "carts",
     "localizer_top3": [
       "carts",
-      "front-end",
-      "catalogue"
+      "catalogue",
+      "front-end"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -666,8 +666,8 @@
     "localizer_prediction": "orders",
     "localizer_top3": [
       "orders",
-      "payment",
-      "front-end"
+      "user",
+      "catalogue"
     ],
     "localizer_reason": "metric_zscore_anomaly",
     "localizer_top1_hit": true,
@@ -723,14 +723,14 @@
     "case": "re1ss_user_mem_1",
     "fault": "mem",
     "root_cause_service": "user",
-    "localizer_prediction": "front-end",
+    "localizer_prediction": "user",
     "localizer_top3": [
-      "front-end",
       "user",
+      "front-end",
       "orders"
     ],
     "localizer_reason": "metric_zscore_anomaly",
-    "localizer_top1_hit": false,
+    "localizer_top1_hit": true,
     "localizer_top3_hit": true,
     "constant_top1_hit": false,
     "constant_top3_hit": false,

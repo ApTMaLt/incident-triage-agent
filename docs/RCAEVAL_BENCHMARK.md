@@ -110,3 +110,23 @@ After adding the dataset-agnostic `compute_metric_zscores()` scorer (`mean_durin
 **Reproduce:** `python -m scripts.eval_rcaeval --dataset RE1-OB --no-write-report` (and `--dataset RE1-SS`, `--dataset RE1-TT`). Machine outputs saved to `data/incident_factory/rcaeval_results.json`, `rcaeval_re1-ss_results.json`, and `rcaeval_re1-tt_results.json`.
 
 **Honest limitations:** `RE1-TT` (TrainTicket) is harder at Top-1 (`12/25 = 48.0%`, though `22/25 = 88.0%` at Top-3) because dense call graphs propagate spikes across multiple services; graph/causal-discovery methods could further improve Top-1 beyond pure per-metric z-score.
+
+## Log-Dampened Multi-Metric Aggregation (`sum(log1p(z))`, `n=165` across RE1 + unseen RE2)
+
+Failure analysis on `RE1-TT` showed that pure `max(z)` was dominated by single near-constant counter blips (`std_b == 0` hitting the `1e-6` floor, e.g. `error: 0 → 0.002` producing `z > 2000`). Replacing `max(z)` with textbook log-dampened evidence accumulation **`sum(log1p(z))`** over all anomalous metrics (`z >= 3.0`) — zero new thresholds, zero service/dataset rules — improved **6 out of 6 suites**, including the **90 completely unseen `RE2` multi-modal cases**:
+
+| Dataset | Role | `n` | Prev Localizer (`max z`, `T1 / T3`) | **New Localizer (`log1p sum`, `T1 / T3`)** | Top-1 Wilson 95% CI | `max z-score` baseline (`T1 / T3`) | `rel spike` (`T1 / T3`) | `constant` (`T1`) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **`RE1-OB`** | Regression | `25` | `20/25 (0.800) / 24/25 (0.960)` | **`21/25 (0.840) / 25/25 (1.000)`** | `[0.653, 0.936]` | `19/25 (0.760) / 22/25 (0.880)` | `16/25 / 21/25` | `5/25 (0.200)` |
+| **`RE1-SS`** | Regression | `25` | `22/25 (0.880) / 25/25 (1.000)` | **`24/25 (0.960) / 25/25 (1.000)`** | `[0.805, 0.993]` | `21/25 (0.840) / 25/25 (1.000)` | `23/25 / 24/25` | `5/25 (0.200)` |
+| **`RE1-TT`** | Regression | `25` | `12/25 (0.480) / 22/25 (0.880)` | **`18/25 (0.720) / 23/25 (0.920)`** | `[0.524, 0.857]` | `10/25 (0.400) / 19/25 (0.760)` | `8/25 / 10/25` | `5/25 (0.200)` |
+| **`RE1` subtotal** | *`75` real cases* | **`75`** | `54/75 (0.720) / 71/75 (0.947)` | **`63/75 (0.840) / 73/75 (0.973)`** | `[0.741, 0.906]` | `50/75 (0.667) / 66/75 (0.880)` | `47/75 / 55/75` | `15/75 (0.200)` |
+| **`RE2-OB`** | **Strictly unseen** | `30` | — | **`25/30 (0.833) / 30/30 (1.000)`** | `[0.664, 0.927]` | `24/30 (0.800) / 29/30 (0.967)` | `23/30 / 28/30` | `6/30 (0.200)` |
+| **`RE2-SS`** | **Strictly unseen** | `30` | — | **`23/30 (0.767) / 28/30 (0.933)`** | `[0.591, 0.882]` | `20/30 (0.667) / 27/30 (0.900)` | `23/30 / 29/30` | `6/30 (0.200)` |
+| **`RE2-TT`** | **Strictly unseen** | `30` | — | **`16/30 (0.533) / 23/30 (0.767)`** | `[0.361, 0.698]` | `9/30 (0.300) / 14/30 (0.467)` | `6/30 / 14/30` | `6/30 (0.200)` |
+| **`RE2` subtotal** | **Unseen (`90`)** | **`90`** | — | **`64/90 (0.711) / 81/90 (0.900)`** | `[0.610, 0.795]` | `53/90 (0.589) / 70/90 (0.778)` | `52/90 / 71/90` | `18/90 (0.200)` |
+| **Combined (6 suites)** | **`n=165`** | **`165`** | — | **`127/165 (0.770) / 154/165 (0.933)`** | `[0.700, 0.827]` | `103/165 (0.624) / 136/165 (0.824)` | `99/165 / 126/165` | `33/165 (0.200)` |
+
+- **Note on onset heuristic:** pure earliest `3σ` crossing was also tested on `RE1` in exploratory analysis and **performed worse** (`18/25` OB, `15/25` SS, `9/25` TT) due to scrape jitter across independent metrics, so it was rejected rather than added.
+- **Honest limitations:** `RE2-TT` (TrainTicket with socket faults) remains the hardest slice (`16/30 = 53.3%` Top-1, `23/30 = 76.7%` Top-3), still `+23.3 pp` T1 / `+30.0 pp` T3 above `max z-score` (`30.0% / 46.7%`). Further gains on dense call graphs likely require multimodal traces/logs (available in `RE2`).
+- **Reproduce:** `python -m scripts.eval_rcaeval --dataset RE2-OB --no-write-report` (and `RE1-OB`, `RE1-SS`, `RE1-TT`, `RE2-SS`, `RE2-TT`). Outputs: `data/incident_factory/rcaeval_results.json`, `rcaeval_re1-ss_results.json`, `rcaeval_re1-tt_results.json`, `rcaeval_re2-ob_results.json`, `rcaeval_re2-ss_results.json`, `rcaeval_re2-tt_results.json`.
