@@ -436,11 +436,16 @@ class AgentOrchestrator:
         try:
             if settings.agent_mode == "single_turn":
                 with log_stage_duration(logger, "deterministic_gather"):
-                    retrieval_query = extract_high_signal_query(sanitized_log)
+                    retrieval_query = strip_transport_wrappers(extract_high_signal_query(sanitized_log))
                     parsed = parse_log_stacktrace(retrieval_query)
                     if matched_runbook is None and not initial_matches:
+                        search_query = (
+                            f"{resolved_service} {retrieval_query}"
+                            if resolved_service and resolved_service.lower() not in retrieval_query.lower()
+                            else retrieval_query
+                        )
                         search_res = search_knowledge_base(
-                            query=retrieval_query,
+                            query=search_query,
                             n_results=2,
                             preferred_service=resolved_service,
                         )
@@ -448,7 +453,7 @@ class AgentOrchestrator:
                         if (
                             cand_list
                             and self._matches_service(cand_list[0], resolved_service)
-                            and cand_list[0].get("bm25_rank") == 1
+                            and (cand_list[0].get("bm25_rank") == 1 or cand_list[0].get("dense_rank") == 1)
                         ):
                             top_src = str(cand_list[0].get("source_file") or "runbook.md")
                             matched_runbook = str(

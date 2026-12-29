@@ -461,3 +461,69 @@ def test_react_loop_sets_tool_call_id_on_tool_messages_and_assistant_calls(tmp_p
     assert len(tool_msgs) == 1
     assert assistant_calls[0].get("id")
     assert tool_msgs[0].get("tool_call_id") == assistant_calls[0]["id"]
+
+
+def test_single_turn_strips_wrappers_prefixes_service_and_accepts_dense_rank1(tmp_path: Path, monkeypatch) -> None:
+    """single_turn must match fast-path/deterministic retrieval hygiene so covered faults reach the LLM."""
+    monkeypatch.setattr(settings, "jev_enabled", False)
+    monkeypatch.setattr(settings, "agent_mode", "single_turn")
+
+    seen_queries: list[str] = []
+    seen_user_prompts: list[str] = []
+
+    def _fake_search(*, query: str, **_kwargs) -> dict:
+        seen_queries.append(query)
+        return {
+            "matches": [
+                {
+                    "source_file": "postgresql_connection_refused_stale_pid.md",
+                    "title": "PostgreSQL Connection Refused or Stale PID File",
+                    "formatted_source": "postgresql_connection_refused_stale_pid.md",
+                    "runbook_content": "could not connect to server: Connection refused",
+                    "remediation_content": "sudo systemctl status postgresql",
+                    "bm25_rank": 8,
+                    "dense_rank": 1,
+                }
+            ]
+        }
+
+    class _FakeLLM:
+        def chat(self, *, messages, **_kwargs):
+            seen_user_prompts.extend(str(m.get("content", "")) for m in messages if m.get("role") == "user")
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "service_name": "postgresql",
+                            "error_signature": "Connection refused",
+                            "root_cause": "PostgreSQL is not accepting connections on port 15432.",
+                            "severity": "HIGH",
+                            "remediation_steps": ["Check PostgreSQL service status"],
+                            "fix_commands": ["sudo systemctl status postgresql"],
+                            "runbook_relevant": True,
+                        }
+                    ),
+                }
+            }
+
+    arbiter = SREJevArbiter(model_path=tmp_path / "missing.json")
+    orchestrator = AgentOrchestrator(arbiter=arbiter)
+    orchestrator.ollama_client = _FakeLLM()
+    with (
+        patch("src.agent.orchestrator.search_knowledge_base", side_effect=_fake_search),
+        patch("src.agent.orchestrator.check_service_health") as mock_health,
+        patch("src.agent.orchestrator.discover_process_trace", return_value={}),
+    ):
+        report = orchestrator.analyze_incident(
+            'HTTP 500 (19.1 ms): {"ok":false,"error":"OperationalError: connection to server at \\"172.21.0.4\\", port 15432 failed: Connection refused"}',
+            telemetry={"app_up": 1.0, "probe_status": 500, "dep_errors_delta": {"postgresql": 1.0}},
+        )
+
+    mock_health.assert_not_called()
+    assert seen_queries, "search_knowledge_base must be called in single_turn"
+    assert seen_queries[0].startswith("postgresql ")
+    assert "HTTP 500 (19.1 ms):" not in seen_queries[0]
+    assert any("postgresql_connection_refused_stale_pid.md" in prompt for prompt in seen_user_prompts)
+    assert report.runbook_relevant is True
+    assert report.runbook_source == "postgresql_connection_refused_stale_pid.md"
