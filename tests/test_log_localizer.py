@@ -62,3 +62,59 @@ def test_localize_from_telemetry_handles_empty_or_malformed_logs_cleanly() -> No
     with_empty = localize_from_telemetry({**base, "service_log_anomalies": {}})
     assert with_empty == plain
     assert compute_log_zscores(None) == []  # type: ignore[arg-type]
+
+
+def test_normalize_log_template_masks_attached_numbers_and_long_decimals() -> None:
+    """Currency/unit-attached numbers and 8+ digit pure decimals collapse identically."""
+    m1 = "Amount: USD247.820000000 ref=1234567890 trace=a1b2c3d4e5f6"
+    m2 = "Amount: USD991.1234 ref=99 trace=00ff11ee22dd"
+    assert normalize_log_template(m1) == normalize_log_template(m2)
+    assert "<hex>" not in normalize_log_template("val=820000000")
+
+
+def test_calibrated_log_scoring_rejects_isolated_zero_baseline_noise() -> None:
+    """One or two stray lines on a zero baseline are ignored by poisson_wald and unit_floor."""
+    sparse = {
+        "mongo": {
+            "novel_template_series": {"before": [0] * 100, "during": [0] * 99 + [1]},
+        },
+        "noisy": {
+            "novel_template_series": {"before": [0] * 100, "during": [0] * 98 + [1, 1]},
+        },
+    }
+    assert compute_log_zscores(sparse, log_scoring="poisson_wald") == []
+    assert compute_log_zscores(sparse, log_scoring="unit_floor") == []
+    # Legacy 1e-6 floor falsely inflated 1 line into a strong anomaly.
+    assert len(compute_log_zscores(sparse, log_scoring="legacy")) == 2
+
+
+def test_poisson_wald_orders_sustained_bursts_above_minor_noise() -> None:
+    """Sustained novel-template floods rank strictly higher than small bursts."""
+    bursts = {
+        "mild": {"novel_template_series": {"before": [0] * 100, "during": [0] * 80 + [1] * 20}},
+        "severe": {"novel_template_series": {"before": [0] * 100, "during": [2] * 100}},
+    }
+    ranked = compute_log_zscores(bursts, log_scoring="poisson_wald")
+    assert [svc for svc, _, _ in ranked] == ["severe", "mild"]
+    assert ranked[0][1] > ranked[1][1]
+
+
+def test_confidence_gated_fusion_preserves_clear_primary_winner() -> None:
+    """Wide metric+trace margin resists sparse/noisy leaf-service log anomalies."""
+    combined = combine_multimodal_scores(
+        metric_ranked=[("compute-svc", 11.6, "latency-50"), ("edge", 3.0, "latency-50")],
+        trace_ranked=[],
+        log_ranked=[("leaf-logger", 12.6, "novel_template_series")],
+        fusion_mode="confidence_gated",
+    )
+    assert combined[0][0] == "compute-svc"
+    assert all(svc != "leaf-logger" for svc, _, _ in combined)
+    # Weak primary margin engages logs cleanly.
+    ambiguous = combine_multimodal_scores(
+        metric_ranked=[("caller", 6.0, "error"), ("callee", 4.5, "latency")],
+        trace_ranked=[],
+        log_ranked=[("callee", 5.0, "novel_template_series")],
+        fusion_mode="confidence_gated",
+    )
+    assert ambiguous[0][0] == "callee"
+

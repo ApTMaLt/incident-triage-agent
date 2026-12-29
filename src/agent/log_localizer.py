@@ -14,21 +14,21 @@ ERROR_KEYWORD_RE = re.compile(
 
 _UUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
 _IP_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
-_HEX_RE = re.compile(r"\b0x[0-9a-f]+\b|\b[0-9a-f]{8,}\b", re.IGNORECASE)
+_HEX_RE = re.compile(r"\b0x[0-9a-f]+\b|\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{8,}\b", re.IGNORECASE)
 _QUOTED_RE = re.compile(r'"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'')
-_NUM_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
+_NUM_RE = re.compile(r"\d+(?:\.\d+)?")
 _WS_RE = re.compile(r"\s+")
 
 
 def normalize_log_template(message: str) -> str:
-    """Mask dynamic tokens (UUID, IP, hex ID, quoted string, numbers) into a stable template."""
+    """Mask dynamic tokens (UUID, IP, mixed hex ID, quoted string, embedded/bare numbers) into a stable template."""
     text = str(message or "").strip().lower()
     if not text:
         return ""
     text = _UUID_RE.sub("<uuid>", text)
     text = _IP_RE.sub("<ip>", text)
-    text = _HEX_RE.sub("<hex>", text)
     text = _QUOTED_RE.sub("<str>", text)
+    text = _HEX_RE.sub("<hex>", text)
     text = _NUM_RE.sub("<num>", text)
     return _WS_RE.sub(" ", text).strip()[:200]
 
@@ -38,9 +38,9 @@ def is_error_log_line(message: str) -> bool:
     return bool(ERROR_KEYWORD_RE.search(str(message or "")))
 
 
-def _window_positive_z(windows: Any) -> float:
+def _extract_windows(windows: Any) -> tuple[list[float], list[float]]:
     if not isinstance(windows, dict):
-        return 0.0
+        return [], []
     before_vals: list[float] = []
     during_vals: list[float] = []
     for raw in windows.get("before") or ():
@@ -57,8 +57,21 @@ def _window_positive_z(windows: Any) -> float:
             continue
         if math.isfinite(v):
             during_vals.append(v)
+    return before_vals, during_vals
+
+
+def _window_positive_z(windows: Any, *, mode: str = "legacy") -> float:
+    before_vals, during_vals = _extract_windows(windows)
     if not before_vals or not during_vals:
         return 0.0
+    if mode == "poisson_wald":
+        b_sum = max(0.0, sum(before_vals))
+        d_sum = max(0.0, sum(during_vals))
+        expected = b_sum * (len(during_vals) / len(before_vals))
+        diff = d_sum - expected
+        if diff <= 0.0:
+            return 0.0
+        return diff / math.sqrt(d_sum + expected + 1.0)
     mean_b = sum(before_vals) / len(before_vals)
     mean_d = sum(during_vals) / len(during_vals)
     delta = mean_d - mean_b
@@ -66,7 +79,10 @@ def _window_positive_z(windows: Any) -> float:
         return 0.0
     var_b = sum((v - mean_b) ** 2 for v in before_vals) / len(before_vals)
     std_b = math.sqrt(var_b)
-    scale = max(std_b, abs(mean_b) * 1e-3, 1e-6)
+    if mode == "unit_floor":
+        scale = max(std_b, 1.0)
+    else:
+        scale = max(std_b, abs(mean_b) * 1e-3, 1e-6)
     return delta / scale
 
 
@@ -74,8 +90,16 @@ def compute_log_zscores(
     service_log_anomalies: dict[str, dict[str, Any]],
     *,
     min_zscore: float = DEFAULT_LOG_ZSCORE_THRESHOLD,
+    log_scoring: str = "poisson_wald",
 ) -> list[tuple[str, float, str]]:
-    """Score per-service error-rate and novel-template anomalies via ``sum(log1p(z))`` for ``z >= min_zscore``."""
+    """Score per-service error-rate and novel-template anomalies via ``sum(log1p(z))`` for ``z >= min_zscore``.
+
+    ``log_scoring`` options:
+    - ``"poisson_wald"`` (default): Two-sample Poisson-Wald excess count statistic
+      ``(d_sum - expected) / sqrt(d_sum + expected + 1.0)`` (zero ``1e-6`` blowup).
+    - ``"unit_floor"``: Discrete count floor (``max(std_b, 1.0)``).
+    - ``"legacy"``: Wave 4 variance floor (``1e-6``).
+    """
     if not isinstance(service_log_anomalies, dict):
         return []
     scored: list[tuple[str, float, str]] = []
@@ -89,7 +113,7 @@ def compute_log_zscores(
         for key in ("error_rate_series", "novel_template_series"):
             if key not in series_map:
                 continue
-            z = _window_positive_z(series_map.get(key))
+            z = _window_positive_z(series_map.get(key), mode=log_scoring)
             if z >= min_zscore:
                 logsum += math.log1p(z)
                 if z > best_z:
@@ -108,12 +132,19 @@ def combine_multimodal_scores(
     trace_graph: dict[str, list[str] | set[str]] | None = None,
     *,
     caller_discount: float = 0.5,
+    fusion_mode: str = "additive",
+    confidence_margin: float = 0.5,
 ) -> list[tuple[str, float, str]]:
     """Combine metric, trace self-time, and log anomaly scores with cycle-safe caller discounting.
 
     When a caller ``u`` calls a downstream callee ``v`` that has an active trace or log anomaly,
     ``u``'s metric and log scores are multiplied by ``caller_discount`` so proxy/caller error floods
     do not overshadow the root callee.
+
+    ``fusion_mode`` options:
+    - ``"additive"``: Combine metric + trace + log scores directly.
+    - ``"confidence_gated"``: Engage log scores only when metrics+traces is empty or its
+      relative Top-1 margin ``(top1 - top2) / top1`` is below ``confidence_margin``.
     """
     metric_scores = {svc: score for svc, score, _ in metric_ranked}
     metric_labels = {svc: label for svc, _, label in metric_ranked}
@@ -122,9 +153,22 @@ def combine_multimodal_scores(
     log_scores = {svc: score for svc, score, _ in log_ranked}
     log_labels = {svc: label for svc, _, label in log_ranked}
 
+    use_logs = bool(log_scores)
+    if use_logs and fusion_mode == "confidence_gated":
+        primary_scores: dict[str, float] = {}
+        for svc in set(metric_scores) | set(trace_scores):
+            primary_scores[svc] = metric_scores.get(svc, 0.0) + trace_scores.get(svc, 0.0)
+        ordered_primary = sorted(primary_scores.values(), reverse=True)
+        if ordered_primary and ordered_primary[0] > 0.0:
+            second = ordered_primary[1] if len(ordered_primary) > 1 else 0.0
+            rel_margin = (ordered_primary[0] - second) / ordered_primary[0]
+            if rel_margin >= confidence_margin:
+                use_logs = False
+
+    active_log_scores = log_scores if use_logs else {}
     anomalous_callees = {
-        svc for svc in (set(trace_scores) | set(log_scores))
-        if trace_scores.get(svc, 0.0) > 0.0 or log_scores.get(svc, 0.0) > 0.0
+        svc for svc in (set(trace_scores) | set(active_log_scores))
+        if trace_scores.get(svc, 0.0) > 0.0 or active_log_scores.get(svc, 0.0) > 0.0
     }
 
     graph: dict[str, set[str]] = {}
@@ -148,12 +192,12 @@ def combine_multimodal_scores(
             stack.extend(graph.get(node) or ())
         return False
 
-    all_services = sorted(set(metric_scores) | set(trace_scores) | set(log_scores))
+    all_services = sorted(set(metric_scores) | set(trace_scores) | set(active_log_scores))
     combined: list[tuple[str, float, str]] = []
     for svc in all_services:
         m_score = metric_scores.get(svc, 0.0)
         t_score = trace_scores.get(svc, 0.0)
-        l_score = log_scores.get(svc, 0.0)
+        l_score = active_log_scores.get(svc, 0.0)
         if _has_anomalous_downstream(svc):
             m_score *= caller_discount
             l_score *= caller_discount
@@ -163,7 +207,7 @@ def combine_multimodal_scores(
         parts = [
             metric_labels[svc] if metric_scores.get(svc, 0.0) > 0.0 else "",
             trace_labels[svc] if trace_scores.get(svc, 0.0) > 0.0 else "",
-            log_labels[svc] if log_scores.get(svc, 0.0) > 0.0 else "",
+            log_labels[svc] if active_log_scores.get(svc, 0.0) > 0.0 else "",
         ]
         label = "+".join(p for p in parts if p)
         combined.append((svc, total, label))

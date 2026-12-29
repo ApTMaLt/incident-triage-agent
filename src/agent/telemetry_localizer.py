@@ -96,6 +96,8 @@ def localize_from_telemetry(
     fallback_service: str | None = None,
     slo_latency_threshold_ms: float | None = None,
     baseline_latency_ms: dict[str, float] | None = None,
+    log_scoring: str = "poisson_wald",
+    fusion_mode: str = "additive",
 ) -> TelemetryLocalization:
     """Localize root service from per-dependency RED/USE metrics (zero scenario-specific rules).
 
@@ -207,9 +209,19 @@ def localize_from_telemetry(
     trace_graph = telemetry.get("trace_graph")
     log_anomalies = telemetry.get("service_log_anomalies")
     trace_ranked = compute_trace_zscores(trace_anomalies) if isinstance(trace_anomalies, dict) and trace_anomalies else []
-    log_ranked = compute_log_zscores(log_anomalies) if isinstance(log_anomalies, dict) and log_anomalies else []
+    log_ranked = (
+        compute_log_zscores(log_anomalies, log_scoring=log_scoring)
+        if isinstance(log_anomalies, dict) and log_anomalies
+        else []
+    )
     if log_ranked:
-        combined = combine_multimodal_scores(z_ranked, trace_ranked, log_ranked, trace_graph)
+        combined = combine_multimodal_scores(
+            z_ranked,
+            trace_ranked,
+            log_ranked,
+            trace_graph,
+            fusion_mode=fusion_mode,
+        )
         if combined:
             top_svc, _top_score, _top_label = combined[0]
             top3 = tuple(svc for svc, _, _ in combined[:3])

@@ -100,3 +100,50 @@ def test_logs_to_summary_extracts_error_and_novel_template_series() -> None:
     assert summary["frontend"]["error_rate_series"]["during"] == [0, 1, 1]
     assert "error_rate_series" not in summary["cart"]
 
+
+def test_eval_rcaeval_cli_defaults_preserve_wave4_behavior(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: object,
+) -> None:
+    import sys
+    from pathlib import Path
+
+    from scripts import eval_rcaeval
+
+    captured: dict[str, object] = {}
+
+    def _fake_evaluate(*args: object, **kwargs: object) -> tuple[list[dict[str, object]], list[str]]:
+        captured.update(kwargs)
+        return (
+            [
+                {
+                    "case": "c1",
+                    "fault": "cpu",
+                    "root_cause_service": "s1",
+                    "localizer_top1_hit": True,
+                    "localizer_top3_hit": True,
+                    "constant_top1_hit": True,
+                    "zscore_top1_hit": True,
+                    "zscore_top3_hit": True,
+                    "relative_spike_top1_hit": True,
+                    "relative_spike_top3_hit": True,
+                }
+            ],
+            ["s1"],
+        )
+
+    assert isinstance(tmp_path, Path)
+    fake_results = tmp_path / "rcaeval_results.json"
+    monkeypatch.setattr(eval_rcaeval, "RESULTS_PATH", fake_results)
+    monkeypatch.setattr(eval_rcaeval, "_evaluate", _fake_evaluate)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["eval_rcaeval.py", "--dataset", "RE3-OB", "--with-logs", "--no-write-report"],
+    )
+    eval_rcaeval.main()
+    assert captured["log_scoring"] == "poisson_wald"
+    assert captured["fusion_mode"] == "additive"
+    assert (tmp_path / "rcaeval_re3-ob_logs_results.json").exists()
+
+

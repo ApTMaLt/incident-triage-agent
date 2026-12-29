@@ -211,3 +211,42 @@ Breakdown of `RE2-OB` regressions (`metrics+traces` `28/30` → `metrics+traces+
 - **Decision:** Keep `src/agent/log_localizer.py` and `--with-logs` **opt-in**. Callers with `service_log_anomalies` absent/empty get 100% unchanged Wave 2 (`metrics+traces`) behavior (`93.3%` on `RE2-OB`, `82.5%` pooled `RE2-OB+TT`).
 - **Clean next hypothesis (future Wave 5):** Confidence-gated / tie-breaker log fusion (only engage log scores when metric+trace confidence margin is low, or cap/normalize per-modality z-scores) and verify simultaneously on **both** `RE2-OB` and `RE3 rep=2+3`!
 
+---
+
+## Wave 5: Generic Tokenizer Fix & Calibrated Discrete Log-Count Scoring (`poisson_wald`)
+
+Read-only inspection of `re2ob_currencyservice_cpu_1/logs.parquet` uncovered two **purely generic** root causes behind Wave 4's `RE2-OB` regression (`28/30 → 18/30`):
+1. **Tokenizer ordering & embedded-number bug in `normalize_log_template()`:** `_HEX_RE` ran before `_NUM_RE` and matched 8+ digit pure decimals (`820000000` → `<hex>`), while currency/unit-attached numbers (`USD247.82`, `EUR207.74`) escaped `\b\d+\b`, inflating healthy baseline traffic into `323` unique templates and `224` false novel lines on `paymentservice`. Fixed generically by running mixed-hex matching (`0x...` or containing both letter & digit) and masking `\d+(?:\.\d+)?` everywhere (zero service-specific rules).
+2. **Zero-baseline `1e-6` blowup in `_window_positive_z()`:** On discrete integer log counts with zero baseline (`std_b = 0`), dividing by `1e-6` turned `1` stray line over `901 s` into `z ≈ 1100` (`log1p ≈ 7.0`) and `0.31 lines/s` into `12.647`, overwhelming real `metric = 11.592` resource anomalies. Fixed via two-sample **Poisson-Wald** excess count scoring `(d_sum - expected) / sqrt(d_sum + expected + 1.0)`.
+
+### 1. Dev Ablation — `RE2-OB rep=1` (`n=30`) + `RE3 rep=1` (`n=27`) (fixed tokenizer, frozen before unseen `RE2 rep=2`)
+
+| Configuration | `RE2-OB rep=1` (`30`) | `RE3-OB` (`10`) | `RE3-SS` (`9`) | `RE3-TT` (`8`) | `RE3 rep=1` (`27`) |
+|---|---:|---:|---:|---:|---:|
+| `metrics+traces` *(Wave 2)* | `28/30` (`T3=30`) | `7/10` (`T3=9`) | `3/9` (`T3=5`) | `3/8` (`T3=7`) | `13/27 (0.481)` |
+| Wave 4 *(old tok, `legacy+add both`)* | `18/30` (`T3=29`) | `8/10` (`T3=10`) | `3/9` (`T3=4`) | `7/8` (`T3=8`) | `18/27 (0.667)` |
+| **`poisson_wald + additive (novel)`** *(primary)* | **`28/30` (`T3=30`)** | **`9/10` (`T3=9`)** | **`4/9` (`T3=9`)** | `4/8` (`T3=7`) | **`17/27 (0.630)`** |
+| `legacy + confidence_gated (novel)` | `27/30` (`T3=30`) | `9/10` (`T3=10`) | `4/9` (`T3=8`) | `6/8` (`T3=8`) | `19/27 (0.704)` |
+| `legacy + additive (novel)` | `26/30` (`T3=30`) | `9/10` (`T3=10`) | `4/9` (`T3=9`) | `8/8` (`T3=8`) | `21/27 (0.778)` |
+| `unit_floor + additive (both)` | `28/30` (`T3=30`) | `7/10` (`T3=9`) | `3/9` (`T3=5`) | `3/8` (`T3=7`) | `13/27 (0.481)` |
+
+### 2. Frozen Dual-Suite Holdout Gate — fresh unseen `RE2-OB rep=2` (`n=30`), `RE2-TT rep=2` (`n=30`), + `RE3 rep=2+3` regression check (`n=54`)
+
+| Configuration | `RE2-OB rep=2` *(fresh)* | `RE2-TT rep=2` *(fresh)* | `RE3-OB rep=2+3` | `RE3-SS rep=2+3` | `RE3-TT rep=2+3` | `RE3 pooled` (`54`) | All `114` pooled |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `metrics+traces` *(Wave 2)* | **`28/30 (0.933)`** `T3=30` | `22/30 (0.733)` `T3=26` | `14/20 (0.700)` `T3=17` | `6/18 (0.333)` `T3=10` | `5/16 (0.312)` `T3=13` | `25/54 (0.463)` `T3=40` | `75/114 (0.658)` `T3=96` |
+| **`poisson_wald + add (novel)`** | **`28/30 (0.933)`** `[0.787, 0.982]` `T3=30` | **`23/30 (0.767)`** `[0.591, 0.882]` `T3=26` | **`15/20 (0.750)`** `T3=18` | **`7/18 (0.389)`** `T3=15` | **`7/16 (0.438)`** `T3=13` | **`29/54 (0.537)`** `[0.406, 0.663]` `T3=46` | **`80/114 (0.702)`** **`T3=102`** |
+| `poisson_wald + add (both)` | `28/30 (0.933)` `T3=30` | `23/30 (0.767)` `T3=26` | `13/20 (0.650)` `T3=19` | `8/18 (0.444)` `T3=14` | `7/16 (0.438)` `T3=13` | `28/54 (0.519)` `T3=46` | `79/114 (0.693)` `T3=102` |
+| `poisson_wald + gate (novel)` | `28/30 (0.933)` `T3=30` | `23/30 (0.767)` `T3=26` | `15/20 (0.750)` `T3=17` | `7/18 (0.389)` `T3=13` | `6/16 (0.375)` `T3=13` | `28/54 (0.519)` `T3=43` | `79/114 (0.693)` `T3=99` |
+| `legacy + gate (novel)` | `26/30 (0.867)` `T3=30` | `19/30 (0.633)` `T3=24` | `16/20 (0.800)` `T3=18` | `8/18 (0.444)` `T3=15` | `15/16 (0.938)` `T3=16` | `39/54 (0.722)` `T3=49` | `84/114 (0.737)` `T3=103` |
+| `legacy + add (novel)` | `24/30 (0.800)` `T3=30` | `19/30 (0.633)` `T3=24` | **`17/20 (0.850)`** `T3=20` | **`9/18 (0.500)`** **`T3=18`** | **`16/16 (1.000)`** **`T3=16`** | **`42/54 (0.778)`** **`T3=54/54`** | **`85/114 (0.746)`** **`T3=108`** |
+| `legacy + add (both)` | `23/30 (0.767)` `T3=30` | `18/30 (0.600)` `T3=21` | `18/20 (0.900)` `T3=19` | `9/18 (0.500)` `T3=18` | `14/16 (0.875)` `T3=16` | `41/54 (0.759)` `T3=53` | `82/114 (0.719)` `T3=104` |
+
+### 3. Honest Verdict: **Promote `poisson_wald` as Safe Default Log Scorer; Keep `--with-logs` Opt-In**
+
+- **`poisson_wald + additive (novel)`** achieved **zero regressions across all 5 suites** (`RE2-OB rep=2` **`28/30`**, `RE2-TT rep=2` **`23/30`**, `RE3-OB` **`15/20`**, `RE3-SS` **`7/18` (`T3 +5`!)**, `RE3-TT` **`7/16`**), lifting pooled `114` cases from `75/114 (65.8%)` → **`80/114 (70.2%)`** (`T3 96 → 102`).
+- **Pre-declared gate outcome:** `RE2-OB rep=2 >= 27/30` **PASS** (`28/30`), `RE2-TT rep=2 >= 22/30` **PASS** (`23/30`), `RE3 rep=2+3 >= 60%` **NOT MET** (`29/54 = 53.7%`, `+7.4 pp` over Wave 2). Therefore **`--with-logs` remains opt-in** in `scripts/eval_rcaeval.py` rather than moving goalposts!
+- **Calibrated default change:** `log_scoring="poisson_wald"` is now the safe default inside `compute_log_zscores()` and `localize_from_telemetry()` so any caller supplying `service_log_anomalies` avoids the `1e-6` zero-baseline blowup. Users specifically triaging application code-bug suites can still opt into `--log-scoring legacy --log-mode novel`, which with the fixed Wave 5 tokenizer reached **`42/54 (77.8%)` Top-1 / `54/54 (100.0%)` Top-3** on `RE3 rep=2+3` (at the documented cost of `−4` on `RE2-OB` and `−3` on `RE2-TT`).
+- Machine summary: `data/incident_factory/rcaeval_wave5_holdout_summary.json`.
+
+

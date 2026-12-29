@@ -555,6 +555,8 @@ def _evaluate(
     with_logs: bool = False,
     drop_logs_after: bool = False,
     log_mode: str = "both",
+    log_scoring: str = "poisson_wald",
+    fusion_mode: str = "additive",
 ) -> tuple[list[dict[str, Any]], list[str]]:
     pd = _require_pandas()
     cases = _load_slice(dataset, repetition=repetition, with_traces=with_traces, with_logs=with_logs)
@@ -589,7 +591,11 @@ def _evaluate(
             )
             if log_anomalies:
                 telemetry["service_log_anomalies"] = log_anomalies
-        localization = localize_from_telemetry(telemetry)
+        localization = localize_from_telemetry(
+            telemetry,
+            log_scoring=log_scoring,
+            fusion_mode=fusion_mode,
+        )
         z_rank = _rank_zscore(df, inject_time)
         rel_rank = _rank_relative_spike(df, inject_time)
         gt = case["root_cause_service"]
@@ -794,6 +800,9 @@ def main() -> None:
     parser.add_argument("--with-logs", action="store_true")
     parser.add_argument("--drop-logs-after", action="store_true")
     parser.add_argument("--log-mode", default="both", choices=("both", "error", "novel"))
+    parser.add_argument("--log-scoring", default="poisson_wald", choices=("poisson_wald", "unit_floor", "legacy"))
+    parser.add_argument("--fusion-mode", default="additive", choices=("additive", "confidence_gated"))
+    parser.add_argument("--output-tag", default="")
     parser.add_argument("--no-write-report", action="store_true")
     args = parser.parse_args()
     rows, constant_top3 = _evaluate(
@@ -804,6 +813,8 @@ def main() -> None:
         with_logs=args.with_logs,
         drop_logs_after=args.drop_logs_after,
         log_mode=args.log_mode,
+        log_scoring=args.log_scoring,
+        fusion_mode=args.fusion_mode,
     )
     suffix_parts = [args.dataset.lower()]
     if args.repetition != 1:
@@ -812,9 +823,23 @@ def main() -> None:
         suffix_parts.append("traces")
     if args.with_logs:
         suffix_parts.append("logs" if args.log_mode == "both" else f"logs_{args.log_mode}")
+    if args.log_scoring != "poisson_wald":
+        suffix_parts.append(args.log_scoring)
+    if args.fusion_mode != "additive":
+        suffix_parts.append(args.fusion_mode)
+    if args.output_tag:
+        suffix_parts.append(args.output_tag)
     out_json = (
         RESULTS_PATH
-        if args.dataset == "RE1-OB" and args.repetition == 1 and not args.with_traces and not args.with_logs
+        if (
+            args.dataset == "RE1-OB"
+            and args.repetition == 1
+            and not args.with_traces
+            and not args.with_logs
+            and args.log_scoring == "poisson_wald"
+            and args.fusion_mode == "additive"
+            and not args.output_tag
+        )
         else RESULTS_PATH.with_name(f"rcaeval_{'_'.join(suffix_parts)}_results.json")
     )
     out_json.parent.mkdir(parents=True, exist_ok=True)
@@ -824,6 +849,9 @@ def main() -> None:
         and args.repetition == 1
         and not args.with_traces
         and not args.with_logs
+        and args.log_scoring == "poisson_wald"
+        and args.fusion_mode == "additive"
+        and not args.output_tag
         and not args.no_write_report
     ):
         _write_report(rows, constant_top3)
@@ -831,7 +859,7 @@ def main() -> None:
     total = len(rows)
     tag = (
         f"{args.dataset} rep={args.repetition} traces={args.with_traces}"
-        f" logs={args.with_logs}({args.log_mode})"
+        f" logs={args.with_logs}({args.log_mode},{args.log_scoring},{args.fusion_mode})"
     )
     print(f"RCAEval {tag} slice: n={total}")
     for label, key in (
