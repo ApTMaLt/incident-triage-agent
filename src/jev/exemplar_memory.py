@@ -14,15 +14,18 @@ from typing import Any
 
 import numpy as np
 
+from src.core.config import settings
 from src.core.sanitizer import sanitize_log
 from src.jev.features import EMBEDDING_DIM, _canonical_service
 
 logger = logging.getLogger(__name__)
 
 
-def _normalize_vector(embedding: list[float] | np.ndarray) -> np.ndarray | None:
+def _normalize_vector(embedding: list[float] | np.ndarray, expected_dim: int | None = None) -> np.ndarray | None:
     arr = np.asarray(embedding, dtype=np.float32).reshape(-1)
-    if arr.size != EMBEDDING_DIM or not np.all(np.isfinite(arr)):
+    if arr.size == 0 or not np.all(np.isfinite(arr)):
+        return None
+    if expected_dim is not None and arr.size != expected_dim:
         return None
     norm = float(np.linalg.norm(arr))
     if norm < 1e-8:
@@ -56,11 +59,11 @@ class ExemplarRecord:
         }
 
     @classmethod
-    def from_dict(cls, payload: dict[str, Any]) -> ExemplarRecord | None:
+    def from_dict(cls, payload: dict[str, Any], expected_dim: int | None = None) -> ExemplarRecord | None:
         raw_emb = payload.get("embedding")
         if not isinstance(raw_emb, list):
             return None
-        vec = _normalize_vector(raw_emb)
+        vec = _normalize_vector(raw_emb, expected_dim=expected_dim)
         if vec is None:
             return None
         label = int(payload.get("label", 0))
@@ -99,14 +102,36 @@ class ExemplarMatch:
 class ExemplarMemory:
     """Thread-safe JSON-backed cosine kNN memory for instant 1-shot positive/negative exemplars."""
 
-    def __init__(self, path: str | Path | None = None, max_exemplars: int = 5000) -> None:
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        max_exemplars: int = 5000,
+        *,
+        embedding_model: str | None = None,
+        embedding_dim: int | None = None,
+    ) -> None:
         self._lock = threading.RLock()
         self._path = Path(path) if path is not None else None
         self._max_exemplars = max(1, int(max_exemplars))
+        self._embedding_model = embedding_model or settings.embedding_model
+        self._embedding_dim: int | None = embedding_dim
+        self._model_mismatch: bool = False
         self._records: list[ExemplarRecord] = []
         self._matrix: np.ndarray | None = None
         if self._path is not None:
             self._load_if_exists()
+
+    @property
+    def embedding_model(self) -> str:
+        return self._embedding_model
+
+    @property
+    def embedding_dim(self) -> int | None:
+        return self._embedding_dim
+
+    @property
+    def model_mismatch(self) -> bool:
+        return self._model_mismatch
 
     @property
     def path(self) -> Path | None:
@@ -127,16 +152,38 @@ class ExemplarMemory:
             return
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
-            items = raw.get("exemplars") if isinstance(raw, dict) else raw
+            if isinstance(raw, dict):
+                saved_model = raw.get("embedding_model")
+                saved_dim = raw.get("embedding_dim")
+                if saved_model and str(saved_model).strip() != self._embedding_model:
+                    logger.warning(
+                        "ExemplarMemory embedding_model mismatch (%s != %s); skipping %s to prevent silent skew",
+                        saved_model,
+                        self._embedding_model,
+                        self._path,
+                    )
+                    with self._lock:
+                        self._model_mismatch = True
+                        self._records = []
+                        self._matrix = None
+                    return
+                if saved_dim is not None:
+                    self._embedding_dim = int(saved_dim)
+                items = raw.get("exemplars")
+            else:
+                items = raw
             if not isinstance(items, list):
                 logger.warning("Ignoring malformed ExemplarMemory file %s", self._path)
                 return
+            expected_dim = self._embedding_dim or EMBEDDING_DIM
             loaded: list[ExemplarRecord] = []
             for item in items:
                 if isinstance(item, dict):
-                    rec = ExemplarRecord.from_dict(item)
+                    rec = ExemplarRecord.from_dict(item, expected_dim=expected_dim)
                     if rec is not None:
                         loaded.append(rec)
+                        if self._embedding_dim is None:
+                            self._embedding_dim = len(rec.embedding)
             with self._lock:
                 self._records = loaded[-self._max_exemplars :]
                 self._rebuild_matrix()
@@ -148,8 +195,16 @@ class ExemplarMemory:
             return
         self._path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = self._path.with_suffix(".json.tmp")
-        payload = {"version": "exemplar-v1", "exemplars": [r.to_dict() for r in self._records]}
-        tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        payload = {
+            "version": "exemplar-v1",
+            "embedding_model": self._embedding_model,
+            "embedding_dim": self._embedding_dim or EMBEDDING_DIM,
+            "exemplars": [r.to_dict() for r in self._records],
+        }
+        tmp_path.write_text(
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
         os.replace(tmp_path, self._path)
 
     def add(
@@ -164,9 +219,11 @@ class ExemplarMemory:
         persist: bool = True,
     ) -> ExemplarRecord | None:
         """Sanitize, normalize, and register a verified positive (1) or negative (0) exemplar."""
-        vec = _normalize_vector(embedding)
+        vec = _normalize_vector(embedding, expected_dim=self._embedding_dim)
         if vec is None or label not in (0, 1):
             return None
+        if self._embedding_dim is None:
+            self._embedding_dim = int(vec.size)
         clean_source = Path(str(runbook_source or "").strip()).name
         if label == 1 and not clean_source:
             return None
@@ -196,7 +253,9 @@ class ExemplarMemory:
         detected_service: str | None = None,
     ) -> ExemplarMatch | None:
         """Return nearest positive/negative exemplar cosine similarities compatible with detected_service."""
-        vec = _normalize_vector(embedding)
+        if self._model_mismatch:
+            return None
+        vec = _normalize_vector(embedding, expected_dim=self._embedding_dim)
         if vec is None:
             return None
         canon_svc = _canonical_service(detected_service)

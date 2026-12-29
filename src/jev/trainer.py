@@ -235,6 +235,7 @@ class SREJevTrainer:
             feature_dim=int(features.shape[1]) if features.ndim == 2 else FEATURE_DIM,
             scaler_mean=[float(val) for val in scaler.mean_],
             scaler_scale=[float(val) for val in scaler.scale_],
+            embedding_model=settings.embedding_model,
         )
 
     @staticmethod
@@ -330,6 +331,7 @@ class SREJevTrainer:
             scaler_mean=candidate.scaler_mean,
             scaler_scale=candidate.scaler_scale,
             metrics=metrics,
+            embedding_model=candidate.embedding_model,
         )
         self.save_artifact_atomic(finalized, arbiter.model_path)
         arbiter.swap_model(finalized)

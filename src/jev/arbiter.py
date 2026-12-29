@@ -47,6 +47,8 @@ class JevModelArtifact:
     tau_hi: float | None = None
     tau_lo: float | None = None
     cal_fpr_upper_95: float | None = None
+    embedding_model: str | None = None
+    embedding_dim: int | None = None
 
     def _standardize(self, features: np.ndarray) -> np.ndarray:
         """Apply stored z-score standardization when scaler parameters are present."""
@@ -90,6 +92,10 @@ class JevModelArtifact:
             payload["tau_lo"] = self.tau_lo
         if self.cal_fpr_upper_95 is not None:
             payload["cal_fpr_upper_95"] = self.cal_fpr_upper_95
+        if self.embedding_model is not None:
+            payload["embedding_model"] = self.embedding_model
+        if self.embedding_dim is not None:
+            payload["embedding_dim"] = self.embedding_dim
         return payload
 
     @classmethod
@@ -113,6 +119,8 @@ class JevModelArtifact:
             cal_fpr_upper_95=(
                 float(payload["cal_fpr_upper_95"]) if payload.get("cal_fpr_upper_95") is not None else None
             ),
+            embedding_model=str(payload["embedding_model"]).strip() if payload.get("embedding_model") else None,
+            embedding_dim=int(payload["embedding_dim"]) if payload.get("embedding_dim") is not None else None,
         )
 
 
@@ -211,7 +219,8 @@ class SREJevArbiter:
         if not top_source or signals.service_mismatch >= 0.5:
             return None
         arr = np.asarray(embedding, dtype=np.float32).reshape(-1)
-        if arr.size != EMBEDDING_DIM:
+        expected_dim = self._exemplar_memory.embedding_dim or EMBEDDING_DIM
+        if arr.size != expected_dim or self._exemplar_memory.model_mismatch:
             return None
 
         match = self._exemplar_memory.lookup(arr, detected_service=detected_service)
@@ -285,6 +294,24 @@ class SREJevArbiter:
             model = self._model
         if model is None:
             return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="model_not_loaded", agreement_passed=False)
+
+        # Fail safe if a vector-backed artifact was trained on a different embedding model.
+        if (
+            model.feature_dim not in {SCALAR_FEATURE_COUNT, V3_SCALAR_FEATURE_COUNT}
+            and model.embedding_model
+            and model.embedding_model != settings.embedding_model
+        ):
+            logger.warning(
+                "SRE-Jev embedding_model mismatch (%s != %s); failing safe to SLOW_PATH",
+                model.embedding_model,
+                settings.embedding_model,
+            )
+            return RouteDecision(
+                route="SLOW_PATH",
+                confidence=0.0,
+                reason="embedding_model_mismatch",
+                agreement_passed=False,
+            )
 
         if model.feature_dim == V3_SCALAR_FEATURE_COUNT:
             features = np.asarray(signals.as_list_v3(), dtype=np.float32)

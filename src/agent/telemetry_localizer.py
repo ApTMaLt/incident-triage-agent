@@ -1,10 +1,13 @@
 """Deterministic L1 root-service localizer driven by RED/USE telemetry deltas and topology."""
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
 from src.core.config import settings
 from src.mining.process_miner import process_miner
+
+DEFAULT_ZSCORE_THRESHOLD = 3.0
 
 
 @dataclass(frozen=True)
@@ -14,6 +17,63 @@ class TelemetryLocalization:
     root_service: str | None
     reason: str
     evidence: str
+    top_candidates: tuple[str, ...] = ()
+
+
+def compute_metric_zscores(
+    service_metric_series: dict[str, dict[str, dict[str, list[float]]]],
+    *,
+    min_zscore: float = DEFAULT_ZSCORE_THRESHOLD,
+) -> list[tuple[str, float, str]]:
+    """Rank services by max standardized positive spike (before vs during) across arbitrary metrics.
+
+    Expects ``{service: {metric_name: {"before": [...], "during": [...]}}}``.
+    Zero dataset- or service-specific rules; ignores constant and non-finite metrics.
+    """
+    scored: list[tuple[str, float, str]] = []
+    for raw_svc, metrics in service_metric_series.items():
+        svc = _normalize_service_name(raw_svc)
+        if not svc or not isinstance(metrics, dict):
+            continue
+        best_z = -1.0
+        best_metric = ""
+        for metric_name, windows in metrics.items():
+            if not isinstance(windows, dict):
+                continue
+            before_vals = [float(v) for v in (windows.get("before") or []) if math.isfinite(float(v))]
+            during_vals = [float(v) for v in (windows.get("during") or []) if math.isfinite(float(v))]
+            if not before_vals or not during_vals:
+                continue
+            mean_b = sum(before_vals) / len(before_vals)
+            mean_d = sum(during_vals) / len(during_vals)
+            delta = mean_d - mean_b
+            if delta <= 0.0:
+                continue
+            var_b = sum((v - mean_b) ** 2 for v in before_vals) / len(before_vals)
+            std_b = math.sqrt(var_b)
+            # Safe variance floor avoids division-by-zero on steady baseline counters.
+            scale = max(std_b, abs(mean_b) * 1e-3, 1e-6)
+            z = abs(delta) / scale
+            if z > best_z:
+                best_z = z
+                best_metric = str(metric_name)
+        if best_z >= min_zscore:
+            scored.append((svc, round(best_z, 3), best_metric))
+    scored.sort(key=lambda item: (-item[1], item[0]))
+    return scored
+
+
+def _is_latency_anomalous(
+    dep: str,
+    ms: float,
+    latency_thr: float,
+    baselines: dict[str, float],
+    multiplier: float,
+) -> bool:
+    base = baselines.get(dep)
+    if base is not None and ms >= base * multiplier:
+        return True
+    return ms >= latency_thr
 
 
 def _normalize_service_name(name: str) -> str:
@@ -99,10 +159,13 @@ def localize_from_telemetry(
     affected_services = sorted(str(s) for s in (telemetry.get("affected_services") or []) if s)
     blast_suffix = f", affected_services={affected_services}" if affected_services else ""
 
-    # 1. Cascade earliest onset: when >= 2 dependencies failed/degraded, pick the earliest onset timestamp.
-    anomalous_deps = set(dep_errors) | {
-        dep for dep, ms in dep_latency.items() if ms >= latency_thr
-    } | set(dep_retries)
+    # 1. Cascade earliest onset: include errors, retries, AND baseline-relative/p99 latency spikes.
+    anomalous_deps = (
+        set(dep_errors)
+        | set(dep_retries)
+        | {dep for dep, ms in dep_latency.items() if _is_latency_anomalous(dep, ms, latency_thr, baselines, multiplier)}
+        | {dep for dep, ms in dep_p99.items() if _is_latency_anomalous(dep, ms, latency_thr, baselines, multiplier)}
+    )
     onset_candidates = {dep: ts for dep, ts in dep_onset.items() if dep in anomalous_deps}
     if len(onset_candidates) >= 2:
         earliest_dep = min(onset_candidates, key=lambda dep: onset_candidates[dep])
@@ -115,7 +178,32 @@ def localize_from_telemetry(
                     f"onset_order={[(d, round(t, 3)) for d, t in ordered]}, "
                     f"dep_errors_delta={dep_errors}{blast_suffix}"
                 ),
+                top_candidates=tuple(d for d, _ in ordered[:3]),
             )
+
+    # 1b. Standardized multi-metric z-score anomaly detection (CPU, memory, disk, latency, error, load).
+    metric_series = telemetry.get("service_metric_series")
+    precomputed_z = telemetry.get("service_metric_anomalies")
+    z_ranked: list[tuple[str, float, str]] = []
+    if isinstance(precomputed_z, list) and precomputed_z:
+        for item in precomputed_z:
+            if isinstance(item, dict) and item.get("service"):
+                z_val = float(item.get("zscore", 0.0))
+                if z_val >= DEFAULT_ZSCORE_THRESHOLD:
+                    z_ranked.append((_normalize_service_name(str(item["service"])), round(z_val, 3), str(item.get("metric") or "")))
+        z_ranked.sort(key=lambda pair: (-pair[1], pair[0]))
+    elif isinstance(metric_series, dict) and metric_series:
+        z_ranked = compute_metric_zscores(metric_series)
+    if z_ranked:
+        top_svc, top_z, top_metric = z_ranked[0]
+        top3 = tuple(svc for svc, _, _ in z_ranked[:3])
+        summary = ", ".join(f"{s}:{m}={z:.2f}" for s, z, m in z_ranked[:3])
+        return TelemetryLocalization(
+            root_service=top_svc,
+            reason="metric_zscore_anomaly",
+            evidence=f"zscore_top3=[{summary}]{blast_suffix}",
+            top_candidates=top3,
+        )
 
     # 2. Dependency error counter delta (tie-break by avg latency, then deterministic name).
     if dep_errors:

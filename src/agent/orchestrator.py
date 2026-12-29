@@ -224,7 +224,13 @@ class AgentOrchestrator:
         probe_facts: ProbeResult | dict[str, Any] | None = None,
     ) -> tuple[IncidentReport | None, float, list[dict[str, Any]], str]:
         """Attempt System-1 SRE-Jev FAST_PATH routing before acquiring GPU semaphore."""
-        if not settings.jev_enabled or self.arbiter.active_model is None:
+        has_exemplars = (
+            settings.jev_exemplar_enabled
+            and self.arbiter.exemplar_memory is not None
+            and len(self.arbiter.exemplar_memory) > 0
+        )
+        active_model = self.arbiter.active_model
+        if not settings.jev_enabled or (active_model is None and not has_exemplars):
             return None, 0.0, [], "SLOW_PATH"
         try:
             retrieval_query = strip_transport_wrappers(extract_high_signal_query(sanitized_log))
@@ -236,13 +242,9 @@ class AgentOrchestrator:
             matches = list(search_res.get("matches") or [])
             if not matches:
                 return None, 0.0, [], "SLOW_PATH"
-            need_embedding = (
-                self.arbiter.active_model.feature_dim not in {SCALAR_FEATURE_COUNT, V3_SCALAR_FEATURE_COUNT}
-                or (
-                    settings.jev_exemplar_enabled
-                    and self.arbiter.exemplar_memory is not None
-                    and len(self.arbiter.exemplar_memory) > 0
-                )
+            need_embedding = has_exemplars or (
+                active_model is not None
+                and active_model.feature_dim not in {SCALAR_FEATURE_COUNT, V3_SCALAR_FEATURE_COUNT}
             )
             if need_embedding:
                 from src.agent.tools import get_vector_store

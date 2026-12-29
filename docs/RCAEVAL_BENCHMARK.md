@@ -95,3 +95,18 @@ The script downloads `cases.parquet` and the 25 selected `metrics.parquet` / `in
 ## Constant Baseline Detail
 
 Most frequent service in the slice: `adservice` (tie-break alphabetical); constant Top-3: `adservice, cartservice, checkoutservice`.
+
+## Post-Generalization Validation (`compute_metric_zscores`, 3-sigma rule, zero dataset hardcoding)
+
+After adding the dataset-agnostic `compute_metric_zscores()` scorer (`mean_during - mean_before` with relative variance floor `max(std_b, abs(mean_b) * 1e-3, 1e-6)` and textbook `min_zscore=3.0`) to `src/agent/telemetry_localizer.py`, we kept `RE1-OB` strictly as a **regression check** and evaluated **two completely unseen `RCAEval` microservice systems** (`RE1-SS` SockShop and `RE1-TT` TrainTicket, zero new runbooks, zero threshold tuning):
+
+| Dataset | Role | `n` | Old Localizer `Top-1` | **New Localizer `Top-1`** | **New Localizer `Top-3`** | `max z-score` baseline (`T1 / T3`) | `constant` (`T1`) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **`RE1-OB`** (Online Boutique) | *Regression (`before → after`)* | `25` | `1/25 (0.040)` | **`20/25 (0.800)`** | **`24/25 (0.960)`** | `19/25 (0.760) / 22/25 (0.880)` | `5/25 (0.200)` |
+| **`RE1-SS`** (SockShop) | **Unseen generalization** | `25` | — | **`22/25 (0.880)`** | **`25/25 (1.000)`** | `21/25 (0.840) / 25/25 (1.000)` | `5/25 (0.200)` |
+| **`RE1-TT`** (TrainTicket) | **Unseen generalization** | `25` | — | **`12/25 (0.480)`** | **`22/25 (0.880)`** | `10/25 (0.400) / 19/25 (0.760)` | `5/25 (0.200)` |
+| **Combined (3 systems)** | *`50/75` unseen* | **`75`** | — | **`54/75 (0.720)`** | **`71/75 (0.947)`** | `50/75 (0.667) / 66/75 (0.880)` | `15/75 (0.200)` |
+
+**Reproduce:** `python -m scripts.eval_rcaeval --dataset RE1-OB --no-write-report` (and `--dataset RE1-SS`, `--dataset RE1-TT`). Machine outputs saved to `data/incident_factory/rcaeval_results.json`, `rcaeval_re1-ss_results.json`, and `rcaeval_re1-tt_results.json`.
+
+**Honest limitations:** `RE1-TT` (TrainTicket) is harder at Top-1 (`12/25 = 48.0%`, though `22/25 = 88.0%` at Top-3) because dense call graphs propagate spikes across multiple services; graph/causal-discovery methods could further improve Top-1 beyond pure per-metric z-score.

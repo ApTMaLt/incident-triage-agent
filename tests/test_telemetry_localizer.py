@@ -149,3 +149,56 @@ def test_localize_handles_stage2_multi_service_signals(
     loc = localize_from_telemetry(telemetry)
     assert loc.root_service == expected_svc
     assert loc.reason == expected_reason
+
+
+def test_localize_detects_zero_error_latency_only_root_cascade_in_any_direction() -> None:
+    """Baseline-relative/p99 latency spikes with 0 errors at root win cascade_earliest_onset over downstream errors."""
+    # Reversed direction: PostgreSQL shows only p99/baseline latency spike (0 errors), Nginx emits downstream errors.
+    loc = localize_from_telemetry(
+        {
+            "app_up": 1.0,
+            "probe_status": 504,
+            "dep_errors_delta": {"nginx": 4.0},
+            "dep_avg_latency_ms": {"postgresql": 450.0},
+            "dep_p99_latency_ms": {"postgresql": 920.0},
+            "baseline_latency_ms": {"postgresql": 20.0},
+            "dep_onset_ts": {"postgresql": 200.0, "nginx": 202.5},
+        }
+    )
+    assert loc.root_service == "postgresql"
+    assert loc.reason == "cascade_earliest_onset"
+    assert loc.top_candidates[:2] == ("postgresql", "nginx")
+
+    # Non-cascade control: equal/no earlier onset does NOT falsely flip.
+    non_cascade = localize_from_telemetry(
+        {
+            "app_up": 1.0,
+            "probe_status": 500,
+            "dep_errors_delta": {"postgresql": 3.0},
+            "dep_avg_latency_ms": {"postgresql": 40.0},
+            "dep_onset_ts": {"postgresql": 200.0},
+        }
+    )
+    assert non_cascade.root_service == "postgresql"
+    assert non_cascade.reason == "dep_errors_delta"
+
+
+def test_localize_multi_metric_zscore_handles_resource_faults_and_returns_top3() -> None:
+    """Generic 3-sigma z-score localizer catches CPU/mem/disk spikes even when proxy latency/errors appear."""
+    loc = localize_from_telemetry(
+        {
+            "app_up": 1.0,
+            "dep_errors_delta": {"frontend": 1.0},
+            "service_metric_series": {
+                "frontend": {"latency": {"before": [10.0, 11.0, 9.0, 10.5], "during": [11.2, 10.8, 11.0]}},
+                "cartservice": {"cpu": {"before": [12.0, 12.2, 11.9, 12.1], "during": [88.0, 91.0, 89.5]}},
+                "adservice": {"mem": {"before": [40.0, 41.0, 39.5, 40.5], "during": [52.0, 51.5, 52.5]}},
+                "paymentservice": {"disk": {"before": [20.0, 20.0, 20.0], "during": [20.0, 20.0, 20.0]}},
+            },
+        }
+    )
+    assert loc.root_service == "cartservice"
+    assert loc.reason == "metric_zscore_anomaly"
+    assert loc.top_candidates[0] == "cartservice"
+    assert "adservice" in loc.top_candidates
+    assert "paymentservice" not in loc.top_candidates

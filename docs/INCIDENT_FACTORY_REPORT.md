@@ -56,6 +56,10 @@ Committed **before** running `scripts/eval_factory_v2.py`, mixing **3 runbook-co
 - **Uncovered abstention:** **`3/3`**
 - **`SRE-Jev FAST_PATH`:** **`0/6`**
 
+### Frozen `unseen_v3` (`db86fd2`) Latency-Only Cascade Fix Check (`before: 7/8 → after: 7/8`)
+
+`src/agent/telemetry_localizer.py` now includes both `dep_p99_latency_ms` and baseline-relative latency elevation (`baseline_latency_ms * multiplier`) in `anomalous_deps` for `cascade_earliest_onset` (verified with reversed PG→Nginx and non-cascade negative-control unit tests in `tests/test_telemetry_localizer.py`). Replaying frozen `unseen_v3_episodes.jsonl` **honestly remains `7/8`**, because `unseen_v3` did not record `baseline_latency_ms` and the Prometheus histogram bucket capped `redis` `p99` at `997.5 ms` (`2.5 ms` below `slo_latency_threshold_ms=1000.0`). We deliberately did **not** lower `1000.0 ms` to fit that single episode; capturing `baseline_latency_ms` before fault injection solves this generally for any SLO.
+
 ## 4. Stage 1 Summary (`n=16` Dev + `n=8` Unseen v1 + Read-Only Probes)
 
 - **16 single-hop dev (`qwen2.5:3b`, `0/16` timeouts, `mean=22.2s`):** Text L1 `1/14 (7.1%)` vs RED Telemetry L1 **`14/14 (100.0%)`** *(no constructed `Agent L1` reported)*; L2 strict log-echo `13/14 (92.9%)` vs LLM `6/14 (42.9%)`; L3 RED+RAG `4/7 (57.1%)` vs LLM `3/7 (42.9%)`; `Abstention` `9/9` after `bm25_rank==1` gate; `SRE-Jev FAST_PATH = 0/16`.

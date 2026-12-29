@@ -155,3 +155,129 @@ def test_feedback_endpoint_registers_exemplar_without_retraining(tmp_path, monke
         assert (tmp_path / "exemplars.json").exists()
     finally:
         app.dependency_overrides.clear()
+
+
+def test_feedback_positive_existing_runbook_uses_same_query_preprocessing(tmp_path, monkeypatch):
+    """Positive feedback on an existing runbook registers an exemplar encoded with stripped query text."""
+    monkeypatch.setattr(settings, "allow_unauthenticated", True)
+    monkeypatch.setattr(settings, "api_key", "")
+    monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
+    monkeypatch.setattr(settings, "jev_feedback_path", str(tmp_path / "feedback.jsonl"))
+
+    temp_mem = ExemplarMemory(path=tmp_path / "exemplars.json")
+    seen_texts: list[str] = []
+
+    class _RecordingStore:
+        def generate_embeddings(self, texts):
+            seen_texts.extend(texts)
+            return [_unit_vec(12).tolist() for _ in texts]
+
+    from src.api.routes import feedback as fb_route
+
+    monkeypatch.setattr(fb_route.jev_arbiter, "_exemplar_memory", temp_mem)
+    app.dependency_overrides[get_shared_vector_store] = lambda: _RecordingStore()
+    try:
+        client = TestClient(app)
+        resp = client.post(
+            "/api/v1/feedback",
+            json={
+                "cleaned_log": 'HTTP 500 (39.1 ms): {"ok":false,"error":"FATAL: sorry, too many clients already"}',
+                "service_name": "postgresql",
+                "helpful": True,
+                "synthesize_runbook": False,
+                "runbook_source": "postgresql_pool_exhaustion.md",
+            },
+        )
+        assert resp.status_code == 201
+        assert len(temp_mem) == 1
+        assert seen_texts and "HTTP 500" not in seen_texts[0]
+        assert "too many clients already" in seen_texts[0]
+        # Verify compact JSON (no pretty indent whitespace bloat).
+        saved = (tmp_path / "exemplars.json").read_text(encoding="utf-8")
+        assert "\n" not in saved
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_orchestrator_uses_exemplar_memory_even_without_loaded_lr_model(tmp_path, monkeypatch):
+    """_try_fast_path activates ExemplarMemory FAST_PATH even when active_model (LR) is None."""
+    from unittest.mock import patch
+
+    from src.agent.orchestrator import AgentOrchestrator
+
+    monkeypatch.setattr(settings, "jev_enabled", True)
+    monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
+    monkeypatch.setattr(settings, "jev_exemplar_sim_threshold", 0.80)
+    monkeypatch.setattr(settings, "jev_exemplar_margin", 0.05)
+
+    vec = _unit_vec(21)
+    mem = ExemplarMemory(path=tmp_path / "mem.json")
+    mem.add(vec, runbook_source="postgresql_pool_exhaustion.md", label=1, service="postgresql", signature="too many clients")
+    arbiter = SREJevArbiter(model_path=tmp_path / "nonexistent_lr.json", exemplar_memory=mem)
+    assert arbiter.active_model is None
+    orchestrator = AgentOrchestrator(arbiter=arbiter)
+
+    fake_match = {
+        "matches": [
+            {
+                "source_file": "postgresql_pool_exhaustion.md",
+                "title": "PostgreSQL Pool Exhaustion",
+                "formatted_source": "postgresql_pool_exhaustion.md",
+                "runbook_content": "## Remediation\n```bash\nsystemctl status postgresql\n```",
+                "remediation_content": "## Remediation\n```bash\nsystemctl status postgresql\n```",
+                "rrf_score": 0.03,
+                "bm25_rank": 1,
+                "relevance_distance": 0.1,
+            }
+        ]
+    }
+
+    class _FakeVecStore:
+        def generate_embeddings(self, texts):
+            return [vec.tolist() for _ in texts]
+
+    with (
+        patch("src.agent.orchestrator.search_knowledge_base", return_value=fake_match),
+        patch("src.agent.orchestrator.check_service_health", return_value={"status": "HEALTHY", "host": "127.0.0.1", "port": 5432}),
+        patch("src.agent.tools.get_vector_store", return_value=_FakeVecStore()),
+    ):
+        report = orchestrator.analyze_incident("FATAL: sorry, too many clients already", service="postgresql")
+
+    assert report.execution_route.value == "FAST_JEV"
+
+
+def test_embedding_model_lock_blocks_silent_skew_and_allows_legacy_artifacts(tmp_path, monkeypatch):
+    """Mismatched embedding_model safely disables ExemplarMemory and vector-backed LR; legacy JSON still loads."""
+    monkeypatch.setattr(settings, "jev_enabled", True)
+    monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
+    monkeypatch.setattr(settings, "embedding_model", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+
+    # 1. ExemplarMemory saved under a different encoder must be safely skipped on load.
+    mem_path = tmp_path / "mismatched_mem.json"
+    other_mem = ExemplarMemory(path=mem_path, embedding_model="Qwen/Qwen3-Embedding-0.6B-Q", embedding_dim=1024)
+    big_vec = np.ones(1024, dtype=np.float32)
+    assert other_mem.add(big_vec, runbook_source="pg_pool.md", label=1, service="postgresql", signature="pool") is not None
+
+    loaded_mem = ExemplarMemory(path=mem_path)
+    assert loaded_mem.model_mismatch is True
+    assert len(loaded_mem) == 0
+
+    # 2. Vector-backed 392-dim LR artifact saved under a different encoder must fail safe to SLOW_PATH.
+    arbiter = SREJevArbiter(model_path=tmp_path / "vec_model.json", exemplar_memory=ExemplarMemory())
+    arbiter.swap_model(
+        JevModelArtifact(
+            version="vec-qwen",
+            coef=[0.0] * (EMBEDDING_DIM + 8),
+            intercept=10.0,
+            feature_dim=EMBEDDING_DIM + 8,
+            embedding_model="Qwen/Qwen3-Embedding-0.6B-Q",
+        )
+    )
+    dec = arbiter.route(_unit_vec(3), RetrievalSignals(service_match=1.0, bm25_hit=1.0))
+    assert dec.route == "SLOW_PATH"
+    assert dec.reason == "embedding_model_mismatch"
+
+    # 3. Legacy artifact without embedding_model continues loading cleanly.
+    legacy = JevModelArtifact.from_dict({"version": "legacy", "coef": [0.0] * V3_SCALAR_FEATURE_COUNT, "intercept": 0.0})
+    assert legacy.embedding_model is None
+    assert legacy.feature_dim == V3_SCALAR_FEATURE_COUNT

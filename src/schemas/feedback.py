@@ -13,6 +13,10 @@ class FeedbackRequest(BaseModel):
     helpful: bool = Field(default=True, description="True if triage report solved the incident")
     fix_commands: list[str] = Field(default_factory=list, description="Verified remediation commands")
     remediation_steps: list[str] = Field(default_factory=list, description="Verified remediation steps")
+    runbook_source: str | None = Field(
+        default=None,
+        description="Existing matched runbook filename when confirming a known runbook without synthesis",
+    )
     synthesize_runbook: bool = Field(
         default=False,
         description="When True and helpful=True, synthesize and index a new Markdown runbook",

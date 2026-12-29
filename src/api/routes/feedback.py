@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
 
+from src.agent.tools.log_parser import extract_high_signal_query, strip_transport_wrappers
 from src.api.dependencies import get_shared_vector_store, verify_api_key
 from src.core.config import settings
 from src.core.sanitizer import sanitize_log
@@ -82,13 +83,17 @@ def submit_incident_feedback(
     append_feedback_jsonl(settings.jev_feedback_path, record)
 
     # Register instant 1-shot exemplar in memory (zero retraining wait, zero dilution).
+    # Support both newly synthesized runbooks AND operator confirmations of existing runbooks.
+    effective_runbook = runbook_file or (sanitize_log(payload.runbook_source).strip() if payload.runbook_source else "")
     exemplar_store = jev_arbiter.exemplar_memory
-    if settings.jev_exemplar_enabled and exemplar_store is not None and (runbook_file or not payload.helpful):
+    if settings.jev_exemplar_enabled and exemplar_store is not None and (effective_runbook or not payload.helpful):
         try:
-            emb = store.generate_embeddings([safe_log])[0]
+            # Use the exact same preprocessing pipeline as orchestrator._try_fast_path to avoid train/serve skew.
+            query_text = strip_transport_wrappers(extract_high_signal_query(safe_log)) or safe_log
+            emb = store.generate_embeddings([query_text])[0]
             exemplar_store.add(
                 emb,
-                runbook_source=runbook_file or "",
+                runbook_source=effective_runbook,
                 label=1 if payload.helpful else 0,
                 service=safe_service,
                 signature=safe_signature,

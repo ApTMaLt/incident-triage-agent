@@ -9,6 +9,7 @@ compares the localizer with simple graphless baselines.
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import urllib.request
@@ -113,8 +114,18 @@ def case_to_telemetry_delta(df: Any, inject_time: int) -> dict[str, Any]:
     dep_p99: dict[str, float] = {}
     dep_errors: dict[str, float] = {}
     baseline: dict[str, float] = {}
+    service_metric_series: dict[str, dict[str, dict[str, list[float]]]] = {}
 
     for service, metrics in _service_metric_map(df).items():
+        svc_metrics: dict[str, dict[str, list[float]]] = {}
+        for m_name, column in metrics.items():
+            b_vals = [float(v) for v in before[column].astype(float).dropna().tolist()]
+            d_vals = [float(v) for v in during[column].astype(float).dropna().tolist()]
+            if b_vals and d_vals:
+                svc_metrics[m_name] = {"before": b_vals, "during": d_vals}
+        if svc_metrics:
+            service_metric_series[service] = svc_metrics
+
         if "latency" in metrics:
             column = metrics["latency"]
             base_series = before[column].astype(float).dropna()
@@ -150,6 +161,7 @@ def case_to_telemetry_delta(df: Any, inject_time: int) -> dict[str, Any]:
         "dep_p99_latency_ms": dep_p99,
         "dep_errors_delta": dep_errors,
         "baseline_latency_ms": baseline,
+        "service_metric_series": service_metric_series,
         "app_up": 1.0,
     }
 
@@ -218,10 +230,10 @@ def _fmt_ci(hits: int, total: int) -> str:
     return f"[{low:.3f}, {high:.3f}]"
 
 
-def _load_slice() -> list[dict[str, Any]]:
+def _load_slice(dataset: str = DATASET) -> list[dict[str, Any]]:
     pd = _require_pandas()
     index = pd.read_parquet(_ensure_index())
-    selected = index[(index["dataset"] == DATASET) & (index["repetition"] == REPETITION)]
+    selected = index[(index["dataset"] == dataset) & (index["repetition"] == REPETITION)]
     selected = selected.sort_values(["fault", "root_cause_service"])
     cases: list[dict[str, Any]] = []
     for _, row in selected.iterrows():
@@ -239,11 +251,11 @@ def _load_slice() -> list[dict[str, Any]]:
     return cases
 
 
-def _evaluate() -> tuple[list[dict[str, Any]], list[str]]:
+def _evaluate(dataset: str = DATASET) -> tuple[list[dict[str, Any]], list[str]]:
     pd = _require_pandas()
-    cases = _load_slice()
+    cases = _load_slice(dataset)
     if not cases:
-        raise RuntimeError(f"No RCAEval cases found for {DATASET} repetition={REPETITION}")
+        raise RuntimeError(f"No RCAEval cases found for {dataset} repetition={REPETITION}")
 
     counts = Counter(case["root_cause_service"] for case in cases)
     constant_rank = [service for service, _ in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
@@ -261,14 +273,17 @@ def _evaluate() -> tuple[list[dict[str, Any]], list[str]]:
         gt = case["root_cause_service"]
         z_top3 = [service for service, _ in z_rank[:3]]
         rel_top3 = [service for service, _ in rel_rank[:3]]
+        loc_top3 = list(localization.top_candidates[:3]) or ([localization.root_service] if localization.root_service else [])
         rows.append(
             {
                 "case": case["case"],
                 "fault": case["fault"],
                 "root_cause_service": gt,
                 "localizer_prediction": localization.root_service,
+                "localizer_top3": loc_top3,
                 "localizer_reason": localization.reason,
                 "localizer_top1_hit": localization.root_service == gt,
+                "localizer_top3_hit": gt in loc_top3,
                 "constant_top1_hit": constant_top1 == gt,
                 "constant_top3_hit": gt in constant_top3,
                 "zscore_top1_hit": z_top3[0] == gt,
@@ -435,15 +450,22 @@ def _write_report(rows: list[dict[str, Any]], constant_top3: list[str]) -> None:
 
 
 def main() -> None:
-    rows, constant_top3 = _evaluate()
-    RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    RESULTS_PATH.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    _write_report(rows, constant_top3)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dataset", default=DATASET, choices=("RE1-OB", "RE1-SS", "RE1-TT"))
+    parser.add_argument("--no-write-report", action="store_true")
+    args = parser.parse_args()
+    rows, constant_top3 = _evaluate(args.dataset)
+    out_json = RESULTS_PATH if args.dataset == "RE1-OB" else RESULTS_PATH.with_name(f"rcaeval_{args.dataset.lower()}_results.json")
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if args.dataset == "RE1-OB" and not args.no_write_report:
+        _write_report(rows, constant_top3)
 
     total = len(rows)
-    print(f"RCAEval {DATASET} slice: n={total}")
+    print(f"RCAEval {args.dataset} slice: n={total}")
     for label, key in (
         ("localizer Top-1", "localizer_top1_hit"),
+        ("localizer Top-3", "localizer_top3_hit"),
         ("constant Top-1", "constant_top1_hit"),
         ("max z-score Top-1", "zscore_top1_hit"),
         ("max z-score Top-3", "zscore_top3_hit"),
@@ -452,7 +474,7 @@ def main() -> None:
     ):
         hits, _ = _aggregate(rows, key)
         print(f"  {label:<28}: {_fmt_rate(hits, total)}  CI {_fmt_ci(hits, total)}")
-    print(f"Wrote {REPORT_PATH} and {RESULTS_PATH}")
+    print(f"Wrote {out_json}")
 
 
 if __name__ == "__main__":
