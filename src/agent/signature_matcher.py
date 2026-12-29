@@ -7,10 +7,43 @@ import re
 from src.jev.features import _SERVICE_ALIASES, _canonical_service
 
 _SIG_LINE_RE = re.compile(r"-\s*Error signature:\s*`([^`]+)`", re.IGNORECASE)
-_TOKEN_RE = re.compile(r"[A-Za-z0-9_.-]{4,}")
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_.-]{3,}")
 _WS_RE = re.compile(r"\s+")
 _CONFIG_PARAM_RE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
-_ERROR_CODE_RE = re.compile(r"\b(?:[A-Z]{2,}[0-9]{2,}|[0-9]{3,5}|40P01|55P03|25P02|OOM|NOAUTH|ENOSPC)\b")
+# Well-known default service ports must never be treated as distinctive error codes.
+_COMMON_SERVICE_PORTS = frozenset(
+    {
+        "80",
+        "443",
+        "2375",
+        "2376",
+        "3000",
+        "3306",
+        "5000",
+        "5432",
+        "5433",
+        "5672",
+        "6379",
+        "6380",
+        "6443",
+        "8000",
+        "8080",
+        "8081",
+        "8443",
+        "9000",
+        "9090",
+        "9092",
+        "9200",
+        "10250",
+        "11211",
+        "15432",
+        "16379",
+        "27017",
+    }
+)
+_PORT_CONTEXT_RE = re.compile(r"(?:port\s+|:)(\d{2,5})\b", re.IGNORECASE)
+_VERSION_CONTEXT_RE = re.compile(r"\b\d+\.\d+(?:\.\d+)?\b")
+_ERROR_CODE_RE = re.compile(r"\b(?:[A-Z]{2,}[0-9]{2,}|[45][0-9]{2}|40P01|55P03|25P02|OOM|NOAUTH|ENOSPC)\b")
 
 _OPS_STOPWORDS = frozenset(
     {
@@ -104,12 +137,16 @@ def _distinctive_tokens(text: str, service: str | None = None) -> tuple[set[str]
 
     distinctive: set[str] = set()
     params: set[str] = set()
-    for raw in _TOKEN_RE.findall(text):
+    port_nums = set(_PORT_CONTEXT_RE.findall(text))
+    cleaned_text = _VERSION_CONTEXT_RE.sub(" ", text)
+    for raw in _TOKEN_RE.findall(cleaned_text):
         low = raw.lower().strip("._-")
-        if len(low) < 4 or low in excluded:
+        is_code = bool(_ERROR_CODE_RE.fullmatch(raw))
+        if len(low) < 3 or (len(low) == 3 and not is_code) or low in excluded:
+            continue
+        if low in _COMMON_SERVICE_PORTS or low in port_nums:
             continue
         is_param = bool(_CONFIG_PARAM_RE.fullmatch(low))
-        is_code = bool(_ERROR_CODE_RE.fullmatch(raw))
         is_class = (
             raw[:1].isupper()
             and any(ch.isupper() for ch in raw[1:])
@@ -162,6 +199,17 @@ def match_distinctive_signature(
     norm_sig = _normalize(signature)
     if norm_sig and len(norm_sig) >= 12 and norm_sig in norm_raw:
         return True
+    # Also inspect exact backticked symptom phrases in ## Symptoms if present (no fallback fuzzing).
+    symptoms_block = ""
+    sym_match = re.search(r"##\s*Symptoms\s*\n(.*?)(?:\n##|\Z)", runbook_content, re.IGNORECASE | re.DOTALL)
+    if sym_match:
+        symptoms_block = sym_match.group(1)
+    norm_sym = _normalize(symptoms_block)
+    if norm_sym:
+        for phrase in re.findall(r"`([^`]{12,})`", symptoms_block):
+            norm_p = _normalize(phrase)
+            if norm_p and norm_p in norm_raw:
+                return True
 
     sig_tokens, sig_params = _distinctive_tokens(signature, service=service)
     raw_tokens, raw_params = _distinctive_tokens(raw_log, service=service)

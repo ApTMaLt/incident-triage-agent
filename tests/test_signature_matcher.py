@@ -72,6 +72,30 @@ REDIS_MAXCLIENTS_RUNBOOK = """<!-- status: draft -->
             ["maxclients"],
             True,
         ),
+        # Default service ports (e.g. 6379, 5432, 8080) must NEVER trigger false sibling collisions!
+        (
+            "Redis 6.2.14 crashing when loading module librejson.so on port 6379",
+            "<!-- status: draft -->\n# Title: Redis Docker Localhost ECONNREFUSED on 6379\n\n## Symptoms\n- Error signature: `Error: connect ECONNREFUSED 127.0.0.1:6379`",
+            "redis",
+            None,
+            False,
+        ),
+        # 3-digit HTTP error codes (413, 502, 504) MUST be extracted and matched!
+        (
+            "413 Request Entity Too Large when uploading file to nginx",
+            "# Title: Nginx 413 Request Entity Too Large\n\n## Symptoms\n- HTTP `413 Request Entity Too Large`",
+            "nginx",
+            None,
+            True,
+        ),
+        # Different HTTP code (414) must NOT falsely match 413 runbook!
+        (
+            "414 Request-URI Too Large in nginx",
+            "# Title: Nginx 413 Request Entity Too Large\n\n## Symptoms\n- HTTP `413 Request Entity Too Large`",
+            "nginx",
+            None,
+            False,
+        ),
     ],
 )
 def test_match_distinctive_signature_prevents_sibling_collisions(

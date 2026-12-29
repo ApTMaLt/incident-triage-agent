@@ -12,6 +12,9 @@ src/bot/data/
 *.log
 data/external/
 data/jev_models/feedback_dataset.jsonl
+data/jev_models/exemplar_memory.db*
+data/jev_models/exemplar_memory.json
+data/real_incidents*.jsonl
 data/runbooks_drafts/
 data/runbooks_staging/
 data/state.db*
