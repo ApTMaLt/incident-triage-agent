@@ -1,0 +1,107 @@
+{
+  "signature_matcher": {
+    "warm_rows": [
+      {
+        "episode_id": "u3_pg_lock_timeout",
+        "variant": "exact",
+        "service": "postgresql",
+        "config_drift_keys": [
+          "lock_timeout"
+        ],
+        "signature_matcher_hit": true
+      },
+      {
+        "episode_id": "u3_pg_lock_timeout",
+        "variant": "en_paraphrase_noise",
+        "service": "postgresql",
+        "config_drift_keys": [
+          "lock_timeout"
+        ],
+        "signature_matcher_hit": true
+      },
+      {
+        "episode_id": "u3_pg_lock_timeout",
+        "variant": "ru_paraphrase",
+        "service": "postgresql",
+        "config_drift_keys": [
+          "lock_timeout"
+        ],
+        "signature_matcher_hit": true
+      },
+      {
+        "episode_id": "u3_redis_maxclients",
+        "variant": "exact",
+        "service": "redis",
+        "config_drift_keys": [
+          "maxclients"
+        ],
+        "signature_matcher_hit": true
+      },
+      {
+        "episode_id": "u3_redis_maxclients",
+        "variant": "en_paraphrase_noise",
+        "service": "redis",
+        "config_drift_keys": [
+          "maxclients"
+        ],
+        "signature_matcher_hit": true
+      },
+      {
+        "episode_id": "u3_redis_maxclients",
+        "variant": "ru_paraphrase",
+        "service": "redis",
+        "config_drift_keys": [
+          "maxclients"
+        ],
+        "signature_matcher_hit": true
+      }
+    ],
+    "warm_all_hit": true,
+    "negative_rows": [
+      {
+        "episode_id": "u3_pg_idle_in_tx",
+        "service": "postgresql",
+        "config_drift_keys": [
+          "idle_in_transaction_session_timeout"
+        ],
+        "hits_by_learned_runbook": {
+          "u3_pg_lock_timeout": false,
+          "u3_redis_maxclients": false
+        },
+        "any_false_hit": false
+      },
+      {
+        "episode_id": "u3_nginx_proxy_timeout",
+        "service": "nginx",
+        "config_drift_keys": [
+          "proxy_read_timeout"
+        ],
+        "hits_by_learned_runbook": {
+          "u3_pg_lock_timeout": false,
+          "u3_redis_maxclients": false
+        },
+        "any_false_hit": false
+      },
+      {
+        "episode_id": "u3_cascade_redis_latency_pg",
+        "service": "redis",
+        "config_drift_keys": [],
+        "hits_by_learned_runbook": {
+          "u3_pg_lock_timeout": false,
+          "u3_redis_maxclients": false
+        },
+        "any_false_hit": false
+      }
+    ],
+    "negative_any_false_hit": false
+  },
+  "exemplar_memory": {
+    "positive_fast_path_route": "FAST_PATH",
+    "positive_fast_path_reason": "exemplar_memory_match",
+    "negative_exemplar_blocked_route": "SAFE_ABSTAIN",
+    "negative_exemplar_blocked_reason": "negative_exemplar_blocked",
+    "service_mismatch_route": "SAFE_ABSTAIN",
+    "service_mismatch_reason": "service_mismatch_blocked",
+    "embedding_model_mismatch_skipped": true
+  }
+}

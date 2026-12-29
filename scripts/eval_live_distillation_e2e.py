@@ -1147,7 +1147,7 @@ def _write_report(results: dict[str, Any], path: Path = REPORT_PATH) -> None:
     lines.append("")
     lines.append("```bash")
     lines.append("# Remote endpoint/key are supplied via local environment variables and never committed.")
-    lines.append("LLM_BASE_URL=... LLM_MODEL=deepseek-v4.1-flash LLM_API_KEY=... \\")
+    lines.append(f"LLM_BASE_URL=... LLM_MODEL={teacher['model']} LLM_API_KEY=... \\")
     lines.append("  PYTHONPATH=/tmp/opencode/pylibs:. python3 scripts/eval_live_distillation_e2e.py")
     lines.append("```")
     lines.append("")

@@ -4,6 +4,7 @@ import json
 import logging
 import threading
 import time
+import uuid
 from typing import Any
 
 import numpy as np
@@ -147,6 +148,24 @@ class AgentOrchestrator:
             if not tool_calls:
                 break
 
+            # Strict OpenAI-compatible endpoints require every tool result to carry
+            # the matching tool_call_id and every assistant tool call to have an id.
+            native_tool_calls = assistant_msg.get("tool_calls")
+            if not native_tool_calls:
+                native_tool_calls = []
+                assistant_msg["tool_calls"] = native_tool_calls
+            for tool_call in tool_calls:
+                if not tool_call.get("id"):
+                    tool_call["id"] = f"call_{uuid.uuid4().hex[:24]}"
+                if tool_call not in native_tool_calls:
+                    native_tool_calls.append(
+                        {
+                            "id": tool_call["id"],
+                            "type": "function",
+                            "function": tool_call.get("function", {}),
+                        }
+                    )
+
             for tool_call in tool_calls:
                 func_name = tool_call["function"]["name"]
                 args = normalize_tool_arguments(tool_call["function"].get("arguments", {}))
@@ -187,6 +206,7 @@ class AgentOrchestrator:
                 messages.append(
                     {
                         "role": "tool",
+                        "tool_call_id": tool_call["id"],
                         "name": func_name,
                         "content": json.dumps(tool_result, ensure_ascii=False),
                     }

@@ -1,0 +1,33 @@
+{
+  "model": "glm-5.3-flash",
+  "latency_s": 9.659,
+  "json_ok": true,
+  "parsed_keys": [
+    "confidence",
+    "root_cause",
+    "service"
+  ],
+  "normalized_usage": {
+    "prompt_tokens": 56,
+    "completion_tokens": 465,
+    "total_tokens": 521
+  },
+  "raw_usage": {
+    "completion_tokens": 465,
+    "prompt_tokens": 56,
+    "total_tokens": 521,
+    "completion_tokens_details": {
+      "reasoning_tokens": 326,
+      "text_tokens": 139
+    }
+  },
+  "reasoning_tokens": 326,
+  "text_tokens": 139,
+  "reasoning_content_len": 1542,
+  "message_keys": [
+    "content",
+    "provider_specific_fields",
+    "reasoning_content",
+    "role"
+  ]
+}

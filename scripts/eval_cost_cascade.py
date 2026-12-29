@@ -747,7 +747,14 @@ def _fmt_usd(value: float | None) -> str:
     return f"${value:.6f}"
 
 
+def _fmt_latency(value: float | None) -> str:
+    if value is None:
+        return "N/A"
+    return f"{value:.3f} s"
+
+
 def _write_report(results: dict[str, Any], path: Path = REPORT_PATH) -> None:
+    model_label = results.get("remote_model") or "deepseek-v4.1-flash"
     lines: list[str] = []
     lines.append("# Cost-Cascade Report — Phase 6 (`unseen_v3`, n=8)")
     lines.append("")
@@ -757,11 +764,12 @@ def _write_report(results: dict[str, Any], path: Path = REPORT_PATH) -> None:
     )
     lines.append("")
     lines.append(
-        "**Teacher model:** `deepseek-v4.1-flash` via an OpenAI-compatible remote endpoint configured "
+        f"**Teacher model:** `{model_label}` via an OpenAI-compatible remote endpoint configured "
         "through local environment variables (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`); the endpoint URL "
         "and key are not committed. Equivalent cost uses public DeepSeek off-peak reference rates "
-        "`$0.15` / `$0.60` per 1M input/output tokens. Actual corporate-endpoint spend is `$0.00`; "
-        "the dollar figures below are equivalent public-API cost for the measured real tokens."
+        "`$0.15` / `$0.60` per 1M input/output tokens for comparability across models. Actual "
+        "corporate-endpoint spend is `$0.00`; the dollar figures below are equivalent public-API cost "
+        "for the measured real tokens."
     )
     lines.append("")
     lines.append(
@@ -781,8 +789,8 @@ def _write_report(results: dict[str, Any], path: Path = REPORT_PATH) -> None:
     lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for key, label in (
         ("deterministic", "A: deterministic core (no LLM)"),
-        ("single_turn", "B: remote `deepseek-v4.1-flash` `single_turn`"),
-        ("react", "C: remote `deepseek-v4.1-flash` `react`"),
+        ("single_turn", f"B: remote `{model_label}` `single_turn`"),
+        ("react", f"C: remote `{model_label}` `react`"),
     ):
         mode = results["modes"].get(key, {})
         if mode.get("status") != "ok":
@@ -798,7 +806,7 @@ def _write_report(results: dict[str, Any], path: Path = REPORT_PATH) -> None:
             f"{_fmt_rate(s['l3_covered_hits'], s['l3_covered_total'])} | "
             f"{_fmt_rate(s['l3_uncovered_abstains'], s['l3_uncovered_total'])} | "
             f"{_fmt_rate(s['l3_overall_correct'], s['l3_total'])} | "
-            f"{s['mean_latency_s']:.3f} s | {s['prompt_tokens']} | {s['completion_tokens']} | "
+            f"{_fmt_latency(s['mean_latency_s'])} | {s['prompt_tokens']} | {s['completion_tokens']} | "
             f"{s['total_tokens']} | {_fmt_usd(s['mean_cost_usd'])} | {_fmt_usd(s['total_cost_usd'])} | "
             f"{s['llm_calls']} |"
         )
@@ -956,7 +964,7 @@ def _write_report(results: dict[str, Any], path: Path = REPORT_PATH) -> None:
     lines.append("")
     lines.append("```bash")
     lines.append("# Remote endpoint/key are supplied via local environment variables and never committed.")
-    lines.append("LLM_BASE_URL=... LLM_MODEL=deepseek-v4.1-flash LLM_API_KEY=... \\")
+    lines.append(f"LLM_BASE_URL=... LLM_MODEL={model_label} LLM_API_KEY=... \\")
     lines.append("  PYTHONPATH=/tmp/opencode/pylibs:. python3 scripts/eval_cost_cascade.py")
     lines.append("```")
     lines.append("")
