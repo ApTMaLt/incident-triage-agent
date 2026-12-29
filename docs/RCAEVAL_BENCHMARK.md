@@ -150,3 +150,15 @@ Adding the optional pure-stdlib `src/agent/trace_localizer.py` layer (exclusive 
 - **Verdict: KEEP.** On both `RE2-OB` and `RE2-TT`, adding optional distributed-trace self-time and call-graph discounting consistently beats metrics-only across **both** `rep=1` (dev) and strictly unseen `rep=2` (`+13.3 pp` to `+16.7 pp` Top-1 on TrainTicket!), while trace-less `RE2-SS` gracefully falls back to metrics-only (`29/30 = 96.7% T1 / 30/30 = 100.0% T3`).
 - **Schema notes verified on real `traces.parquet`:** identical 11-column schema (`time`, `traceID`, `spanID`, `serviceName`, `methodName`, `operationName`, `parentSpanID`, `startTimeMillis`, `startTime` µs, `duration` µs, `statusCode`); `statusCode` is `<NA>` on `RE2-TT`, so self-time is the primary universal signal.
 - **Reproduce:** `python -m scripts.eval_rcaeval --dataset RE2-TT --repetition 2 --with-traces --drop-traces-after --no-write-report` (raw `traces.parquet` stay in gitignored `data/external/rcaeval/`).
+
+## Out-of-Distribution Application-Bug Test (`RCAEval RE3`, `rep=1`, `n=27`, frozen code)
+
+Unlike `RE1`/`RE2` (resource/network fault injections), `RE3` injects **application code bugs (`f1`..`f5`)** and provides `logs.parquet` across all 3 systems. Running our **completely frozen, untouched** Wave 1 + Wave 2 localizer (no tuning, no new rules, no log parser changes) gives an honest out-of-distribution check:
+
+| Suite | `n` | `max z-score` (`T1 / T3`) | Metrics `log1p sum` (`T1 / T3`) | Metrics + Traces (`T1 / T3`) | `constant` (`T1`) |
+|---|---:|---:|---:|---:|---:|
+| **`RE3-OB`** (`f1`..`f5`) | `10` | `7/10 / 10/10` | **`9/10 (0.900) / 10/10 (1.000)`** | `7/10 (0.700) / 9/10 (0.900)` | `5/10 (0.500)` |
+| **`RE3-SS`** (no traces) | `9` | `4/9 / 8/9` | `3/9 (0.333) / 5/9 (0.556)` | — *(no traces)* | `3/9 (0.333)` |
+| **`RE3-TT`** (`f1`..`f4`) | `8` | `1/8 / 6/8` | `1/8 (0.125) / 6/8 (0.750)` | **`3/8 (0.375) / 7/8 (0.875)`** | `4/8 (0.500)` |
+
+- **Honest limitations:** `RE3` `rep=1` sample sizes are tiny (`n=8..10`, only 2 root services in `RE3-TT`, so `constant=4/8`). On `RE3-OB`, traces dropped `T1` from `9/10` to `7/10`, while on `RE3-TT` traces lifted `T1` from `1/8` to `3/8` and `T3` from `6/8` to `7/8`. On `RE3-SS` (`3/9 T1`) and `RE3-TT` (`3/8 T1`), code bugs manifest primarily as application exceptions inside `logs.parquet` (not yet integrated into the `RCAEval` adapter).

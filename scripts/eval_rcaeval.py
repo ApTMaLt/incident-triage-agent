@@ -607,7 +607,17 @@ def main() -> None:
     parser.add_argument(
         "--dataset",
         default=DATASET,
-        choices=("RE1-OB", "RE1-SS", "RE1-TT", "RE2-OB", "RE2-SS", "RE2-TT"),
+        choices=(
+            "RE1-OB",
+            "RE1-SS",
+            "RE1-TT",
+            "RE2-OB",
+            "RE2-SS",
+            "RE2-TT",
+            "RE3-OB",
+            "RE3-SS",
+            "RE3-TT",
+        ),
     )
     parser.add_argument("--repetition", type=int, default=REPETITION, choices=(1, 2, 3))
     parser.add_argument("--with-traces", action="store_true")
