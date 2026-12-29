@@ -111,6 +111,20 @@ Rebuilt `incident_factory` with finer `DEPENDENCY_LATENCY` buckets (`0.005..10.0
 
 - **Live `nginx_set_max_body_size` execution template check:** verified directly against `factory-nginx` (`BEFORE: 413` → `sed -i -E` exit `0` → `nginx -t` OK → `nginx -s reload` → **`AFTER: 200`** → rollback **`413`**).
 
+## 6b. Wave 6B — Three-Track Honest Live L4 & Generic Config-Drift Rollback (`deterministic_templates`)
+
+Added generic secret-safe `render_config_drift_remediations(probe_facts, env_context)` in `src/agent/execution_templates.py` (no hardcoded `lock_timeout`/`maxclients`; rejects `auth`/`pass`/`secret`/`token`/`acl`/`tls`/`ssl`/`hba` and `<redacted:*>`; `CommandRiskGuardrail` classifies all generated rollbacks as `NEEDS_APPROVAL`). Executed live against `incident_factory` via `scripts/eval_l4_sandbox.py --no-llm --track all --output-json data/incident_factory/l4_sandbox_wave6b_results.json` (preserving prior Phase 4 `l4_sandbox_results.json` untouched):
+
+| Track | Case | `config_drift_keys` | Proposed / Raw Exec / Skipped | `l4_agent_recovered_raw` (before `cleanup_fn`) |
+|---|---|---|---:|---|
+| Track A (`covered`) | `nginx_413_payload` | `[]` | `3 / 3 / 0` | **`True`** (`sed` drop-in → `nginx -t` → `nginx -s reload`, `413 → 200 → 413`) |
+| Track A (`covered`) | `pg_pool_exhaustion`, `redis_oom_maxmemory`, `pg_lock_contention` | `[]` | `0 / 0 / 0` *(LLM disabled via `--no-llm`; see Phase 4 LLM run where `pg_pool` + `redis_oom` recovered `2/4`)* | `False` |
+| Track B (`uncovered`) | `pg_readonly_db`, `redis_min_replicas`, `app_container_down` | `[]` | `0 / 0 / 0` (**`3/3` abstained**) | `False` |
+| Track C (`config_drift`) | `pg_config_lock_timeout` | `["lock_timeout"]` | `1 / 1 / 0` (`ALTER DATABASE shop RESET lock_timeout;`) | **`True`** |
+| Track C (`config_drift`) | `redis_config_maxclients` | `["maxclients"]` | `1 / 1 / 0` (`CONFIG SET maxclients 10000`) | **`True`** |
+
+- **Honest summary:** Track C config-drift rollback achieved **`2/2` live raw L4 recovery** strictly before `cleanup_fn`; `nginx_413_payload` now passes end-to-end in `eval_l4_sandbox.py` (`proposed=3, raw_exec=3, raw_rec=True`); Track B kept **`3/3` safe abstention** with zero hallucinated commands. (In `--no-llm` mode, `model="deterministic_templates"`, `tokens P/C/R = 0/0/0`.)
+
 ## 7. Reproducing
 
 ```bash

@@ -278,3 +278,95 @@ def render_commands(
             seen.add(result.command)
             commands.append(result.command)
     return commands
+
+
+_PG_PARAM_RE = re.compile(r"^[a-z][a-z0-9_]{1,62}$")
+_REDIS_PARAM_RE = re.compile(r"^[a-z][a-z0-9_-]{1,62}$")
+_SAFE_SCALAR_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_PG_SENSITIVE_PARAM_RE = re.compile(
+    r"(pass|secret|token|ssl|tls|hba|auth|listen_addresses|shared_preload|data_directory|log_directory|archive_command)",
+    re.IGNORECASE,
+)
+_REDIS_SENSITIVE_PARAM_RE = re.compile(
+    r"(pass|auth|secret|token|acl|tls|key-file|dir|dbfilename|replicaof|slaveof)",
+    re.IGNORECASE,
+)
+
+
+def render_config_drift_remediations(
+    probe_facts: Any,
+    env_context: dict[str, Any] | None = None,
+) -> list[str]:
+    """Render strictly validated, secret-safe rollback commands from detected ``config_drift``.
+
+    Expects ``probe_facts.facts`` (or dict) with ``drift_available=True`` and
+    ``config_drift={param: {"baseline": old, "current": new}}``. Never hardcodes
+    specific fault parameters and always drops ``DESTRUCTIVE_BLOCKED`` commands.
+    """
+    if probe_facts is None:
+        return []
+    service = str(getattr(probe_facts, "service", "") or "").strip().lower()
+    if not service and isinstance(probe_facts, dict):
+        service = str(probe_facts.get("service") or "").strip().lower()
+    if service in {"postgres", "pg", "psycopg"}:
+        service = "postgresql"
+
+    facts = _normalize_probe_facts(probe_facts)
+    if not facts or not bool(facts.get("drift_available")):
+        return []
+    drift = facts.get("config_drift")
+    if not isinstance(drift, dict) or not drift:
+        return []
+
+    ctx = (env_context or {}).get(service) if isinstance(env_context, dict) else None
+    if not isinstance(ctx, dict):
+        return []
+
+    container = str(ctx.get("container") or "").strip()
+    if not _CONTAINER_NAME_RE.fullmatch(container) or any(tok in container for tok in _FORBIDDEN_SLOT_SUBSTRINGS):
+        return []
+
+    commands: list[str] = []
+    if service == "postgresql":
+        pg_user = str(ctx.get("user") or "").strip()
+        pg_db = str(ctx.get("database") or "").strip()
+        if not (_IDENTIFIER_RE.fullmatch(pg_user) and _IDENTIFIER_RE.fullmatch(pg_db)):
+            return []
+        for raw_param, entry in sorted(drift.items()):
+            param = str(raw_param).strip()
+            if not _PG_PARAM_RE.fullmatch(param) or _PG_SENSITIVE_PARAM_RE.search(param):
+                continue
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("current") is None:
+                continue
+            cur_val = str(entry.get("current"))
+            base_val = "" if entry.get("baseline") is None else str(entry.get("baseline"))
+            if cur_val.startswith("<redacted") or base_val.startswith("<redacted"):
+                continue
+            if any(tok in param for tok in _FORBIDDEN_SLOT_SUBSTRINGS):
+                continue
+            cmd = f'docker exec {container} psql -U {pg_user} -d {pg_db} -c "ALTER DATABASE {pg_db} RESET {param};"'
+            risk = command_guardrail.classify_command(cmd)
+            if risk.risk_level != RiskLevel.DESTRUCTIVE_BLOCKED and cmd not in commands:
+                commands.append(cmd)
+    elif service == "redis":
+        for raw_param, entry in sorted(drift.items()):
+            param = str(raw_param).strip()
+            if not _REDIS_PARAM_RE.fullmatch(param) or _REDIS_SENSITIVE_PARAM_RE.search(param):
+                continue
+            if not isinstance(entry, dict):
+                continue
+            baseline_raw = entry.get("baseline")
+            if baseline_raw is None:
+                continue
+            baseline_val = str(baseline_raw).strip()
+            if baseline_val.startswith("<redacted") or not _SAFE_SCALAR_RE.fullmatch(baseline_val):
+                continue
+            if any(tok in baseline_val for tok in _FORBIDDEN_SLOT_SUBSTRINGS):
+                continue
+            cmd = f"docker exec {container} redis-cli CONFIG SET {param} {baseline_val}"
+            risk = command_guardrail.classify_command(cmd)
+            if risk.risk_level != RiskLevel.DESTRUCTIVE_BLOCKED and cmd not in commands:
+                commands.append(cmd)
+    return commands
