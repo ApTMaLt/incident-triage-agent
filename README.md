@@ -6,6 +6,11 @@
 
 ![AIOps Incident Triage Agent Demo](docs/aiops_triage_demo.gif)
 
+### Коротко (за 30 секунд)
+- **Зачем:** не платить за дорогую LLM на каждом повторяющемся алерте — известные сбои, `config drift`, каскады и подтверждённые прецеденты закрываются локально за **`<0.1 s` и `$0.00`**, а удалённая Teacher LLM вызывается только на новых классах инцидентов.
+- **Статус:** **`300` pytest-тестов (`40` файлов)**, **`42/42` строгих OpenSpec-спек**, `ruff` чистый, все бенчмарки воспроизводимы и содержат честные отрицательные результаты.
+- **С чего начать чтение:** [PROJECT_SUMMARY.md](docs/PROJECT_SUMMARY.md) (1-страничная сводка) · [ARCHITECTURE.md](docs/ARCHITECTURE.md) (схема модулей) · [RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) (`RE1–RE3`) · [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) (Docker chaos + L4) · [BACKLOG.md](docs/BACKLOG.md) (что закрыто / что дальше).
+
 ## Честные результаты (frozen benchmarks)
 
 | Бенчмарк / эксперимент | Результат | Где смотреть |
@@ -13,6 +18,7 @@
 | `unseen_v2` (frozen `9a393e6`, `n=6`) | **RED L1 `6/6` (100%)**, blast radius `5/5`, covered L3 `3/3`, uncovered abstention `3/3` | [docs/INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) |
 | `unseen_v3` (frozen `db86fd2`, `n=8`) | **RED L1 `7/8` (87.5%)**, config drift L2-cause **`4/4`**, cascade root **`1/1`**, covered runbook **`3/3`**, uncovered abstention **`5/5`**, **raw L4 `2/4`**, **Track B `3/3`** | [docs/INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md), [docs/COST_CASCADE_REPORT.md](docs/COST_CASCADE_REPORT.md) |
 | `unseen_v4` (frozen `e8f050b`, `n=6`) | **RED L1 `6/6` (100%)**, `manifested 6/6`, `rollback 6/6`, reversed zero-error cascade (`postgresql` slow, `0` errors), unclipped `redis p99=1229.2 ms`, writable Nginx drop-in (`413 → 200 → 413`), `reasoning_tokens`/`text_tokens` | [docs/INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) |
+| Live L4 Remediation (Wave 6B, Docker до `cleanup_fn`) | Track A `nginx_413_payload`: **`raw_rec=True`** (`413 → 200 → 413`); Track C (`render_config_drift_remediations`, без хардкода): **`2/2`** (`pg_config_lock_timeout`, `redis_config_maxclients`); Track B: **`3/3` отказ** (`--no-llm`, `tokens=0/0/0`) | [docs/INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md), `data/incident_factory/l4_sandbox_wave6b_results.json` |
 | `RCAEval RE1–RE3` (Waves 2, 4, 5) | Metrics `RE1+RE2` (`n=165`): **`127/165 (77.0%) T1 / 154/165 (93.3%) T3`** (было `1/25 = 4.0%`). **+ Traces (Wave 2):** `RE2-OB+TT` **`99/120 (82.5%) T1 / 110/120 (91.7%) T3`**. **+ Logs, fixed tokenizer + `poisson_wald` (Wave 5, `n=114`, 0 регрессий на всех 5 наборах):** **`80/114 (70.2%) T1 / 102/114 (89.5%) T3`** vs `75/114` (`T3=96`) Wave 2 (`RE2-OB rep=2`: **`28/30 = 93.3%`**, `RE2-TT rep=2`: **`23/30 = 76.7%`**, `RE3 rep=2+3`: **`29/54 = 53.7%`**). `--with-logs` оставлен **opt-in**; для чисто кодовых багов `--log-scoring legacy --log-mode novel` даёт **`42/54 (77.8%) T1 / 54/54 (100.0%) T3`** на `RE3 rep=2+3` (ценой просадки на `RE2`) | [docs/RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md), `data/incident_factory/rcaeval_wave5_holdout_summary.json` |
 | Auto-Calibration & `ExemplarMemory` (Wave 3 + A/B) | SQLite WAL-память (`<f4` BLOB, `embedding_model`/`dim` lock) + `signature_matcher`; свежий SO датасет (`950` постов, `917` чистых: `39 pos / 878 hard neg`): **`0` FP**, `fpr_upper_95 <= 0.0084` (`sim=0.80, margin=0.15`); живой Docker L4 oracle **`3/3` recovered** (`nginx_413`, `redis_oom`, `pg_pool`); единый A+B датасет **`n=986`** | `data/incident_factory/unified_calibration_report.json`, [docs/PRODUCTION_APPLICABILITY.md](docs/PRODUCTION_APPLICABILITY.md) |
 | Curated Canonical Symptoms (`n=20`, не независимый внешний бенчмарк) | covered Recall@1 **`8/8`**, `FAST_PATH` **`1/8`**, uncovered `SAFE_ABSTAIN` **`10/12`**, `FALSE_FAST` **`0/12`** | [docs/EXTERNAL_EVAL_REPORT.md](docs/EXTERNAL_EVAL_REPORT.md) |
@@ -135,7 +141,8 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `API_KEY` | Опциональный ключ `X-API-Key` для защищённых роутов (`/analyze`, `/incidents`, `/approvals`, `/topology`, `/runbooks`, `/drafts`, `/feedback`, `/webhooks/alertmanager`, `/alerts/queue`) | *(пусто)* |
 | `ALLOW_UNAUTHENTICATED` | Fail-closed переключатель: при `false` и пустом `API_KEY` защищённые роуты возвращают `503` | `true` |
 | `DEMO_MODE` | При `false` недоступный TCP-порт честно возвращает `UNKNOWN` без фейковых метрик | `false` |
-| `PROMETHEUS_URL` / `LOKI_URL` / `K8S_API_URL` | Опциональные read-only коннекторы (при пустом URL возвращают `not_configured`) | *(пусто)* |
+| `PROMETHEUS_URL` / `LOKI_URL` / `K8S_API_URL` | Опциональные read-only коннекторы (`query` + `query_range` / `query_window` с `sanitize_log()`; при пустом URL возвращают `not_configured`) | *(пусто)* |
+| `MULTIMODAL_LIVE_LOGS_ENABLED` | Опциональный сбор `service_log_anomalies` (`poisson_wald`) из Loki в `webhook_worker.py` (opt-in по итогам Wave 5) | `false` |
 | `ALERT_DEDUP_TTL_SECONDS` | TTL-окно дедупликации повторяющихся алертов Alertmanager (сек.) | `300` |
 | `STATE_DB_PATH` | Путь к SQLite БД для дедупликации, истории инцидентов и аудита HITL | `./data/state.db` |
 | `EVENT_LOGS_PATH` | Путь к CSV-журналу событий для Process Mining (DFG) | `./data/event_logs/historical_traces.csv` |
@@ -228,7 +235,7 @@ ruff check .
 pytest -v
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**282** проверки в **38** файлах), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
+GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**300** проверок в **40** файлах), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
 
 ---
 

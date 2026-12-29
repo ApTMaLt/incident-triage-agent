@@ -23,10 +23,10 @@
 
 ---
 
-## 3. Открытые пункты по оценке и песочнице
+## 3. Закрытые и оставшиеся пункты по оценке и песочнице
 
-- **Честный L4 (Track A):** привязать распознанные безопасные команды ранбуков к контейнерам `factory-*` через отдельный адаптер внутри `scripts/eval_l4_sandbox.py` (не трогая `CommandRiskGuardrail` и Track B).
-- **Stage 2 `retry_masked_degradation`:** устранить гонку `HTTP 500` при инъекции токсика в `scripts/run_factory_v2.py`.
+- **[DONE — Wave 6B] Честный L4 (Track A + Track C):** `nginx_413_payload` восстановлен через writable drop-in (`413 → 200 → 413`, `raw_rec=True`); добавлен обобщённый секрет-безопасный `render_config_drift_remediations()` (Track C **`2/2`**: `pg_config_lock_timeout`, `redis_config_maxclients`); Track B **`3/3` отказ**. См. [INCIDENT_FACTORY_REPORT.md](INCIDENT_FACTORY_REPORT.md).
+- **[DONE — Wave 1] Stage 2/4 `retry_masked_degradation`:** детерминированная манифестация `HTTP 200` + `shop_retries_total` закрыта и подтверждена на `unseen_v4` (`L1 6/6`).
 - **Curated canonical symptoms (не независимый внешний бенчмарк):** `docs/EXTERNAL_EVAL_REPORT.md` / `data/external_eval_cases.json` — канонические строки ошибок и однострочные пересказы постмортемов; настоящий внешний бенчмарк на сырой телеметрии — `docs/RCAEVAL_BENCHMARK.md` (`scripts/eval_rcaeval.py`).
 
 ---
@@ -63,7 +63,18 @@
    - `src/agent/trace_localizer.py` (stdlib) поднял `RE2-OB+TT` (`n=120`) с `86/120 (71.7%)` до **`99/120 (82.5%) T1 / 110/120 (91.7%) T3`** (на строго невидимом `rep=2`: `RE2-TT` `22/30 = 73.3%`, `RE2-OB` `28/30 = 93.3%`, fallback без трейсов `RE2-SS` `29/30 = 96.7%`).
 9. **[DONE — `wave3-shared-exemplar-store-and-real-calibration`] Wave 3: multi-worker SQLite WAL + реальный калибратор:**
    - `ExemplarMemory` поддерживает SQLite WAL (`.db`/`.sqlite`, `<f4` `float32` BLOB, `BEGIN IMMEDIATE`, `version` sync между воркерами, замок `embedding_model` + `embedding_dim`) и идемпотентный `migrate_json_to_sqlite()`.
-   - Добавлен model-agnostic `scripts/calibrate_real_incidents.py` (санитизация, строгий `time`/`group` split, Clopper-Pearson 95% upper FPR, честный статус `awaiting_real_incidents` без синтетики). Без ограничений на `reasoning_tokens`.
+   - Добавлен model-agnostic `scripts/calibrate_real_incidents.py` (санитизация, строгий `time`/`group` split, Clopper-Pearson 95% upper FPR). Позже выполнен Option A (`917` чистых SO-постов, `0` FP, `fpr_upper_95 <= 0.0084`) и Option B (Docker L4 oracle `3/3`, объединённый `n=986`).
+10. **[DONE — `ceac698`, `50971e3`] Waves 4 & 5: мультимодальные логи (`RE3`) и калибровка `poisson_wald`:**
+   - Добавлен pure-stdlib `src/agent/log_localizer.py` (`error_rate_series` + `novel_template_series`). На `RE3 rep=2+3` Wave 4 дал `39/54 (72.2%)` vs `25/54`, но `RE2-OB rep=1` просел `28/30 → 18/30`.
+   - Wave 5 исправил 2 общих бага (`_HEX_RE`/числа `USD247.82` в `normalize_log_template()` + взрыв `1e-6` → two-sample `poisson_wald`), добившись **0 регрессий на всех 5 наборах**: **`80/114 (70.2%) T1 / 102/114 (89.5%) T3`** (`RE2-OB`: `28/30`, `RE2-TT`: `23/30`, `RE3`: `29/54`; `--with-logs` оставлен opt-in; для кодовых багов `legacy+novel` даёт `42/54 T1 / 54/54 T3`).
+11. **[DONE — `4e02fa2`, `931e2e6`] Waves 6 & 6B: live range/log коннекторы и Track C L4 config-drift rollback:**
+   - Pure-stdlib `summarize_log_entries()`, `PrometheusClient.query_range()`, `LokiClient.query_window()` (`sanitize_log()`), `MULTIMODAL_LIVE_LOGS_ENABLED=false` и `collect_live_multimodal_telemetry()` подключены в `webhook_worker.py`.
+   - Добавлен секрет-безопасный `render_config_drift_remediations()`; живой Docker L4 (`eval_l4_sandbox.py --no-llm`): Track A `nginx_413` **`True`**, Track C **`2/2`**, Track B **`3/3` отказ**.
+
+### Открытые идеи (если продолжать дальше)
+- Живой **Jaeger / Tempo** read-only коннектор для наполнения `service_trace_anomalies` и `trace_graph` в продакшне (сейчас трейсы подключаются через `eval_rcaeval.py` или переданный `telemetry` dict).
+- Полный LLM-прогон 3-трекового `eval_l4_sandbox.py` (Track A+B+C вместе) на корпоративной `deepseek-v4.1-flash`.
+- Проверка `core20` + 5 EN/RU OOD-кейсов после внедрения `SAFE_ABSTAIN` (экономия лишних tool calls).
 
 ---
 
