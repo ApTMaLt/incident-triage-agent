@@ -161,4 +161,53 @@ Unlike `RE1`/`RE2` (resource/network fault injections), `RE3` injects **applicat
 | **`RE3-SS`** (no traces) | `9` | `4/9 / 8/9` | `3/9 (0.333) / 5/9 (0.556)` | — *(no traces)* | `3/9 (0.333)` |
 | **`RE3-TT`** (`f1`..`f4`) | `8` | `1/8 / 6/8` | `1/8 (0.125) / 6/8 (0.750)` | **`3/8 (0.375) / 7/8 (0.875)`** | `4/8 (0.500)` |
 
-- **Honest limitations:** `RE3` `rep=1` sample sizes are tiny (`n=8..10`, only 2 root services in `RE3-TT`, so `constant=4/8`). On `RE3-OB`, traces dropped `T1` from `9/10` to `7/10`, while on `RE3-TT` traces lifted `T1` from `1/8` to `3/8` and `T3` from `6/8` to `7/8`. On `RE3-SS` (`3/9 T1`) and `RE3-TT` (`3/8 T1`), code bugs manifest primarily as application exceptions inside `logs.parquet` (not yet integrated into the `RCAEval` adapter).
+- **Honest limitations:** `RE3` `rep=1` sample sizes are tiny (`n=8..10`, only 2 root services in `RE3-TT`, so `constant=4/8`). On `RE3-OB`, traces dropped `T1` from `9/10` to `7/10`, while on `RE3-TT` traces lifted `T1` from `1/8` to `3/8` and `T3` from `6/8` to `7/8`. On `RE3-SS` (`3/9 T1`) and `RE3-TT` (`3/8 T1`), code bugs manifest primarily as application exceptions inside `logs.parquet` (evaluated below in Wave 4).
+
+---
+
+## Wave 4: Optional 3rd Modality — Structured Log Anomalies (`logs.parquet`)
+
+Implemented pure-stdlib `src/agent/log_localizer.py` (`error_rate_series` + `novel_template_series`, `3σ` `sum(log1p(z))`, cycle-safe `caller_discount=0.5` via `trace_graph`) wired optionally into `localize_from_telemetry(service_log_anomalies=...)` with zero behavioral change when absent/empty. `scripts/eval_rcaeval.py` supports `--with-logs` / `--log-mode {both,error,novel}` / `--drop-logs-after` and never reads `RE3-SS/root_cause.txt`.
+
+### 1. Dev Ablation — `RE3 rep=1` (`n=27`, code frozen before `rep >= 2`)
+
+| Suite | `n` | `metrics` | `metrics+traces` | `metrics+logs (error)` | `metrics+logs (novel)` | `metrics+logs (both)` | `metrics+traces+logs (error)` | `metrics+traces+logs (novel)` | `metrics+traces+logs (both)` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`RE3-OB`** | 10 | `9/10` (`10/10` T3) | `7/10` (`9/10` T3) | `7/10` (`9/10` T3) | `9/10` (`10/10` T3) | `8/10` (`9/10` T3) | `5/10` (`9/10` T3) | `8/10` (`10/10` T3) | `8/10` (`10/10` T3) |
+| **`RE3-SS`** *(no traces)* | 9 | `3/9` (`5/9` T3) | — | `3/9` (`5/9` T3) | `3/9` (`4/9` T3) | `3/9` (`4/9` T3) | — | — | — |
+| **`RE3-TT`** | 8 | `1/8` (`6/8` T3) | `3/8` (`7/8` T3) | `2/8` (`6/8` T3) | `3/8` (`7/8` T3) | `3/8` (`6/8` T3) | `6/8` (`7/8` T3) | **`8/8 (1.000)`** (`8/8` T3) | `7/8` (`8/8` T3) |
+| **Pooled `rep=1`** | **27** | `13/27 (0.481)` | `13/27 (0.481)` | `12/27 (0.444)` | `15/27 (0.556)` | `14/27 (0.519)` | `14/27 (0.519)` | **`19/27 (0.704)`** | `18/27 (0.667)` |
+
+*Note on `RE3 rep=1`:* `error_rate_series` dropped `RE3-OB` due to `frontend` proxy error amplification (`7/10 → 5/10` with traces), whereas `novel_template_series` lifted `RE3-TT` to `8/8 (100%)`. Code was frozen **untouched** (keeping both `both` and `novel` modes available via `--log-mode`) before evaluating `rep >= 2`.
+
+### 2. Frozen Unseen Evaluation — `RE3 rep=2+3` (`n=54`, zero tuning)
+
+| Suite | `n` | `metrics` | `metrics+traces` | `metrics+logs (novel)` | `metrics+traces+logs (novel)` | `metrics+traces+logs (both)` | `max z-score` | `constant` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`RE3-OB` rep=2+3** | 20 | `15/20 (0.750)` `[0.531, 0.888]` | `14/20 (0.700)` `[0.481, 0.855]` | `15/20 (0.750)` *(T3 20/20)* | `16/20 (0.800)` `[0.584, 0.919]` *(T3 20/20)* | **`18/20 (0.900)`** `[0.699, 0.972]` *(T3 19/20)* | `15/20 (0.750)` | `10/20 (0.500)` |
+| **`RE3-SS` rep=2+3** *(no traces)* | 18 | `6/18 (0.333)` `[0.163, 0.563]` | — | `6/18 (0.333)` *(T3 10/18)* | — | **`7/18 (0.389)`** *(logs-only `both`, rep2 `4/9`, rep3 `3/9`)* | `8/18 (0.444)` | `6/18 (0.333)` |
+| **`RE3-TT` rep=2+3** | 16 | `1/16 (0.062)` `[0.011, 0.283]` | `5/16 (0.312)` `[0.142, 0.556]` | `6/16 (0.375)` *(T3 12/16)* | **`16/16 (1.000)`** `[0.806, 1.000]` *(T3 16/16)* | **`14/16 (0.875)`** `[0.640, 0.965]` *(T3 16/16)* | `1/16 (0.062)` | `8/16 (0.500)` |
+| **Pooled unseen `rep=2+3`** | **54** | **`22/54 (0.407)`** `[0.287, 0.540]` *(T3 40/54)* | **`25/54 (0.463)`** `[0.337, 0.594]` *(T3 40/54)* | **`27/54 (0.500)`** `[0.371, 0.629]` *(T3 42/54)* | **`38/54 (0.704)`** `[0.572, 0.809]` *(T3 46/54)* | **`39/54 (0.722)`** `[0.591, 0.824]` *(T3 45/54)* | `24/54 (0.444)` | `24/54 (0.444)` |
+
+*Key discipline lesson:* On dev `rep=1`, `error_rate_series` looked harmful; on **unseen `rep=2+3`**, keeping both signals (`both`) actually scored **`39/54 (72.2%)`** vs `38/54 (70.4%)` for `novel`-only (and across all 3 reps pooled `n=81`, both tie at **`57/81 = 70.4%`**). Non-overlapping Wilson 95% CIs vs `metrics` (`[0.287, 0.540]` vs `[0.591, 0.824]`) confirm a real out-of-distribution jump on code bugs.
+
+### 3. Resource-Fault Regression Check — `RE2-OB rep=1` (`n=30`)
+
+| Configuration | Top-1 | Wilson 95% CI | Top-3 | Wilson 95% CI |
+|---|---:|---:|---:|---:|
+| `metrics+traces` *(Wave 2 baseline)* | **`28/30 (0.933)`** | `[0.787, 0.982]` | **`30/30 (1.000)`** | `[0.886, 1.000]` |
+| `metrics+traces+logs (both)` | `18/30 (0.600)` | `[0.423, 0.754]` | `29/30 (0.967)` | `[0.833, 0.994]` |
+| `metrics+traces+logs (novel)` | `19/30 (0.633)` | `[0.455, 0.781]` | `29/30 (0.967)` | `[0.833, 0.994]` |
+| `metrics+logs (novel)` *(no traces)* | `17/30 (0.567)` | `[0.392, 0.726]` | `30/30 (1.000)` | `[0.886, 1.000]` |
+
+Breakdown of `RE2-OB` regressions (`metrics+traces` `28/30` → `metrics+traces+logs (both)` `18/30`):
+- Affected **every** resource/network fault type: `cpu 5→3`, `delay 4→3`, `disk 5→3`, `loss 4→2`, `mem 5→4`, `socket 5→3`.
+- All 10 flipped predictions went to **two noisy services**: `paymentservice` (`8/10`, a leaf service untouched by `trace_graph` caller discounting) and `frontend` (`2/10`). Unbounded `log1p(z)` from near-zero-variance background logs overwhelmed clean metric+trace anomalies.
+
+### 4. Honest Verdict: **KEEP OPT-IN (`--with-logs`), NOT ON BY DEFAULT**
+
+- **Where logs shine:** Application **code bugs** (`RE3 rep=2+3` unseen: **`25/54 = 46.3%` → `39/54 = 72.2%`**, `RE3-TT` **`1/16 → 14/16` (`16/16` novel)**, `RE3-OB` **`14/20 → 18/20`**).
+- **Where equal-weight additive logs hurt:** **Infrastructure/resource faults** (`RE2-OB rep=1`: **`28/30 = 93.3%` → `18/30 = 60.0%`**, `−33.3 pp`).
+- **Decision:** Keep `src/agent/log_localizer.py` and `--with-logs` **opt-in**. Callers with `service_log_anomalies` absent/empty get 100% unchanged Wave 2 (`metrics+traces`) behavior (`93.3%` on `RE2-OB`, `82.5%` pooled `RE2-OB+TT`).
+- **Clean next hypothesis (future Wave 5):** Confidence-gated / tie-breaker log fusion (only engage log scores when metric+trace confidence margin is low, or cap/normalize per-modality z-scores) and verify simultaneously on **both** `RE2-OB` and `RE3 rep=2+3`!
+

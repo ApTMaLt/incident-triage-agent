@@ -4,6 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+from src.agent.log_localizer import combine_multimodal_scores, compute_log_zscores
 from src.agent.trace_localizer import combine_metric_and_trace_scores, compute_trace_zscores
 from src.core.config import settings
 from src.mining.process_miner import process_miner
@@ -201,10 +202,25 @@ def localize_from_telemetry(
     elif isinstance(metric_series, dict) and metric_series:
         z_ranked = compute_metric_zscores(metric_series)
 
-    # Optional distributed-trace self-time & call-graph causal layer (graceful metric-only fallback).
+    # Optional distributed-trace self-time & log anomaly layers (graceful fallback when omitted).
     trace_anomalies = telemetry.get("service_trace_anomalies")
     trace_graph = telemetry.get("trace_graph")
+    log_anomalies = telemetry.get("service_log_anomalies")
     trace_ranked = compute_trace_zscores(trace_anomalies) if isinstance(trace_anomalies, dict) and trace_anomalies else []
+    log_ranked = compute_log_zscores(log_anomalies) if isinstance(log_anomalies, dict) and log_anomalies else []
+    if log_ranked:
+        combined = combine_multimodal_scores(z_ranked, trace_ranked, log_ranked, trace_graph)
+        if combined:
+            top_svc, _top_score, _top_label = combined[0]
+            top3 = tuple(svc for svc, _, _ in combined[:3])
+            summary = ", ".join(f"{s}:{m}={z:.2f}" for s, z, m in combined[:3])
+            modalities = [m for m, flag in (("metric", bool(z_ranked)), ("trace", bool(trace_ranked)), ("log", True)) if flag]
+            return TelemetryLocalization(
+                root_service=top_svc,
+                reason=f"multimodal_{'_'.join(modalities)}_anomaly",
+                evidence=f"multimodal_top3=[{summary}]{blast_suffix}",
+                top_candidates=top3,
+            )
     if trace_ranked:
         combined = combine_metric_and_trace_scores(z_ranked, trace_ranked, trace_graph)
         if combined:

@@ -19,6 +19,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from src.agent.log_localizer import is_error_log_line, normalize_log_template
 from src.agent.telemetry_localizer import localize_from_telemetry
 
 HF_BASE = "https://huggingface.co/datasets/phamquiluan/RCAEval/resolve/main"
@@ -97,14 +98,125 @@ def _ensure_index() -> Path:
     return INDEX_PATH
 
 
-def _ensure_case(case_id: str, *, with_traces: bool = False, has_traces: bool = False) -> Path:
+def _ensure_case(
+    case_id: str,
+    *,
+    with_traces: bool = False,
+    has_traces: bool = False,
+    with_logs: bool = False,
+    has_logs: bool = False,
+) -> Path:
     case_dir = CASES_DIR / case_id
     _download(f"{HF_BASE}/{case_id}/metrics.parquet", case_dir / "metrics.parquet")
     _download(f"{HF_BASE}/{case_id}/inject_time.txt", case_dir / "inject_time.txt")
     cache_path = DATA_DIR / "cache" / f"{case_id}_traces.json"
     if with_traces and has_traces and not cache_path.exists():
         _download(f"{HF_BASE}/{case_id}/traces.parquet", case_dir / "traces.parquet")
+    log_cache_path = DATA_DIR / "cache" / f"{case_id}_logs.json"
+    if with_logs and has_logs and not log_cache_path.exists():
+        _download(f"{HF_BASE}/{case_id}/logs.parquet", case_dir / "logs.parquet")
     return case_dir
+
+
+def logs_to_summary(
+    logs_df: Any,
+    inject_time: int,
+) -> dict[str, dict[str, dict[str, list[int]]]]:
+    """Extract per-service 1-second ``error_rate_series`` and ``novel_template_series``.
+
+    Matches the verified RCAEval RE2/RE3 3-column schema: ``timestamp`` (epoch seconds),
+    ``container_name``, ``message``. Never reads ``root_cause.txt``.
+    """
+    required = {"timestamp", "container_name", "message"}
+    if logs_df is None or logs_df.empty or not required.issubset(set(logs_df.columns)):
+        return {}
+
+    non_svc = {name.lower() for name in NON_SERVICE_ENTITIES} | {"", "nan", "none", "<na>"}
+    work = logs_df[["timestamp", "container_name", "message"]].copy()
+    work["timestamp"] = work["timestamp"].astype("float64")
+    work = work.dropna(subset=["timestamp", "container_name", "message"])
+    if work.empty:
+        return {}
+    work["sec"] = work["timestamp"].astype("int64")
+    work["svc"] = work["container_name"].astype(str).str.strip().str.lower()
+    work = work[~work["svc"].isin(non_svc)]
+    if work.empty:
+        return {}
+
+    before_df = work[work["sec"] < inject_time]
+    during_df = work[work["sec"] >= inject_time]
+    if before_df.empty or during_df.empty:
+        return {}
+
+    min_before = int(before_df["sec"].min())
+    max_during = int(during_df["sec"].max())
+    # Guard against malformed wide epoch ranges while keeping normal ~15-30 min cases dense.
+    if (inject_time - min_before) <= 86_400 and (max_during - inject_time + 1) <= 86_400:
+        n_before = inject_time - min_before
+        n_during = max_during - inject_time + 1
+        dense = True
+    else:
+        before_secs = sorted(before_df["sec"].unique().tolist())
+        during_secs = sorted(during_df["sec"].unique().tolist())
+        before_idx = {s: i for i, s in enumerate(before_secs)}
+        during_idx = {s: i for i, s in enumerate(during_secs)}
+        n_before = len(before_secs)
+        n_during = len(during_secs)
+        dense = False
+
+    def _slot_before(sec: int) -> int:
+        return (sec - min_before) if dense else before_idx[sec]
+
+    def _slot_during(sec: int) -> int:
+        return (sec - inject_time) if dense else during_idx[sec]
+
+    before_templates: dict[str, set[str]] = {}
+    err_before: dict[str, list[int]] = {}
+    err_during: dict[str, list[int]] = {}
+    novel_during: dict[str, list[int]] = {}
+
+    for svc, sec, msg in before_df[["svc", "sec", "message"]].itertuples(index=False, name=None):
+        svc_s = str(svc)
+        msg_s = str(msg)
+        tpl = normalize_log_template(msg_s)
+        if tpl:
+            before_templates.setdefault(svc_s, set()).add(tpl)
+        if is_error_log_line(msg_s):
+            bucket = err_before.setdefault(svc_s, [0] * n_before)
+            bucket[_slot_before(int(sec))] += 1
+
+    for svc, sec, msg in during_df[["svc", "sec", "message"]].itertuples(index=False, name=None):
+        svc_s = str(svc)
+        msg_s = str(msg)
+        idx = _slot_during(int(sec))
+        if is_error_log_line(msg_s):
+            bucket = err_during.setdefault(svc_s, [0] * n_during)
+            bucket[idx] += 1
+        tpl = normalize_log_template(msg_s)
+        seen = before_templates.get(svc_s)
+        if tpl and seen and tpl not in seen:
+            nbucket = novel_during.setdefault(svc_s, [0] * n_during)
+            nbucket[idx] += 1
+
+    zero_before = [0] * n_before
+    zero_during = [0] * n_during
+    anomalies: dict[str, dict[str, dict[str, list[int]]]] = {}
+    all_svcs = sorted(set(err_before) | set(err_during) | set(novel_during))
+    for svc_s in all_svcs:
+        entry: dict[str, dict[str, list[int]]] = {}
+        if svc_s in err_before or svc_s in err_during:
+            entry["error_rate_series"] = {
+                "before": err_before.get(svc_s, zero_before),
+                "during": err_during.get(svc_s, zero_during),
+            }
+        if svc_s in novel_during:
+            entry["novel_template_series"] = {
+                "before": zero_before,
+                "during": novel_during[svc_s],
+            }
+        if entry:
+            anomalies[svc_s] = entry
+    return anomalies
 
 
 def traces_to_summary(
@@ -338,6 +450,7 @@ def _load_slice(
     *,
     repetition: int = REPETITION,
     with_traces: bool = False,
+    with_logs: bool = False,
 ) -> list[dict[str, Any]]:
     pd = _require_pandas()
     index = pd.read_parquet(_ensure_index())
@@ -347,7 +460,14 @@ def _load_slice(
     for _, row in selected.iterrows():
         case_id = str(row["case"])
         has_traces = bool(row.get("has_traces", False))
-        case_dir = _ensure_case(case_id, with_traces=with_traces, has_traces=has_traces)
+        has_logs = bool(row.get("has_logs", False))
+        case_dir = _ensure_case(
+            case_id,
+            with_traces=with_traces,
+            has_traces=has_traces,
+            with_logs=with_logs,
+            has_logs=has_logs,
+        )
         cases.append(
             {
                 "case": case_id,
@@ -355,11 +475,48 @@ def _load_slice(
                 "root_cause_service": str(row["root_cause_service"]),
                 "metrics_path": case_dir / "metrics.parquet",
                 "traces_path": case_dir / "traces.parquet",
+                "logs_path": case_dir / "logs.parquet",
                 "has_traces": has_traces,
+                "has_logs": has_logs,
                 "inject_time": int((case_dir / "inject_time.txt").read_text(encoding="utf-8").strip()),
             }
         )
     return cases
+
+
+def _load_or_build_log_summary(
+    case: dict[str, Any],
+    *,
+    pd: Any,
+    drop_logs_after: bool = False,
+    log_mode: str = "both",
+) -> dict[str, dict[str, dict[str, list[int]]]]:
+    if not case.get("has_logs"):
+        return {}
+    cache_path = DATA_DIR / "cache" / f"{case['case']}_logs.json"
+    if cache_path.exists():
+        anomalies = json.loads(cache_path.read_text(encoding="utf-8"))
+    else:
+        logs_path: Path = case["logs_path"]
+        if not logs_path.exists():
+            return {}
+        ldf = pd.read_parquet(logs_path)
+        anomalies = logs_to_summary(ldf, case["inject_time"])
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(
+            json.dumps(anomalies, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        if drop_logs_after:
+            logs_path.unlink(missing_ok=True)
+    if log_mode == "both":
+        return anomalies
+    keep_key = "error_rate_series" if log_mode == "error" else "novel_template_series"
+    filtered: dict[str, dict[str, dict[str, list[int]]]] = {}
+    for svc, series_map in anomalies.items():
+        if isinstance(series_map, dict) and keep_key in series_map:
+            filtered[svc] = {keep_key: series_map[keep_key]}
+    return filtered
 
 
 def _load_or_build_trace_summary(
@@ -395,9 +552,12 @@ def _evaluate(
     repetition: int = REPETITION,
     with_traces: bool = False,
     drop_traces_after: bool = False,
+    with_logs: bool = False,
+    drop_logs_after: bool = False,
+    log_mode: str = "both",
 ) -> tuple[list[dict[str, Any]], list[str]]:
     pd = _require_pandas()
-    cases = _load_slice(dataset, repetition=repetition, with_traces=with_traces)
+    cases = _load_slice(dataset, repetition=repetition, with_traces=with_traces, with_logs=with_logs)
     if not cases:
         raise RuntimeError(f"No RCAEval cases found for {dataset} repetition={repetition}")
 
@@ -420,6 +580,15 @@ def _evaluate(
             if trace_anomalies:
                 telemetry["service_trace_anomalies"] = trace_anomalies
                 telemetry["trace_graph"] = trace_graph
+        if with_logs:
+            log_anomalies = _load_or_build_log_summary(
+                case,
+                pd=pd,
+                drop_logs_after=drop_logs_after,
+                log_mode=log_mode,
+            )
+            if log_anomalies:
+                telemetry["service_log_anomalies"] = log_anomalies
         localization = localize_from_telemetry(telemetry)
         z_rank = _rank_zscore(df, inject_time)
         rel_rank = _rank_relative_spike(df, inject_time)
@@ -622,6 +791,9 @@ def main() -> None:
     parser.add_argument("--repetition", type=int, default=REPETITION, choices=(1, 2, 3))
     parser.add_argument("--with-traces", action="store_true")
     parser.add_argument("--drop-traces-after", action="store_true")
+    parser.add_argument("--with-logs", action="store_true")
+    parser.add_argument("--drop-logs-after", action="store_true")
+    parser.add_argument("--log-mode", default="both", choices=("both", "error", "novel"))
     parser.add_argument("--no-write-report", action="store_true")
     args = parser.parse_args()
     rows, constant_top3 = _evaluate(
@@ -629,24 +801,38 @@ def main() -> None:
         repetition=args.repetition,
         with_traces=args.with_traces,
         drop_traces_after=args.drop_traces_after,
+        with_logs=args.with_logs,
+        drop_logs_after=args.drop_logs_after,
+        log_mode=args.log_mode,
     )
     suffix_parts = [args.dataset.lower()]
     if args.repetition != 1:
         suffix_parts.append(f"rep{args.repetition}")
     if args.with_traces:
         suffix_parts.append("traces")
+    if args.with_logs:
+        suffix_parts.append("logs" if args.log_mode == "both" else f"logs_{args.log_mode}")
     out_json = (
         RESULTS_PATH
-        if args.dataset == "RE1-OB" and args.repetition == 1 and not args.with_traces
+        if args.dataset == "RE1-OB" and args.repetition == 1 and not args.with_traces and not args.with_logs
         else RESULTS_PATH.with_name(f"rcaeval_{'_'.join(suffix_parts)}_results.json")
     )
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    if args.dataset == "RE1-OB" and args.repetition == 1 and not args.with_traces and not args.no_write_report:
+    if (
+        args.dataset == "RE1-OB"
+        and args.repetition == 1
+        and not args.with_traces
+        and not args.with_logs
+        and not args.no_write_report
+    ):
         _write_report(rows, constant_top3)
 
     total = len(rows)
-    tag = f"{args.dataset} rep={args.repetition} traces={args.with_traces}"
+    tag = (
+        f"{args.dataset} rep={args.repetition} traces={args.with_traces}"
+        f" logs={args.with_logs}({args.log_mode})"
+    )
     print(f"RCAEval {tag} slice: n={total}")
     for label, key in (
         ("localizer Top-1", "localizer_top1_hit"),

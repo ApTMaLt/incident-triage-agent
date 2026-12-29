@@ -1,0 +1,298 @@
+[
+  {
+    "case": "re3ob_cartservice_f1_2",
+    "fault": "f1",
+    "root_cause_service": "cartservice",
+    "localizer_prediction": "frontend",
+    "localizer_top3": [
+      "frontend",
+      "paymentservice",
+      "checkoutservice"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": false,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "frontend",
+      "cartservice",
+      "emailservice"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "frontend",
+      "cartservice",
+      "paymentservice"
+    ]
+  },
+  {
+    "case": "re3ob_currencyservice_f1_2",
+    "fault": "f1",
+    "root_cause_service": "currencyservice",
+    "localizer_prediction": "frontend",
+    "localizer_top3": [
+      "frontend",
+      "currencyservice",
+      "checkoutservice"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "frontend",
+      "currencyservice",
+      "checkoutservice"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "frontend",
+      "checkoutservice",
+      "currencyservice"
+    ]
+  },
+  {
+    "case": "re3ob_emailservice_f1_2",
+    "fault": "f1",
+    "root_cause_service": "emailservice",
+    "localizer_prediction": "emailservice",
+    "localizer_top3": [
+      "emailservice",
+      "checkoutservice",
+      "paymentservice"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "emailservice",
+      "frontend",
+      "adservice"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "emailservice",
+      "frontend",
+      "adservice"
+    ]
+  },
+  {
+    "case": "re3ob_emailservice_f2_2",
+    "fault": "f2",
+    "root_cause_service": "emailservice",
+    "localizer_prediction": "emailservice",
+    "localizer_top3": [
+      "emailservice",
+      "checkoutservice",
+      "paymentservice"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "emailservice",
+      "checkoutservice",
+      "productcatalogservice"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "emailservice",
+      "frontend",
+      "checkoutservice"
+    ]
+  },
+  {
+    "case": "re3ob_adservice_f3_2",
+    "fault": "f3",
+    "root_cause_service": "adservice",
+    "localizer_prediction": "adservice",
+    "localizer_top3": [
+      "adservice",
+      "frontend"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "adservice",
+      "frontend",
+      "paymentservice"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "adservice",
+      "frontend",
+      "paymentservice"
+    ]
+  },
+  {
+    "case": "re3ob_emailservice_f3_2",
+    "fault": "f3",
+    "root_cause_service": "emailservice",
+    "localizer_prediction": "emailservice",
+    "localizer_top3": [
+      "emailservice",
+      "checkoutservice"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "emailservice",
+      "frontend",
+      "checkoutservice"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "frontend",
+      "emailservice",
+      "paymentservice"
+    ]
+  },
+  {
+    "case": "re3ob_adservice_f4_2",
+    "fault": "f4",
+    "root_cause_service": "adservice",
+    "localizer_prediction": "adservice",
+    "localizer_top3": [
+      "adservice",
+      "frontend",
+      "recommendationservice"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "adservice",
+      "checkoutservice",
+      "frontend"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "adservice",
+      "paymentservice",
+      "emailservice"
+    ]
+  },
+  {
+    "case": "re3ob_emailservice_f4_2",
+    "fault": "f4",
+    "root_cause_service": "emailservice",
+    "localizer_prediction": "checkoutservice",
+    "localizer_top3": [
+      "checkoutservice",
+      "paymentservice",
+      "frontend"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": false,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "frontend",
+      "emailservice",
+      "paymentservice"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "frontend",
+      "emailservice",
+      "checkoutservice"
+    ]
+  },
+  {
+    "case": "re3ob_adservice_f5_2",
+    "fault": "f5",
+    "root_cause_service": "adservice",
+    "localizer_prediction": "adservice",
+    "localizer_top3": [
+      "adservice",
+      "frontend"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "adservice",
+      "frontend",
+      "recommendationservice"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "adservice",
+      "paymentservice",
+      "emailservice"
+    ]
+  },
+  {
+    "case": "re3ob_emailservice_f5_2",
+    "fault": "f5",
+    "root_cause_service": "emailservice",
+    "localizer_prediction": "emailservice",
+    "localizer_top3": [
+      "emailservice",
+      "checkoutservice"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "emailservice",
+      "checkoutservice",
+      "paymentservice"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "emailservice",
+      "frontend",
+      "checkoutservice"
+    ]
+  }
+]

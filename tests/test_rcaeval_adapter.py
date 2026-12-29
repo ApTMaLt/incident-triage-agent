@@ -73,3 +73,30 @@ def test_traces_to_summary_extracts_self_time_and_call_graph() -> None:
     assert anomalies["gateway"]["self_time_series"]["during"] == [100.0]
     assert anomalies["backend"]["self_time_series"]["during"] == [1400.0]
     assert anomalies["backend"]["error_series"]["during"] == [1.0]
+
+
+def test_logs_to_summary_extracts_error_and_novel_template_series() -> None:
+    pd = pytest.importorskip("pandas")
+    from scripts.eval_rcaeval import logs_to_summary
+
+    df = pd.DataFrame(
+        [
+            {"timestamp": 100, "container_name": "cart", "message": "handled order 12345 from 10.0.0.1"},
+            {"timestamp": 101, "container_name": "cart", "message": "handled order 99999 from 10.0.0.2"},
+            {"timestamp": 102, "container_name": "frontend", "message": "served homepage 100"},
+            {"timestamp": 103, "container_name": "frontend-external", "message": "error ignored pseudo entity"},
+            {"timestamp": 105, "container_name": "cart", "message": "handled order 77777 from 10.0.0.3"},
+            {"timestamp": 106, "container_name": "cart", "message": "unexpected state for key 42"},
+            {"timestamp": 106, "container_name": "frontend", "message": "upstream timeout calling cart"},
+            {"timestamp": 107, "container_name": "cart", "message": "unexpected state for key 99"},
+            {"timestamp": 107, "container_name": "frontend", "message": "error: gateway failed"},
+        ]
+    )
+    summary = logs_to_summary(df, inject_time=105)
+    assert "frontend-external" not in summary
+    assert summary["cart"]["novel_template_series"]["before"] == [0, 0, 0, 0, 0]
+    assert summary["cart"]["novel_template_series"]["during"] == [0, 1, 1]
+    assert summary["frontend"]["error_rate_series"]["before"] == [0, 0, 0, 0, 0]
+    assert summary["frontend"]["error_rate_series"]["during"] == [0, 1, 1]
+    assert "error_rate_series" not in summary["cart"]
+
