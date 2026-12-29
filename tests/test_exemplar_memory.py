@@ -281,3 +281,59 @@ def test_embedding_model_lock_blocks_silent_skew_and_allows_legacy_artifacts(tmp
     legacy = JevModelArtifact.from_dict({"version": "legacy", "coef": [0.0] * V3_SCALAR_FEATURE_COUNT, "intercept": 0.0})
     assert legacy.embedding_model is None
     assert legacy.feature_dim == V3_SCALAR_FEATURE_COUNT
+
+
+def test_sqlite_wal_exemplar_memory_multi_instance_sync_and_migration(tmp_path, monkeypatch):
+    """Two instances sharing a SQLite WAL store observe updates via version counter, enforce mismatch lock, and migrate idempotently."""
+    from src.jev.exemplar_memory import migrate_json_to_sqlite
+
+    monkeypatch.setattr(settings, "jev_enabled", True)
+    monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
+    monkeypatch.setattr(settings, "embedding_model", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+
+    db_path = tmp_path / "exemplar_memory.db"
+    worker_a = ExemplarMemory(path=db_path, max_exemplars=3)
+    worker_b = ExemplarMemory(path=db_path, max_exemplars=3)
+    try:
+        assert worker_a.is_sqlite is True
+        v1 = _unit_vec(101)
+        assert worker_a.add(v1, runbook_source="pg_pool.md", label=1, service="postgresql", signature="password=topsecret") is not None
+        # Worker B immediately sees Worker A's insert without restart.
+        assert len(worker_b) == 1
+        match = worker_b.lookup(v1, detected_service="postgresql")
+        assert match is not None
+        assert match.best_pos_source == "pg_pool.md"
+        assert match.best_pos_sim > 0.99
+        assert "topsecret" not in (match.best_pos_signature or "")
+
+        # Bounded retention: adding 3 more trims total to max_exemplars=3.
+        for seed in (102, 103, 104):
+            worker_a.add(_unit_vec(seed), runbook_source=f"rb_{seed}.md", label=1, service="postgresql", signature=f"sig {seed}")
+        assert len(worker_b) == 3
+
+        # Mismatched encoder fails safe on SQLite store.
+        mismatch_worker = ExemplarMemory(path=db_path, embedding_model="Other/Encoder-1024", embedding_dim=1024)
+        try:
+            assert mismatch_worker.model_mismatch is True
+            assert len(mismatch_worker) == 0
+            assert mismatch_worker.lookup(np.ones(1024, dtype=np.float32)) is None
+        finally:
+            mismatch_worker.close()
+    finally:
+        worker_a.close()
+        worker_b.close()
+
+    # Idempotent JSON -> SQLite migration preserves metadata and source JSON.
+    json_src = tmp_path / "legacy.json"
+    json_mem = ExemplarMemory(path=json_src)
+    json_mem.add(_unit_vec(201), runbook_source="redis_oom.md", label=1, service="redis", signature="OOM")
+    json_mem.add(_unit_vec(202), runbook_source="redis_auth.md", label=0, service="redis", signature="NOAUTH")
+
+    migrated_db = tmp_path / "migrated.sqlite"
+    first = migrate_json_to_sqlite(json_src, migrated_db)
+    second = migrate_json_to_sqlite(json_src, migrated_db)
+    assert first["imported"] == 2
+    assert first["total"] == 2
+    assert second["imported"] == 0
+    assert second["total"] == 2
+    assert json_src.exists()

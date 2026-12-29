@@ -59,6 +59,11 @@
 7. **[DONE — `a2d5614`, `9420a20`, `80fb626`] Сравнение Teacher-моделей и фикс `single_turn`:**
    - `glm-5.3-flash` vs `deepseek-v4.1-flash` на `unseen_v3`: штатным Teacher остаётся `deepseek-v4.1-flash` (`glm` — тяжёлый reasoning, `70%` токенов в размышлениях, `1` таймаут). Починен строгий `tool_call_id` в ReAct (`a2d5614`).
    - Исправлен паритет `single_turn` RAG (`strip_transport_wrappers` + префикс `resolved_service` + `bm25_rank == 1 or dense_rank == 1`): `deepseek-v4.1-flash` **`single_turn L3 covered 1/3 → 3/3` (`overall 4/8 → 6/8`)**, наравне с `react` при `0.5×` токенов.
+8. **[DONE — `c5c25b0`] Wave 2: мультимодальный self-time и call-graph causal-слой:**
+   - `src/agent/trace_localizer.py` (stdlib) поднял `RE2-OB+TT` (`n=120`) с `86/120 (71.7%)` до **`99/120 (82.5%) T1 / 110/120 (91.7%) T3`** (на строго невидимом `rep=2`: `RE2-TT` `22/30 = 73.3%`, `RE2-OB` `28/30 = 93.3%`, fallback без трейсов `RE2-SS` `29/30 = 96.7%`).
+9. **[DONE — `wave3-shared-exemplar-store-and-real-calibration`] Wave 3: multi-worker SQLite WAL + реальный калибратор:**
+   - `ExemplarMemory` поддерживает SQLite WAL (`.db`/`.sqlite`, `<f4` `float32` BLOB, `BEGIN IMMEDIATE`, `version` sync между воркерами, замок `embedding_model` + `embedding_dim`) и идемпотентный `migrate_json_to_sqlite()`.
+   - Добавлен model-agnostic `scripts/calibrate_real_incidents.py` (санитизация, строгий `time`/`group` split, Clopper-Pearson 95% upper FPR, честный статус `awaiting_real_incidents` без синтетики). Без ограничений на `reasoning_tokens`.
 
 ---
 

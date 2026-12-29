@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import threading
 import uuid
 from dataclasses import dataclass
@@ -99,8 +100,11 @@ class ExemplarMatch:
         return self.best_pos_sim - self.best_neg_sim
 
 
+_SQLITE_SUFFIXES = frozenset({".db", ".sqlite", ".sqlite3"})
+
+
 class ExemplarMemory:
-    """Thread-safe JSON-backed cosine kNN memory for instant 1-shot positive/negative exemplars."""
+    """Thread-safe JSON or multi-worker SQLite WAL cosine kNN memory for instant 1-shot exemplars."""
 
     def __init__(
         self,
@@ -112,6 +116,9 @@ class ExemplarMemory:
     ) -> None:
         self._lock = threading.RLock()
         self._path = Path(path) if path is not None else None
+        self._use_sqlite = bool(self._path is not None and self._path.suffix.lower() in _SQLITE_SUFFIXES)
+        self._conn: sqlite3.Connection | None = None
+        self._loaded_version: int = -1
         self._max_exemplars = max(1, int(max_exemplars))
         self._embedding_model = embedding_model or settings.embedding_model
         self._embedding_dim: int | None = embedding_dim
@@ -119,7 +126,10 @@ class ExemplarMemory:
         self._records: list[ExemplarRecord] = []
         self._matrix: np.ndarray | None = None
         if self._path is not None:
-            self._load_if_exists()
+            if self._use_sqlite:
+                self._init_sqlite_and_sync(force=True)
+            else:
+                self._load_if_exists()
 
     @property
     def embedding_model(self) -> str:
@@ -137,8 +147,206 @@ class ExemplarMemory:
     def path(self) -> Path | None:
         return self._path
 
+    @property
+    def is_sqlite(self) -> bool:
+        return self._use_sqlite
+
+    def close(self) -> None:
+        """Close the SQLite connection if open (no-op for JSON mode)."""
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+
+    def _get_sqlite_conn(self) -> sqlite3.Connection:
+        assert self._path is not None
+        if self._conn is None:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(str(self._path), check_same_thread=False, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS exemplar_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS exemplars (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id TEXT UNIQUE NOT NULL,
+                    service TEXT,
+                    runbook_source TEXT NOT NULL,
+                    label INTEGER NOT NULL,
+                    sanitized_signature TEXT NOT NULL,
+                    embedding_blob BLOB NOT NULL,
+                    dim INTEGER NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    source TEXT NOT NULL
+                );
+                """
+            )
+            self._conn = conn
+        return self._conn
+
+    def _read_sqlite_meta(self, conn: sqlite3.Connection) -> dict[str, str]:
+        rows = conn.execute("SELECT key, value FROM exemplar_meta").fetchall()
+        return {str(r["key"]): str(r["value"]) for r in rows}
+
+    def _init_sqlite_and_sync(self, *, force: bool = False) -> None:
+        with self._lock:
+            conn = self._get_sqlite_conn()
+            meta = self._read_sqlite_meta(conn)
+            saved_model = meta.get("embedding_model")
+            saved_dim = meta.get("embedding_dim")
+            if saved_model and saved_model.strip() != self._embedding_model:
+                logger.warning(
+                    "ExemplarMemory SQLite embedding_model mismatch (%s != %s); skipping %s to prevent silent skew",
+                    saved_model,
+                    self._embedding_model,
+                    self._path,
+                )
+                self._model_mismatch = True
+                self._records = []
+                self._matrix = None
+                return
+            if saved_dim is not None:
+                parsed_dim = int(saved_dim)
+                if self._embedding_dim is not None and self._embedding_dim != parsed_dim:
+                    logger.warning(
+                        "ExemplarMemory SQLite embedding_dim mismatch (%d != %d); skipping %s to prevent silent skew",
+                        parsed_dim,
+                        self._embedding_dim,
+                        self._path,
+                    )
+                    self._model_mismatch = True
+                    self._records = []
+                    self._matrix = None
+                    return
+                self._embedding_dim = parsed_dim
+            self._model_mismatch = False
+            remote_version = int(meta.get("version", "0"))
+            if not force and remote_version == self._loaded_version:
+                return
+            rows = conn.execute(
+                """
+                SELECT id, service, runbook_source, label, sanitized_signature,
+                       embedding_blob, dim, timestamp, source
+                FROM exemplars
+                ORDER BY seq ASC
+                """
+            ).fetchall()
+            expected_dim = self._embedding_dim
+            loaded: list[ExemplarRecord] = []
+            for row in rows:
+                dim = int(row["dim"])
+                if expected_dim is not None and dim != expected_dim:
+                    continue
+                arr = np.frombuffer(row["embedding_blob"], dtype="<f4")
+                if arr.size != dim or not np.all(np.isfinite(arr)):
+                    continue
+                norm = float(np.linalg.norm(arr))
+                if norm < 1e-8:
+                    continue
+                vec = arr / norm
+                if expected_dim is None:
+                    expected_dim = dim
+                    self._embedding_dim = dim
+                loaded.append(
+                    ExemplarRecord(
+                        id=str(row["id"]),
+                        service=_canonical_service(row["service"]),
+                        runbook_source=str(row["runbook_source"]),
+                        label=int(row["label"]),
+                        sanitized_signature=str(row["sanitized_signature"]),
+                        embedding=[float(v) for v in vec],
+                        timestamp=str(row["timestamp"]),
+                        source=str(row["source"]),
+                    )
+                )
+            self._records = loaded[-self._max_exemplars :]
+            self._loaded_version = remote_version
+            self._rebuild_matrix()
+
+    def _insert_sqlite_record(self, rec: ExemplarRecord, vec: np.ndarray) -> None:
+        conn = self._get_sqlite_conn()
+        blob = np.asarray(vec, dtype="<f4").tobytes()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            meta = self._read_sqlite_meta(conn)
+            saved_model = meta.get("embedding_model")
+            if saved_model and saved_model.strip() != self._embedding_model:
+                conn.execute("ROLLBACK")
+                self._model_mismatch = True
+                logger.warning(
+                    "Refusing to write exemplar to SQLite store %s due to model mismatch (%s != %s)",
+                    self._path,
+                    saved_model,
+                    self._embedding_model,
+                )
+                return
+            saved_dim = meta.get("embedding_dim")
+            if saved_dim is not None and int(saved_dim) != int(vec.size):
+                conn.execute("ROLLBACK")
+                self._model_mismatch = True
+                logger.warning(
+                    "Refusing to write exemplar to SQLite store %s due to dim mismatch (%s != %d)",
+                    self._path,
+                    saved_dim,
+                    int(vec.size),
+                )
+                return
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO exemplars
+                    (id, service, runbook_source, label, sanitized_signature,
+                     embedding_blob, dim, timestamp, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rec.id,
+                    rec.service,
+                    rec.runbook_source,
+                    int(rec.label),
+                    rec.sanitized_signature,
+                    blob,
+                    int(vec.size),
+                    rec.timestamp,
+                    rec.source,
+                ),
+            )
+            conn.execute(
+                """
+                DELETE FROM exemplars
+                WHERE seq NOT IN (
+                    SELECT seq FROM exemplars ORDER BY seq DESC LIMIT ?
+                )
+                """,
+                (self._max_exemplars,),
+            )
+            next_version = int(meta.get("version", "0")) + 1
+            conn.execute(
+                "INSERT OR REPLACE INTO exemplar_meta (key, value) VALUES ('embedding_model', ?)",
+                (self._embedding_model,),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO exemplar_meta (key, value) VALUES ('embedding_dim', ?)",
+                (str(int(vec.size)),),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO exemplar_meta (key, value) VALUES ('version', ?)",
+                (str(next_version),),
+            )
+            conn.execute("COMMIT")
+            self._loaded_version = next_version
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+
     def __len__(self) -> int:
         with self._lock:
+            if self._use_sqlite:
+                self._init_sqlite_and_sync()
             return len(self._records)
 
     def _rebuild_matrix(self) -> None:
@@ -238,6 +446,12 @@ class ExemplarMemory:
             source=sanitize_log(source)[:64] or "human_feedback",
         )
         with self._lock:
+            if self._use_sqlite and persist:
+                self._insert_sqlite_record(rec, vec)
+                if self._model_mismatch:
+                    return None
+                self._init_sqlite_and_sync(force=True)
+                return rec
             self._records.append(rec)
             if len(self._records) > self._max_exemplars:
                 self._records = self._records[-self._max_exemplars :]
@@ -253,6 +467,8 @@ class ExemplarMemory:
         detected_service: str | None = None,
     ) -> ExemplarMatch | None:
         """Return nearest positive/negative exemplar cosine similarities compatible with detected_service."""
+        if self._use_sqlite:
+            self._init_sqlite_and_sync()
         if self._model_mismatch:
             return None
         vec = _normalize_vector(embedding, expected_dim=self._embedding_dim)
@@ -293,3 +509,94 @@ class ExemplarMemory:
             best_neg_source=best_neg_source,
             best_pos_signature=best_pos_sig,
         )
+
+
+def migrate_json_to_sqlite(
+    json_path: str | Path,
+    db_path: str | Path,
+    *,
+    max_exemplars: int = 5000,
+) -> dict[str, Any]:
+    """Idempotently migrate a legacy JSON ExemplarMemory file into a SQLite WAL store.
+
+    Preserves ``embedding_model`` and ``embedding_dim`` metadata and leaves ``json_path`` intact.
+    """
+    src = Path(json_path)
+    dst = Path(db_path)
+    if not src.exists():
+        raise FileNotFoundError(f"Source JSON exemplar store not found: {src}")
+    raw = json.loads(src.read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        saved_model = str(raw["embedding_model"]).strip() if raw.get("embedding_model") else settings.embedding_model
+        saved_dim = int(raw["embedding_dim"]) if raw.get("embedding_dim") is not None else None
+        items = raw.get("exemplars")
+    else:
+        saved_model = settings.embedding_model
+        saved_dim = None
+        items = raw
+    if not isinstance(items, list):
+        raise ValueError(f"Invalid JSON exemplar format in {src}")
+
+    target = ExemplarMemory(
+        path=dst,
+        max_exemplars=max_exemplars,
+        embedding_model=saved_model,
+        embedding_dim=saved_dim,
+    )
+    imported = 0
+    try:
+        conn = target._get_sqlite_conn()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            meta = target._read_sqlite_meta(conn)
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                rec = ExemplarRecord.from_dict(item, expected_dim=saved_dim or EMBEDDING_DIM)
+                if rec is None:
+                    continue
+                vec = np.asarray(rec.embedding, dtype="<f4")
+                if saved_dim is None:
+                    saved_dim = int(vec.size)
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO exemplars
+                        (id, service, runbook_source, label, sanitized_signature,
+                         embedding_blob, dim, timestamp, source)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        rec.id,
+                        rec.service,
+                        rec.runbook_source,
+                        int(rec.label),
+                        rec.sanitized_signature,
+                        vec.tobytes(),
+                        int(vec.size),
+                        rec.timestamp,
+                        rec.source,
+                    ),
+                )
+                imported += int(cur.rowcount or 0)
+            next_version = int(meta.get("version", "0")) + (1 if imported else 0)
+            conn.execute(
+                "INSERT OR REPLACE INTO exemplar_meta (key, value) VALUES ('embedding_model', ?)",
+                (saved_model,),
+            )
+            if saved_dim is not None:
+                conn.execute(
+                    "INSERT OR REPLACE INTO exemplar_meta (key, value) VALUES ('embedding_dim', ?)",
+                    (str(int(saved_dim)),),
+                )
+            conn.execute(
+                "INSERT OR REPLACE INTO exemplar_meta (key, value) VALUES ('version', ?)",
+                (str(next_version),),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        total = int(conn.execute("SELECT COUNT(*) FROM exemplars").fetchone()[0])
+    finally:
+        target.close()
+    return {"source": str(src), "target": str(dst), "imported": imported, "total": total, "embedding_model": saved_model}

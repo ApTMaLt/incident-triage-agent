@@ -67,6 +67,10 @@
 1. ~~**Обобщённый `z-score` скорер сервисных метрик**~~ — **DONE (`0ae104d`, `eb48052`)**: `sum(log1p(z))` (3σ, без хардкода) дал **`127/165 (77.0%) T1 / 154/165 (93.3%) T3`** на `RE1 + unseen RE2` (`6/6` наборов выше бейзлайна).
 2. ~~**Общее правило latency-only каскада**~~ — **DONE (`0ae104d`, `e8f050b`)**: подтверждено вживую на замороженном `unseen_v4` (`u4_cascade_redis_latency_pg`: `redis` `cascade_earliest_onset`, `p99=1229.2 ms`, `0` ошибок у корня; `L1 6/6`).
 3. ~~**Заменить общий критерий `>= 2 токенов` в `strict_rule`**~~ — **DONE (`0ae104d`)**: `src/agent/signature_matcher.py` (`6/6` warm, `0/3` ложных попаданий в Phase 6b).
-4. **Мультимодальный слой для плотных графов (`RE2-TT` `53.3% T1 / 76.7% T3`):** использовать трейсы/логи `RCAEval RE2` для causal-ранжирования поверх z-score.
-5. **Настоящая многопользовательская эксплуатация:** вынести `ExemplarMemory` / очередь / метрики из локального файла/процесса в общий store (Postgres/`pgvector` или Redis) при запуске `>1` реплики API.
-6. **Накопление реальных инцидентов:** 30–50 настоящих прод-кейсов с разметкой дежурных стоят больше, чем тысячи синтетических строк — именно на них стоит финально перекалибровать `sim_threshold`, `neg_margin` и `tau_hi`.
+4. **Мультимодальный слой для плотных графов (`RCAEval RE2`):** — **DONE (`c5c25b0`)**: `src/agent/trace_localizer.py` (self-time + causal graph) поднял `RE2-OB+TT` с `86/120 (71.7%)` до **`99/120 (82.5%) T1 / 110/120 (91.7%) T3`** (на невидимом `rep=2`: `RE2-TT` `22/30 = 73.3%`, fallback `RE2-SS` `29/30 = 96.7%`).
+5. **Настоящая многопользовательская эксплуатация:** — **SQLite WAL READY (`wave3`)**: `ExemplarMemory` поддерживает общий multi-worker store по пути `.db`/`.sqlite` (`JEV_EXEMPLAR_PATH=data/jev_models/exemplar_memory.db`, `<f4` `float32` BLOB, версионное обновление между инстансами, замок `embedding_model` + `embedding_dim`). Однократная миграция без удаления исходного JSON:
+   ```bash
+   python -c "from src.jev.exemplar_memory import migrate_json_to_sqlite; print(migrate_json_to_sqlite('data/jev_models/exemplar_memory.json', 'data/jev_models/exemplar_memory.db'))"
+   ```
+   Для multi-host кластера (`>1` машины) следующим шагом является вынос `exemplars` и `alert_queue` в Postgres/`pgvector` (или Redis).
+6. **Накопление и честная калибровка реальных инцидентов:** — **HARNESS READY (`wave3`)**: используйте `python -m scripts.calibrate_real_incidents --input <real_incidents.jsonl> --split-mode time` (санитизация через `LogSanitizer`, строгий `dev`/`held_out_test` split, точные верхние границы Clopper-Pearson 95% на FPR). Никаких ограничений на `reasoning_tokens` или привязки к конкретным моделям не вводится.
