@@ -50,8 +50,15 @@
 4. **Настоящая внешняя проверка (RCAEval / OpenRCA):**
    - Честно переименовать текущий [EXTERNAL_EVAL_REPORT.md](EXTERNAL_EVAL_REPORT.md) / `data/external_eval_cases.json` как `curated canonical symptoms` (это не сырые прод-алерты). — **DONE (`82add9f`)**
    - Скачать и прогнать **20–30 реальных кейсов из `RCAEval` (или `OpenRCA`)** с метриками и разметкой как есть, без добавления новых ранбуков. — **DONE (`82add9f`)**: `RE1-OB` `n=25`, localizer `1/25 (4.0%)` Top-1 vs graphless max z-score `19/25 (76.0%)` Top-1; см. [RCAEVAL_BENCHMARK.md](RCAEVAL_BENCHMARK.md).
-5. **[FUTURE] Обобщённый z-score scorer сервисных метрик:**
-   - Добавить отдельный обобщённый z-score скорер сервисных метрик (по отклонению от baseline, без подгонки под конкретный датасет) и провалидировать его на другом датасете RCAEval (`RE1-TT` / `RE1-SS`), а не только на `RE1-OB`. Не ослаблять строгие safety-гейты (`0.000` FPR) и не трогать `telemetry_localizer.py` под конкретный бенчмарк.
+5. **[DONE — `0ae104d` & `eb48052`] Обобщённый `log1p`-sum z-score скорер сервисных метрик:**
+   - Реализован `compute_metric_zscores()` (`sum(log1p(z))` для `z >= 3.0`, без хардкода и новых порогов). Проверен на 6 наборах `RCAEval` (`n=165`, включая полностью невидимый `RE2 n=90`): **`127/165 (77.0%) T1 / 154/165 (93.3%) T3`** (на `RE2`: **`64/90 (71.1%) T1 / 81/90 (90.0%) T3`** vs `max z-score` `53/90 / 70/90`). См. [RCAEVAL_BENCHMARK.md](RCAEVAL_BENCHMARK.md).
+6. **[DONE — `wave1-unseen-v4-l4-and-reasoning-usage`] Wave 1: `unseen_v4`, `nginx_413` шаблон и `reasoning_tokens`:**
+   - Добавлен учёт `completion_tokens_details.reasoning_tokens` / `text_tokens` в `OpenAICompatibleLLMClient` и `IncidentReport.reasoning_tokens`, а также флаги `--output-json` / `--model` и метаданные токенов в `scripts/eval_l4_sandbox.py`.
+   - `incident_factory/nginx.conf` оставлен `:ro`, `client_max_body_size` вынесен в writable drop-in `/etc/nginx/limits/body_size.conf`, добавлен обратимый шаблон `nginx_set_max_body_size` (`413 → 200 → 413` проверено вживую).
+   - Добавлены более мелкие buckets `DEPENDENCY_LATENCY` (`0.005..10.0 s`) и замороженный `unseen_v4` (`e8f050b`, `manifested=6/6`, `rollback=6/6`, **L1 `6/6`**).
+7. **[DONE — `a2d5614`, `9420a20`, `80fb626`] Сравнение Teacher-моделей и фикс `single_turn`:**
+   - `glm-5.3-flash` vs `deepseek-v4.1-flash` на `unseen_v3`: штатным Teacher остаётся `deepseek-v4.1-flash` (`glm` — тяжёлый reasoning, `70%` токенов в размышлениях, `1` таймаут). Починен строгий `tool_call_id` в ReAct (`a2d5614`).
+   - Исправлен паритет `single_turn` RAG (`strip_transport_wrappers` + префикс `resolved_service` + `bm25_rank == 1 or dense_rank == 1`): `deepseek-v4.1-flash` **`single_turn L3 covered 1/3 → 3/3` (`overall 4/8 → 6/8`)**, наравне с `react` при `0.5×` токенов.
 
 ---
 

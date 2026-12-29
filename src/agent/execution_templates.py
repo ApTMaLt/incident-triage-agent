@@ -16,7 +16,7 @@ _SLOT_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 _CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 _INTEGER_RE = re.compile(r"^\d+$")
-_MEMORY_SIZE_RE = re.compile(r"^\d+(?:kb|mb|gb|b)?$", re.IGNORECASE)
+_MEMORY_SIZE_RE = re.compile(r"^\d+(?:kb|mb|gb|k|m|g|b)?$", re.IGNORECASE)
 _HOSTNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 
 # Reject shell metacharacters and control characters in every slot value.

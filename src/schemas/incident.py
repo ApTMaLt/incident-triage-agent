@@ -150,6 +150,10 @@ class IncidentReport(BaseModel):
         default=0,
         description="Total completion tokens across all LLM calls for this incident (0 on deterministic paths)",
     )
+    reasoning_tokens: int = Field(
+        default=0,
+        description="Subset of completion tokens spent in reasoning/thinking (0 when omitted or deterministic)",
+    )
     estimated_llm_cost_usd: float = Field(
         default=0.0,
         description="Equivalent public API cost estimate in USD (0.0 on deterministic paths)",

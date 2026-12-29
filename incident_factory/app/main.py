@@ -31,6 +31,7 @@ DEPENDENCY_LATENCY = Histogram(
     "shop_dependency_duration_seconds",
     "Outbound dependency latency seconds",
     ["service", "dependency"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 5.0, 10.0),
 )
 DEPENDENCY_INFLIGHT = Gauge(
     "shop_dependency_in_flight",

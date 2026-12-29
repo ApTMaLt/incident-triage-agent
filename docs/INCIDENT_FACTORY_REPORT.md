@@ -96,6 +96,21 @@ With the shared deterministic command extractor (`src/agent/command_extractor.py
 - **Curated canonical symptoms (`docs/EXTERNAL_EVAL_REPORT.md`, `n=20`):** not an independent external benchmark; covered `Recall@1 8/8`, `FAST_PATH 1/8`, uncovered `SAFE_ABSTAIN 10/12`, `FALSE_FAST 0/12`.
 - **Phase 6 Cost-Cascade (`docs/COST_CASCADE_REPORT.md`, `data/incident_factory/cost_cascade_results.json`):** on the same frozen `unseen_v3` (`n=8`), deterministic core gets L1 `7/8`, L2-cause `5/5`, L3 `8/8` at `$0.00`; remote `deepseek-v4.1-flash` `single_turn` gets L1 `7/8`, L2-cause `4/5`, L3 `4/8` with `30,724` real tokens (`$0.013301` equivalent); `react` gets L1 `7/8`, L2-cause `3/5`, L3 `6/8` with `58,926` tokens (`$0.014234`). The 100-alert analytical simulation (explicitly a model over measured tokens, not production traffic) shows conservative local closure (covered runbook + config-drift rule) at **Cost Deflection Rate `86.96%`** and equivalent savings **`76.23%`** (`single_turn`) / **`82.49%`** (`react`); inclusive closure (adds cascade rule) reaches **`100%`** deflection and **`91.97%`** / **`91.94%`** savings. `SRE-Jev FAST_PATH` fired **`0/8`** on `unseen_v3`, so no Jev savings are claimed. Local `qwen2.5:3b` is **N/A on WSL** (Ollama unavailable; Stage 1/2 baseline above).
 
+## 6b. Stage 4 Frozen `unseen_v4` (`e8f050b`, `manifested=6/6`, `rollback=6/6`, **L1 `6/6`**)
+
+Rebuilt `incident_factory` with finer `DEPENDENCY_LATENCY` buckets (`0.005..10.0 s`) and a writable Nginx drop-in (`/etc/nginx/limits/body_size.conf`, keeping `nginx.conf` mounted `:ro`). `scripts/run_factory_v4.py` captures pre-injection `baseline_latency_ms` and container `service_metric_series` (`docker stats --no-stream`), and `data/incident_factory/unseen_v4_episodes.jsonl` was frozen in standalone commit **`e8f050b`** before evaluation:
+
+| Episode | Fault Class | GT Root | Localizer | Reason | HTTP | Key Telemetry |
+|---|---|---|---|---|---:|---|
+| `u4_cascade_redis_latency_pg` | Zero-error Redis latency → PG pool | `redis` | **`redis`** | `cascade_earliest_onset` | `500` | `redis` errors `0`, base `3.41 ms`, `p99=1229.2 ms` (unclipped!); `pg` errors `2.0` |
+| `u4_cascade_pg_latency_nginx` | Reversed PG latency → edge timeout | `postgresql` | **`postgresql`** | `dep_p99_latency_spike` | `504` | `pg` errors `0`, `avg=3631.6 ms`, `p99=4293.5 ms` |
+| `u4_billing_cpu_saturation` | Container CPU saturation | `billing-svc` | **`billing-svc`** | `metric_zscore_anomaly` | `200` | real `docker stats` CPU/mem series via `compute_metric_zscores()` |
+| `u4_retry_masked_redis_200` | Retry-masked transient reset | `redis` | **`redis`** | `dep_errors_delta` | `200` | `retries=8.0`, transient `errors=9.0`, probe `HTTP 200` |
+| `u4_nginx_413_covered` | Covered Nginx 413 | `nginx` | **`nginx`** | `edge_http_error` | `413` | `131072`-byte upload vs `64k` drop-in |
+| `u4_pg_pool_covered` | Covered PG pool exhaustion | `postgresql` | **`postgresql`** | `dep_errors_delta` | `500` | `pg` errors `1.0` |
+
+- **Live `nginx_set_max_body_size` execution template check:** verified directly against `factory-nginx` (`BEFORE: 413` → `sed -i -E` exit `0` → `nginx -t` OK → `nginx -s reload` → **`AFTER: 200`** → rollback **`413`**).
+
 ## 7. Reproducing
 
 ```bash

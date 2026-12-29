@@ -42,7 +42,13 @@ def test_chat_parses_usage_from_openai_response():
         transport=httpx.MockTransport(_handler),
     )
     result = client.chat(model="deepseek-v4.1-flash", messages=[{"role": "user", "content": "hi"}])
-    assert result["usage"] == {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
+    assert result["usage"] == {
+        "prompt_tokens": 120,
+        "completion_tokens": 30,
+        "total_tokens": 150,
+        "reasoning_tokens": 0,
+        "text_tokens": 0,
+    }
 
 
 def test_chat_missing_or_malformed_usage_falls_back_to_zero():
@@ -59,13 +65,89 @@ def test_chat_missing_or_malformed_usage_falls_back_to_zero():
         transport=httpx.MockTransport(_handler),
     )
     result = client.chat(model="qwen2.5:3b", messages=[{"role": "user", "content": "hi"}])
-    assert result["usage"] == {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-    assert client._normalize_usage(None) == {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    assert result["usage"] == {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "reasoning_tokens": 0,
+        "text_tokens": 0,
+    }
+    assert client._normalize_usage(None) == {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "reasoning_tokens": 0,
+        "text_tokens": 0,
+    }
     assert client._normalize_usage({"prompt_tokens": "bad", "completion_tokens": None}) == {
         "prompt_tokens": 0,
         "completion_tokens": 0,
         "total_tokens": 0,
+        "reasoning_tokens": 0,
+        "text_tokens": 0,
     }
+
+
+def test_chat_and_orchestrator_capture_reasoning_and_text_tokens(monkeypatch):
+    """completion_tokens_details.reasoning_tokens/text_tokens are normalized and summed per incident."""
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {
+                    "prompt_tokens": 56,
+                    "completion_tokens": 465,
+                    "total_tokens": 521,
+                    "completion_tokens_details": {"reasoning_tokens": 326, "text_tokens": 139},
+                },
+            },
+        )
+
+    client = OpenAICompatibleLLMClient(
+        base_url="http://127.0.0.1:8080/v1",
+        transport=httpx.MockTransport(_handler),
+    )
+    res = client.chat(model="glm-5.3-flash", messages=[{"role": "user", "content": "hi"}])
+    assert res["usage"] == {
+        "prompt_tokens": 56,
+        "completion_tokens": 465,
+        "total_tokens": 521,
+        "reasoning_tokens": 326,
+        "text_tokens": 139,
+    }
+    # Malformed details safely default to 0.
+    bad = client._normalize_usage(
+        {"prompt_tokens": 10, "completion_tokens": 20, "completion_tokens_details": {"reasoning_tokens": "oops"}}
+    )
+    assert bad["reasoning_tokens"] == 0
+    assert bad["text_tokens"] == 0
+
+    monkeypatch.setattr(settings, "jev_enabled", False)
+    monkeypatch.setattr(settings, "agent_mode", "react")
+    fake_llm = MagicMock()
+    fake_llm.chat.side_effect = [
+        {
+            "message": {"role": "assistant", "content": "done"},
+            "usage": {"prompt_tokens": 50, "completion_tokens": 150, "reasoning_tokens": 110},
+        },
+        {
+            "message": {"role": "assistant", "content": _report_payload()},
+            "usage": {"prompt_tokens": 70, "completion_tokens": 90, "reasoning_tokens": 40},
+        },
+    ]
+    orch = AgentOrchestrator(model_name="glm-5.3-flash")
+    orch.ollama_client = fake_llm
+    with (
+        patch("src.agent.orchestrator.search_knowledge_base", return_value={"matches": []}),
+        patch("src.agent.orchestrator.ensure_missing_context", return_value=(None, "ok")),
+    ):
+        report = orch.analyze_incident("FATAL: too many clients", service="postgresql")
+
+    assert report.reasoning_tokens == 150
+    assert report.completion_tokens == 240
+    assert report.prompt_tokens == 120
 
 
 def test_cost_estimate_uses_configurable_env_rates():
@@ -190,6 +272,7 @@ def test_fast_path_and_non_incident_gate_report_zero_cost(monkeypatch):
     assert healthy.execution_route.value == "FAST_NO_INCIDENT"
     assert healthy.prompt_tokens == 0
     assert healthy.completion_tokens == 0
+    assert healthy.reasoning_tokens == 0
     assert healthy.estimated_llm_cost_usd == 0.0
     assert healthy.llm_model_used is None
 

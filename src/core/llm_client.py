@@ -99,7 +99,13 @@ class OpenAICompatibleLLMClient:
     def _normalize_usage(raw_usage: Any) -> dict[str, int]:
         """Normalize OpenAI-compatible usage; servers that omit it yield zero counts."""
         if not isinstance(raw_usage, dict):
-            return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            return {
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "reasoning_tokens": 0,
+                "text_tokens": 0,
+            }
 
         def _as_int(value: Any) -> int:
             try:
@@ -112,10 +118,19 @@ class OpenAICompatibleLLMClient:
         total_tokens = _as_int(raw_usage.get("total_tokens"))
         if total_tokens == 0:
             total_tokens = prompt_tokens + completion_tokens
+        details = raw_usage.get("completion_tokens_details")
+        if isinstance(details, dict):
+            reasoning_tokens = _as_int(details.get("reasoning_tokens"))
+            text_tokens = _as_int(details.get("text_tokens"))
+        else:
+            reasoning_tokens = 0
+            text_tokens = 0
         return {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
+            "reasoning_tokens": reasoning_tokens,
+            "text_tokens": text_tokens,
         }
 
     def check_health(self, model_name: str | None = None) -> tuple[bool, bool, str | None]:

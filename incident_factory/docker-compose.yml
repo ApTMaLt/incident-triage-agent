@@ -75,6 +75,7 @@ services:
       - "18088:80"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx-limits:/etc/nginx/limits
     depends_on:
       - app
       - billing

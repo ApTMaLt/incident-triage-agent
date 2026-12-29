@@ -158,7 +158,7 @@ def test_target_runbooks_have_no_hardcoded_factory_targets_and_render_templates(
             "long_query_seconds": 1,
         },
         "redis": {"container": "factory-redis", "maxmemory": "16mb"},
-        "nginx": {"container": "factory-nginx"},
+        "nginx": {"container": "factory-nginx", "max_body_size": "10m"},
     }
     for name in (
         "postgresql_pool_exhaustion.md",
@@ -205,3 +205,26 @@ def test_runbook_relevant_false_still_yields_no_commands_with_templates() -> Non
     assert report.runbook_relevant is False
     assert report.fix_commands == []
     assert not any("Execution templates rendered" in step for step in report.agent_steps)
+
+
+def test_nginx_set_max_body_size_template_guardrail_and_injection_rejection() -> None:
+    """nginx_set_max_body_size renders cleanly as NEEDS_APPROVAL and rejects injected memory_size."""
+    from src.agent.command_guardrail import command_guardrail
+    from src.schemas.incident import RiskLevel
+
+    markdown = (Path("data/runbooks") / "nginx_413_request_entity_too_large.md").read_text(encoding="utf-8")
+    templates = [t for t in parse_execution_templates(markdown) if t.id == "nginx_set_max_body_size"]
+    assert len(templates) == 1
+
+    ok_res = render_template(templates[0], env_context={"nginx": {"container": "factory-nginx", "max_body_size": "10m"}})
+    assert ok_res.ok is True
+    assert ok_res.command is not None
+    assert "client_max_body_size 10m;" in ok_res.command
+    assert "sh -c" not in ok_res.command
+    assert command_guardrail.classify_command(ok_res.command).risk_level == RiskLevel.NEEDS_APPROVAL
+
+    bad_res = render_template(
+        templates[0],
+        env_context={"nginx": {"container": "factory-nginx", "max_body_size": "10m; rm -rf /"}},
+    )
+    assert bad_res.ok is False

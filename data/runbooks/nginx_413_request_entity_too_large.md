@@ -22,6 +22,19 @@ The request body exceeds Nginx's default `client_max_body_size` limit (`1m`).
 
 ```execution-template
 {
+  "id": "nginx_set_max_body_size",
+  "service": "nginx",
+  "description": "Raise client_max_body_size in writable drop-in config",
+  "command": "docker exec {container} sed -i -E \"s/client_max_body_size[[:space:]]+[0-9]+[kKmMgG]?;/client_max_body_size {max_body_size};/\" /etc/nginx/limits/body_size.conf",
+  "slots": {
+    "container": {"type": "container_name", "source": "env.nginx.container"},
+    "max_body_size": {"type": "memory_size", "source": "env.nginx.max_body_size"}
+  }
+}
+```
+
+```execution-template
+{
   "id": "nginx_test_config",
   "service": "nginx",
   "description": "Validate Nginx configuration",

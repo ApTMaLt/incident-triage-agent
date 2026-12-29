@@ -111,7 +111,7 @@ class AgentOrchestrator:
         usage = response.get("usage") or {}
         if not isinstance(usage, dict):
             return
-        for key in ("prompt_tokens", "completion_tokens"):
+        for key in ("prompt_tokens", "completion_tokens", "reasoning_tokens"):
             try:
                 accumulator[key] = accumulator.get(key, 0) + max(0, int(usage.get(key) or 0))
             except (TypeError, ValueError):
@@ -426,7 +426,7 @@ class AgentOrchestrator:
                 reason = "no service match" if not top_service_match else f"weak lexical match bm25_rank={bm25_rank}"
                 agent_steps.append(f"Pre-fetched RAG candidate skipped on SLOW_PATH ({reason})")
 
-        usage_accumulator: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
+        usage_accumulator: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "reasoning_tokens": 0}
         acquired = _inference_semaphore.acquire(timeout=settings.inference_queue_timeout_seconds)
         if not acquired:
             raise ModelBusyError(
@@ -530,6 +530,7 @@ class AgentOrchestrator:
             metrics_registry.record_inference_duration(duration, route="SLOW_REACT_PM")
             prompt_tokens = usage_accumulator["prompt_tokens"]
             completion_tokens = usage_accumulator["completion_tokens"]
+            reasoning_tokens = usage_accumulator["reasoning_tokens"]
             return report.model_copy(
                 update={
                     "execution_route": ExecutionRoute.SLOW_REACT_PM,
@@ -537,6 +538,7 @@ class AgentOrchestrator:
                     "processing_time_sec": round(duration, 4),
                     "prompt_tokens": prompt_tokens,
                     "completion_tokens": completion_tokens,
+                    "reasoning_tokens": reasoning_tokens,
                     "estimated_llm_cost_usd": settings.estimate_llm_cost_usd(
                         prompt_tokens, completion_tokens
                     ),

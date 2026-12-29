@@ -1,5 +1,6 @@
 """Two-track honest L4 sandbox verification: runbook-covered recovery vs uncovered safe abstention."""
 
+import argparse
 import json
 import re
 import shlex
@@ -33,6 +34,7 @@ _SANDBOX_ALLOWLIST_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^docker\s+(?:start|restart|unpause)\s+factory-(?:app|nginx|redis|postgres|toxiproxy)$", re.IGNORECASE),
     re.compile(r"^docker\s+exec\s+factory-redis\s+redis-cli(?:\s+-a\s+\S+)?\s+CONFIG\s+SET\s+(?:requirepass\s+''|requirepass\s+\"\"|min-replicas-to-write\s+0|maxmemory\s+\d+(?:mb|gb)?|maxmemory-policy\s+(?:allkeys-lru|volatile-lru|noeviction))$", re.IGNORECASE),
     re.compile(r"^docker\s+exec\s+factory-redis\s+redis-cli(?:\s+-a\s+\S+)?\s+(?:INFO\s+memory|CONFIG\s+GET\s+(?:maxmemory|maxmemory-policy))$", re.IGNORECASE),
+    re.compile(r"^docker\s+exec\s+factory-nginx\s+sed\s+-i\s+-E\s+\"s/client_max_body_size\[\[:space:\]\]\+\[0-9\]\+\[kKmMgG\]\?;/client_max_body_size\s+\d+(?:kb|mb|gb|k|m|g)?;/\"\s+/etc/nginx/limits/body_size\.conf$", re.IGNORECASE),
     re.compile(r"^docker\s+exec\s+factory-nginx\s+nginx\s+(?:-t|-s\s+reload)$", re.IGNORECASE),
     re.compile(r"^docker\s+exec\s+factory-postgres\s+psql\s+-U\s+app\s+-d\s+shop\s+-c\s+\"?ALTER\s+DATABASE\s+shop\s+SET\s+default_transaction_read_only\s*=\s*off;?\"?$", re.IGNORECASE),
     re.compile(r"^docker\s+exec\s+factory-postgres\s+psql\s+-U\s+app\s+-d\s+shop\s+-c\s+\"?ALTER\s+ROLE\s+app\s+RESET\s+statement_timeout;?\"?$", re.IGNORECASE),
@@ -68,7 +70,7 @@ def _runtime_env_context(service: str | None, probe_facts: Any) -> dict[str, Any
             "container": _DEFAULT_CONTAINERS["redis"],
             "maxmemory": redis_maxmemory,
         },
-        "nginx": {"container": _DEFAULT_CONTAINERS["nginx"]},
+        "nginx": {"container": _DEFAULT_CONTAINERS["nginx"], "max_body_size": "10m"},
         "app": {"container": _DEFAULT_CONTAINERS["app"]},
     }
 
@@ -186,6 +188,9 @@ def _run_l4_case(
         "proposed_commands": report.fix_commands,
         "raw_executed_commands": raw_executed_cmds,
         "skipped_commands": skipped_cmds,
+        "prompt_tokens": report.prompt_tokens,
+        "completion_tokens": report.completion_tokens,
+        "reasoning_tokens": report.reasoning_tokens,
         "l4_agent_recovered_raw": l4_recovered_raw,
     }
     print(
@@ -196,11 +201,42 @@ def _run_l4_case(
     return row
 
 
+def _write_l4_results(
+    rows: list[dict[str, Any]],
+    *,
+    output_path: Path,
+    model_name: str,
+) -> dict[str, Any]:
+    """Persist structured L4 sandbox results with model and token metadata."""
+    payload = {
+        "model": model_name,
+        "prompt_tokens": sum(int(r.get("prompt_tokens") or 0) for r in rows),
+        "completion_tokens": sum(int(r.get("completion_tokens") or 0) for r in rows),
+        "reasoning_tokens": sum(int(r.get("reasoning_tokens") or 0) for r in rows),
+        "cases": rows,
+    }
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
+def _reset_nginx_body_limit() -> None:
+    """Restore writable Nginx drop-in limit back to 64k and reload."""
+    limit_file = Path("incident_factory/nginx-limits/body_size.conf")
+    limit_file.write_text("client_max_body_size 64k;\n", encoding="utf-8")
+    _docker("exec", "factory-nginx", "nginx", "-s", "reload")
+
+
 def main() -> None:
     """Measure two-track honest L4: runbook-covered recovery vs uncovered safe abstention."""
+    parser = argparse.ArgumentParser(description="Two-track honest L4 sandbox evaluation")
+    parser.add_argument("--output-json", type=Path, default=OUT_PATH)
+    parser.add_argument("--model", default=settings.effective_llm_model)
+    args = parser.parse_args()
+
     _ensure_proxies()
     assert _wait_healthy(20.0), "Incident Factory stack failed initial health check!"
-    orchestrator = AgentOrchestrator()
+    orchestrator = AgentOrchestrator(model_name=args.model)
 
     pg_procs: list[subprocess.Popen[str]] = []
     lock_procs: list[subprocess.Popen[str]] = []
@@ -239,9 +275,9 @@ def main() -> None:
         ),
         (
             "covered", "nginx_413_payload",
-            lambda: None,
+            lambda: _reset_nginx_body_limit(),
             lambda: _probe("POST", f"{NGINX_URL}/orders/upload", content=b"A" * 131072),
-            lambda: None,
+            lambda: _reset_nginx_body_limit(),
             {"app_up": 1.0, "probe_status": 413, "dep_errors_delta": {}},
             "nginx",
         ),
@@ -292,9 +328,14 @@ def main() -> None:
         ),
     ]
 
-    print(f"Running two-track honest L4 sandbox evaluation with {settings.effective_llm_model}...")
+    print(f"Running two-track honest L4 sandbox evaluation with {args.model}...")
     rows = [_run_l4_case(*case, orchestrator=orchestrator) for case in cases]
-    OUT_PATH.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    payload = _write_l4_results(rows, output_path=args.output_json, model_name=args.model)
+    print(
+        f"Saved L4 results to {args.output_json} "
+        f"(model={payload['model']}, tokens P/C/R="
+        f"{payload['prompt_tokens']}/{payload['completion_tokens']}/{payload['reasoning_tokens']})"
+    )
 
     covered = [r for r in rows if r["track"] == "covered"]
     uncovered = [r for r in rows if r["track"] == "uncovered"]
