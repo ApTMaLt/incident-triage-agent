@@ -1,0 +1,902 @@
+[
+  {
+    "case": "re2tt_ts-auth-service_cpu_1",
+    "fault": "cpu",
+    "root_cause_service": "ts-auth-service",
+    "localizer_prediction": "ts-auth-service",
+    "localizer_top3": [
+      "ts-auth-service",
+      "ts-ui-dashboard",
+      "ts-seat-service"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-seat-service",
+      "ts-travel-service",
+      "ts-ui-dashboard"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-seat-service",
+      "ts-travel-service",
+      "ts-ui-dashboard"
+    ]
+  },
+  {
+    "case": "re2tt_ts-order-service_cpu_1",
+    "fault": "cpu",
+    "root_cause_service": "ts-order-service",
+    "localizer_prediction": "ts-order-service",
+    "localizer_top3": [
+      "ts-order-service",
+      "ts-news-service",
+      "ts-preserve-mongo"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-order-service",
+      "ts-notification-service",
+      "ts-preserve-mongo"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-order-service",
+      "ts-preserve-service",
+      "ts-payment-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-route-service_cpu_1",
+    "fault": "cpu",
+    "root_cause_service": "ts-route-service",
+    "localizer_prediction": "ts-route-service",
+    "localizer_top3": [
+      "ts-route-service",
+      "ts-ui-dashboard",
+      "ts-travel2-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-basic-service",
+      "ts-ticketinfo-service",
+      "ts-travel-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-basic-service",
+      "ts-ticketinfo-service",
+      "ts-travel-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-train-service_cpu_1",
+    "fault": "cpu",
+    "root_cause_service": "ts-train-service",
+    "localizer_prediction": "ts-train-service",
+    "localizer_top3": [
+      "ts-train-service",
+      "ts-ui-dashboard",
+      "ts-seat-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-basic-service",
+      "ts-seat-service",
+      "ts-ticketinfo-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-basic-service",
+      "ts-seat-service",
+      "ts-ticketinfo-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-travel-service_cpu_1",
+    "fault": "cpu",
+    "root_cause_service": "ts-travel-service",
+    "localizer_prediction": "ts-news-service",
+    "localizer_top3": [
+      "ts-news-service",
+      "ts-config-mongo",
+      "ts-travel-service"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-inside-payment-service",
+      "ts-news-service",
+      "ts-user-mongo"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-inside-payment-service",
+      "ts-payment-service",
+      "ts-travel-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-auth-service_delay_1",
+    "fault": "delay",
+    "root_cause_service": "ts-auth-service",
+    "localizer_prediction": "ts-auth-service",
+    "localizer_top3": [
+      "ts-auth-service",
+      "ts-inside-payment-service",
+      "ts-ui-dashboard"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-inside-payment-service",
+      "ts-auth-service",
+      "ts-security-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-inside-payment-service",
+      "ts-ui-dashboard",
+      "ts-preserve-other-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-order-service_delay_1",
+    "fault": "delay",
+    "root_cause_service": "ts-order-service",
+    "localizer_prediction": "ts-security-service",
+    "localizer_top3": [
+      "ts-security-service",
+      "ts-ui-dashboard",
+      "ts-order-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-consign-service",
+      "ts-ui-dashboard",
+      "ts-seat-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-consign-service",
+      "ts-ui-dashboard",
+      "ts-order-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-route-service_delay_1",
+    "fault": "delay",
+    "root_cause_service": "ts-route-service",
+    "localizer_prediction": "ts-route-service",
+    "localizer_top3": [
+      "ts-route-service",
+      "ts-travel2-service",
+      "ts-travel-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-route-service",
+      "ts-travel-service",
+      "ts-travel2-service"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-route-service",
+      "ts-admin-travel-service",
+      "ts-order-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-train-service_delay_1",
+    "fault": "delay",
+    "root_cause_service": "ts-train-service",
+    "localizer_prediction": "ts-train-service",
+    "localizer_top3": [
+      "ts-train-service",
+      "ts-ui-dashboard",
+      "ts-preserve-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-preserve-service",
+      "ts-ui-dashboard",
+      "ts-train-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-preserve-service",
+      "ts-ui-dashboard",
+      "ts-train-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-travel-service_delay_1",
+    "fault": "delay",
+    "root_cause_service": "ts-travel-service",
+    "localizer_prediction": "ts-ui-dashboard",
+    "localizer_top3": [
+      "ts-ui-dashboard",
+      "ts-seat-service",
+      "ts-travel-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-ui-dashboard",
+      "ts-train-service",
+      "ts-seat-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-ui-dashboard",
+      "ts-travel-service",
+      "ts-route-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-auth-service_disk_1",
+    "fault": "disk",
+    "root_cause_service": "ts-auth-service",
+    "localizer_prediction": "ts-station-service",
+    "localizer_top3": [
+      "ts-station-service",
+      "ts-ui-dashboard",
+      "ts-admin-travel-service"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": false,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-assurance-service",
+      "ts-inside-payment-service",
+      "ts-order-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-inside-payment-service",
+      "ts-order-service",
+      "ts-preserve-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-order-service_disk_1",
+    "fault": "disk",
+    "root_cause_service": "ts-order-service",
+    "localizer_prediction": "ts-payment-service",
+    "localizer_top3": [
+      "ts-payment-service",
+      "ts-consign-service",
+      "ts-consign-mongo"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": false,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-payment-service",
+      "ts-cancel-service",
+      "ts-auth-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-consign-service",
+      "ts-security-service",
+      "ts-user-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-route-service_disk_1",
+    "fault": "disk",
+    "root_cause_service": "ts-route-service",
+    "localizer_prediction": "ts-order-service",
+    "localizer_top3": [
+      "ts-order-service",
+      "ts-security-service",
+      "ts-payment-mongo"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": false,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-security-service",
+      "ts-order-service",
+      "ts-station-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-contacts-service",
+      "ts-preserve-other-service",
+      "ts-admin-travel-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-train-service_disk_1",
+    "fault": "disk",
+    "root_cause_service": "ts-train-service",
+    "localizer_prediction": "ts-train-service",
+    "localizer_top3": [
+      "ts-train-service",
+      "ts-food-map-service",
+      "ts-route-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-food-map-service",
+      "ts-train-service",
+      "ts-admin-travel-service"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-train-service",
+      "ts-price-service",
+      "ts-food-map-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-travel-service_disk_1",
+    "fault": "disk",
+    "root_cause_service": "ts-travel-service",
+    "localizer_prediction": "ts-user-service",
+    "localizer_top3": [
+      "ts-user-service",
+      "ts-route-mongo",
+      "ts-preserve-service"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": false,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-admin-route-service",
+      "ts-travel-plan-service",
+      "ts-admin-user-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-preserve-service",
+      "ts-admin-basic-info-service",
+      "ts-security-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-auth-service_loss_1",
+    "fault": "loss",
+    "root_cause_service": "ts-auth-service",
+    "localizer_prediction": "ts-preserve-other-service",
+    "localizer_top3": [
+      "ts-preserve-other-service",
+      "ts-payment-service",
+      "ts-admin-basic-info-service"
+    ],
+    "localizer_reason": "metric_zscore_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": false,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-payment-service",
+      "ts-admin-basic-info-service",
+      "ts-verification-code-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-price-service",
+      "ts-admin-basic-info-service",
+      "ts-payment-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-order-service_loss_1",
+    "fault": "loss",
+    "root_cause_service": "ts-order-service",
+    "localizer_prediction": "ts-ui-dashboard",
+    "localizer_top3": [
+      "ts-ui-dashboard",
+      "ts-ticketinfo-service",
+      "ts-basic-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": false,
+    "localizer_top3_hit": false,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-basic-service",
+      "ts-ticketinfo-service",
+      "ts-travel2-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-basic-service",
+      "ts-ticketinfo-service",
+      "ts-travel2-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-route-service_loss_1",
+    "fault": "loss",
+    "root_cause_service": "ts-route-service",
+    "localizer_prediction": "ts-route-service",
+    "localizer_top3": [
+      "ts-route-service",
+      "ts-admin-travel-service",
+      "ts-travel2-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-route-service",
+      "ts-seat-service",
+      "ts-user-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-user-service",
+      "ts-security-service",
+      "ts-consign-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-train-service_loss_1",
+    "fault": "loss",
+    "root_cause_service": "ts-train-service",
+    "localizer_prediction": "ts-train-service",
+    "localizer_top3": [
+      "ts-train-service",
+      "ts-admin-travel-service",
+      "ts-ui-dashboard"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-admin-travel-service",
+      "ts-preserve-service",
+      "ts-seat-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-admin-travel-service",
+      "ts-preserve-service",
+      "ts-seat-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-travel-service_loss_1",
+    "fault": "loss",
+    "root_cause_service": "ts-travel-service",
+    "localizer_prediction": "ts-travel-service",
+    "localizer_top3": [
+      "ts-travel-service",
+      "ts-ui-dashboard",
+      "ts-admin-travel-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-ui-dashboard",
+      "ts-order-other-service",
+      "ts-travel-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-ui-dashboard",
+      "ts-admin-travel-service",
+      "ts-order-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-auth-service_mem_1",
+    "fault": "mem",
+    "root_cause_service": "ts-auth-service",
+    "localizer_prediction": "ts-auth-service",
+    "localizer_top3": [
+      "ts-auth-service",
+      "ts-ui-dashboard",
+      "ts-payment-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-auth-service",
+      "ts-order-service",
+      "ts-user-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-order-service",
+      "ts-user-service",
+      "ts-payment-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-order-service_mem_1",
+    "fault": "mem",
+    "root_cause_service": "ts-order-service",
+    "localizer_prediction": "ts-order-service",
+    "localizer_top3": [
+      "ts-order-service",
+      "ts-travel-mongo",
+      "ts-news-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-order-service",
+      "ts-security-service",
+      "ts-consign-price-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-security-service",
+      "ts-order-service",
+      "ts-consign-price-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-route-service_mem_1",
+    "fault": "mem",
+    "root_cause_service": "ts-route-service",
+    "localizer_prediction": "ts-route-service",
+    "localizer_top3": [
+      "ts-route-service",
+      "ts-admin-travel-service",
+      "ts-train-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-admin-travel-service",
+      "ts-seat-service",
+      "ts-payment-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-admin-travel-service",
+      "ts-seat-service",
+      "ts-ui-dashboard"
+    ]
+  },
+  {
+    "case": "re2tt_ts-train-service_mem_1",
+    "fault": "mem",
+    "root_cause_service": "ts-train-service",
+    "localizer_prediction": "ts-train-service",
+    "localizer_top3": [
+      "ts-train-service",
+      "ts-train-mongo",
+      "ts-config-mongo"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-train-service",
+      "ts-rebook-service",
+      "ts-verification-code-service"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-train-service",
+      "ts-admin-travel-service",
+      "ts-payment-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-travel-service_mem_1",
+    "fault": "mem",
+    "root_cause_service": "ts-travel-service",
+    "localizer_prediction": "ts-travel-service",
+    "localizer_top3": [
+      "ts-travel-service",
+      "ts-admin-travel-service",
+      "ts-food-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-travel-service",
+      "ts-admin-travel-service",
+      "ts-admin-basic-info-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-payment-service",
+      "ts-food-service",
+      "ts-travel-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-auth-service_socket_1",
+    "fault": "socket",
+    "root_cause_service": "ts-auth-service",
+    "localizer_prediction": "ts-auth-service",
+    "localizer_top3": [
+      "ts-auth-service",
+      "ts-ui-dashboard",
+      "ts-price-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": true,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-price-service",
+      "ts-auth-service",
+      "ts-ui-dashboard"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-order-service",
+      "ts-auth-service",
+      "ts-security-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-order-service_socket_1",
+    "fault": "socket",
+    "root_cause_service": "ts-order-service",
+    "localizer_prediction": "ts-order-service",
+    "localizer_top3": [
+      "ts-order-service",
+      "ts-ui-dashboard",
+      "ts-security-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-travel-service",
+      "ts-ui-dashboard",
+      "ts-preserve-service"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-travel-service",
+      "ts-ui-dashboard",
+      "ts-order-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-route-service_socket_1",
+    "fault": "socket",
+    "root_cause_service": "ts-route-service",
+    "localizer_prediction": "ts-route-service",
+    "localizer_top3": [
+      "ts-route-service",
+      "ts-travel2-service",
+      "ts-preserve-other-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": true,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-route-service",
+      "ts-admin-travel-service",
+      "ts-travel2-service"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-route-service",
+      "ts-consign-price-service",
+      "ts-admin-travel-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-train-service_socket_1",
+    "fault": "socket",
+    "root_cause_service": "ts-train-service",
+    "localizer_prediction": "ts-train-service",
+    "localizer_top3": [
+      "ts-train-service",
+      "ts-travel2-service",
+      "ts-admin-travel-service"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": true,
+    "zscore_top3_hit": true,
+    "zscore_top3": [
+      "ts-train-service",
+      "ts-travel2-service",
+      "ts-admin-user-service"
+    ],
+    "relative_spike_top1_hit": true,
+    "relative_spike_top3_hit": true,
+    "relative_spike_top3": [
+      "ts-train-service",
+      "ts-admin-travel-service",
+      "ts-food-map-service"
+    ]
+  },
+  {
+    "case": "re2tt_ts-travel-service_socket_1",
+    "fault": "socket",
+    "root_cause_service": "ts-travel-service",
+    "localizer_prediction": "ts-travel-service",
+    "localizer_top3": [
+      "ts-travel-service",
+      "ts-admin-basic-info-service",
+      "ts-ui-dashboard"
+    ],
+    "localizer_reason": "multimodal_trace_metric_anomaly",
+    "localizer_top1_hit": true,
+    "localizer_top3_hit": true,
+    "constant_top1_hit": false,
+    "constant_top3_hit": false,
+    "zscore_top1_hit": false,
+    "zscore_top3_hit": false,
+    "zscore_top3": [
+      "ts-admin-basic-info-service",
+      "ts-travel2-service",
+      "ts-ui-dashboard"
+    ],
+    "relative_spike_top1_hit": false,
+    "relative_spike_top3_hit": false,
+    "relative_spike_top3": [
+      "ts-admin-basic-info-service",
+      "ts-travel2-service",
+      "ts-ui-dashboard"
+    ]
+  }
+]

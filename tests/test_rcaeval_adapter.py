@@ -53,3 +53,23 @@ def test_case_to_telemetry_delta_maps_before_during_and_errors() -> None:
     assert "frontend-external" not in telemetry["dep_errors_delta"]
     assert "main" not in telemetry["dep_avg_latency_ms"]
     assert telemetry["app_up"] == 1.0
+
+
+def test_traces_to_summary_extracts_self_time_and_call_graph() -> None:
+    pd = pytest.importorskip("pandas")
+    from scripts.eval_rcaeval import traces_to_summary
+
+    df = pd.DataFrame(
+        [
+            {"spanID": "s1", "parentSpanID": "", "serviceName": "gateway", "startTimeMillis": 5000, "duration": 500, "statusCode": 0},
+            {"spanID": "s2", "parentSpanID": "s1", "serviceName": "backend", "startTimeMillis": 5010, "duration": 420, "statusCode": 0},
+            {"spanID": "s3", "parentSpanID": "", "serviceName": "gateway", "startTimeMillis": 15000, "duration": 1500, "statusCode": 0},
+            {"spanID": "s4", "parentSpanID": "s3", "serviceName": "backend", "startTimeMillis": 15010, "duration": 1400, "statusCode": 2},
+        ]
+    )
+    anomalies, graph = traces_to_summary(df, inject_time=10)
+    assert graph == {"gateway": ["backend"]}
+    assert anomalies["gateway"]["self_time_series"]["before"] == [80.0]
+    assert anomalies["gateway"]["self_time_series"]["during"] == [100.0]
+    assert anomalies["backend"]["self_time_series"]["during"] == [1400.0]
+    assert anomalies["backend"]["error_series"]["during"] == [1.0]

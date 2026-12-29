@@ -130,3 +130,23 @@ Failure analysis on `RE1-TT` showed that pure `max(z)` was dominated by single n
 - **Note on onset heuristic:** pure earliest `3σ` crossing was also tested on `RE1` in exploratory analysis and **performed worse** (`18/25` OB, `15/25` SS, `9/25` TT) due to scrape jitter across independent metrics, so it was rejected rather than added.
 - **Honest limitations:** `RE2-TT` (TrainTicket with socket faults) remains the hardest slice (`16/30 = 53.3%` Top-1, `23/30 = 76.7%` Top-3), still `+23.3 pp` T1 / `+30.0 pp` T3 above `max z-score` (`30.0% / 46.7%`). Further gains on dense call graphs likely require multimodal traces/logs (available in `RE2`).
 - **Reproduce:** `python -m scripts.eval_rcaeval --dataset RE2-OB --no-write-report` (and `RE1-OB`, `RE1-SS`, `RE1-TT`, `RE2-SS`, `RE2-TT`). Outputs: `data/incident_factory/rcaeval_results.json`, `rcaeval_re1-ss_results.json`, `rcaeval_re1-tt_results.json`, `rcaeval_re2-ob_results.json`, `rcaeval_re2-ss_results.json`, `rcaeval_re2-tt_results.json`.
+
+## Multimodal Trace Self-Time & Call-Graph Causal Layer (`RE2` `rep=1` dev vs strictly unseen `rep=2`, `n=150`)
+
+Adding the optional pure-stdlib `src/agent/trace_localizer.py` layer (exclusive span **self-time** + directed `caller → callee` downstream-explained discounting, `caller_discount=0.5`, reusing the exact same `3σ` `sum(log1p(z))` rule with zero service/dataset hardcoding) was run **once with zero tuning** on `rep=1` (dev, `n=60`), then **frozen untouched** and evaluated on strictly unseen `rep=2` (`n=90`, including trace-less `RE2-SS` fallback check):
+
+| Suite | Role | `n` | `max z-score` (`T1 / T3`) | Metrics `log1p sum` (`T1 / T3`) | **Metrics + Traces (`T1 / T3`)** | Top-1 Wilson 95% CI | Δ vs Metrics `T1` |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `RE2-OB rep=1` | dev | `30` | `24/30 (0.800) / 29/30 (0.967)` | `25/30 (0.833) / 30/30 (1.000)` | **`28/30 (0.933) / 30/30 (1.000)`** | `[0.787, 0.982]` | **`+10.0 pp`** |
+| `RE2-TT rep=1` | dev | `30` | `9/30 (0.300) / 14/30 (0.467)` | `16/30 (0.533) / 23/30 (0.767)` | **`21/30 (0.700) / 24/30 (0.800)`** | `[0.521, 0.833]` | **`+16.7 pp`** |
+| **`rep=1` subtotal** | *dev* | **`60`** | `33/60 (0.550) / 43/60 (0.717)` | `41/60 (0.683) / 53/60 (0.883)` | **`49/60 (0.817) / 54/60 (0.900)`** | `[0.701, 0.894]` | **`+13.3 pp`** |
+| **`RE2-OB rep=2`** | **UNSEEN** | `30` | `23/30 (0.767) / 29/30 (0.967)` | `27/30 (0.900) / 30/30 (1.000)` | **`28/30 (0.933) / 30/30 (1.000)`** | `[0.787, 0.982]` | **`+3.3 pp`** |
+| **`RE2-TT rep=2`** | **UNSEEN** | `30` | `15/30 (0.500) / 20/30 (0.667)` | `18/30 (0.600) / 25/30 (0.833)` | **`22/30 (0.733) / 26/30 (0.867)`** | `[0.556, 0.858]` | **`+13.3 pp`** |
+| **`RE2-SS rep=2`** | **UNSEEN fallback** *(no traces)* | `30` | `26/30 (0.867) / 30/30 (1.000)` | `29/30 (0.967) / 30/30 (1.000)` | **`29/30 (0.967) / 30/30 (1.000)`** | `[0.833, 0.994]` | `0.0 pp` |
+| **`rep=2` trace subtotal** | **UNSEEN** | **`60`** | `38/60 (0.633) / 49/60 (0.817)` | `45/60 (0.750) / 55/60 (0.917)` | **`50/60 (0.833) / 56/60 (0.933)`** | `[0.720, 0.907]` | **`+8.3 pp`** |
+| **`rep=2` all 3 systems** | **UNSEEN** | **`90`** | `64/90 (0.711) / 79/90 (0.878)` | `74/90 (0.822) / 85/90 (0.944)` | **`79/90 (0.878) / 86/90 (0.956)`** | `[0.794, 0.930]` | **`+5.6 pp`** |
+| **Pooled `OB+TT` (`rep=1+2`)** | **`n=120`** | **`120`** | `71/120 (0.592) / 92/120 (0.767)` | `86/120 (0.717) / 108/120 (0.900)` | **`99/120 (0.825) / 110/120 (0.917)`** | `[0.747, 0.883]` | **`+10.8 pp`** |
+
+- **Verdict: KEEP.** On both `RE2-OB` and `RE2-TT`, adding optional distributed-trace self-time and call-graph discounting consistently beats metrics-only across **both** `rep=1` (dev) and strictly unseen `rep=2` (`+13.3 pp` to `+16.7 pp` Top-1 on TrainTicket!), while trace-less `RE2-SS` gracefully falls back to metrics-only (`29/30 = 96.7% T1 / 30/30 = 100.0% T3`).
+- **Schema notes verified on real `traces.parquet`:** identical 11-column schema (`time`, `traceID`, `spanID`, `serviceName`, `methodName`, `operationName`, `parentSpanID`, `startTimeMillis`, `startTime` µs, `duration` µs, `statusCode`); `statusCode` is `<NA>` on `RE2-TT`, so self-time is the primary universal signal.
+- **Reproduce:** `python -m scripts.eval_rcaeval --dataset RE2-TT --repetition 2 --with-traces --drop-traces-after --no-write-report` (raw `traces.parquet` stay in gitignored `data/external/rcaeval/`).

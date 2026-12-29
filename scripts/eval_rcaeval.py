@@ -12,6 +12,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import shutil
+import subprocess
 import urllib.request
 from collections import Counter
 from pathlib import Path
@@ -58,8 +60,35 @@ def _download(url: str, dest: Path) -> None:
     if dest.exists() and dest.stat().st_size > 0:
         return
     print(f"Downloading {url} -> {dest}")
+    curl_bin = shutil.which("curl") or shutil.which("curl.exe")
+    if curl_bin:
+        proc = subprocess.run(
+            [
+                curl_bin,
+                "-L",
+                "--fail",
+                "--retry",
+                "3",
+                "--retry-delay",
+                "2",
+                "--connect-timeout",
+                "20",
+                "--max-time",
+                "180",
+                "-sS",
+                "-o",
+                str(dest),
+                url,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0 and dest.exists() and dest.stat().st_size > 0:
+            return
+        dest.unlink(missing_ok=True)
+        raise RuntimeError(f"curl download failed ({proc.returncode}) for {url}: {proc.stderr.strip()[:200]}")
     request = urllib.request.Request(url, headers={"User-Agent": "incident-triage-agent/rcaeval-eval"})
-    with urllib.request.urlopen(request, timeout=120) as response, dest.open("wb") as handle:
+    with urllib.request.urlopen(request, timeout=180) as response, dest.open("wb") as handle:
         handle.write(response.read())
 
 
@@ -68,11 +97,85 @@ def _ensure_index() -> Path:
     return INDEX_PATH
 
 
-def _ensure_case(case_id: str) -> Path:
+def _ensure_case(case_id: str, *, with_traces: bool = False, has_traces: bool = False) -> Path:
     case_dir = CASES_DIR / case_id
     _download(f"{HF_BASE}/{case_id}/metrics.parquet", case_dir / "metrics.parquet")
     _download(f"{HF_BASE}/{case_id}/inject_time.txt", case_dir / "inject_time.txt")
+    cache_path = DATA_DIR / "cache" / f"{case_id}_traces.json"
+    if with_traces and has_traces and not cache_path.exists():
+        _download(f"{HF_BASE}/{case_id}/traces.parquet", case_dir / "traces.parquet")
     return case_dir
+
+
+def traces_to_summary(
+    traces_df: Any,
+    inject_time: int,
+) -> tuple[dict[str, dict[str, dict[str, list[float]]]], dict[str, list[str]]]:
+    """Vectorized extraction of 1-second self-time/error series and caller->callee call graph.
+
+    Matches the verified RCAEval RE2 11-column schema: ``spanID``, ``parentSpanID``,
+    ``serviceName``, ``startTimeMillis``, ``duration`` (microseconds), ``statusCode``.
+    """
+    required = {"spanID", "parentSpanID", "serviceName", "startTimeMillis", "duration"}
+    if traces_df is None or traces_df.empty or not required.issubset(set(traces_df.columns)):
+        return {}, {}
+
+    cols = ["spanID", "parentSpanID", "serviceName", "startTimeMillis", "duration"]
+    has_status = "statusCode" in traces_df.columns
+    if has_status:
+        cols.append("statusCode")
+    work = traces_df[cols].copy()
+    work["serviceName"] = work["serviceName"].astype(str).str.strip().str.lower()
+    work = work[~work["serviceName"].isin({"", "nan", "none", "<na>", "passthroughcluster", "frontend-external", "main"})]
+    if work.empty:
+        return {}, {}
+
+    work["spanID"] = work["spanID"].astype(str)
+    work["parentSpanID"] = work["parentSpanID"].fillna("").astype(str)
+    work["duration"] = work["duration"].astype(float).clip(lower=0.0)
+    work["sec"] = (work["startTimeMillis"].astype(float) // 1000.0).astype("int64")
+
+    # Exclusive self-time via vectorized parent->child duration subtraction (clamped >= 0).
+    child_dur = work[work["parentSpanID"] != ""].groupby("parentSpanID", sort=False)["duration"].sum()
+    work["child_dur"] = work["spanID"].map(child_dur).fillna(0.0)
+    work["self_time"] = (work["duration"] - work["child_dur"]).clip(lower=0.0)
+
+    # Directed caller -> callee service graph (exclude self-loops and missing parents).
+    span_svc = work[["spanID", "serviceName"]].drop_duplicates("spanID").set_index("spanID")["serviceName"]
+    edges_df = work[work["parentSpanID"] != ""][["parentSpanID", "serviceName"]].copy()
+    edges_df["caller"] = edges_df["parentSpanID"].map(span_svc)
+    edges_df = edges_df.dropna(subset=["caller"])
+    edges_df = edges_df[edges_df["caller"] != edges_df["serviceName"]]
+    graph_sets: dict[str, set[str]] = {}
+    for caller, callee in edges_df[["caller", "serviceName"]].drop_duplicates().itertuples(index=False):
+        graph_sets.setdefault(str(caller), set()).add(str(callee))
+    trace_graph = {k: sorted(v) for k, v in sorted(graph_sets.items())}
+
+    # Bucket self-time into 1-second averages split at inject_time (matching metrics resolution).
+    sec_agg = work.groupby(["serviceName", "sec"], sort=False)["self_time"].mean().reset_index()
+    anomalies: dict[str, dict[str, dict[str, list[float]]]] = {}
+    for svc, grp in sec_agg.groupby("serviceName", sort=False):
+        before_vals = grp[grp["sec"] < inject_time]["self_time"].round(2).tolist()
+        during_vals = grp[grp["sec"] >= inject_time]["self_time"].round(2).tolist()
+        if before_vals and during_vals:
+            anomalies[str(svc)] = {"self_time_series": {"before": before_vals, "during": during_vals}}
+
+    if has_status:
+        status_valid = work["statusCode"].dropna()
+        if not status_valid.empty:
+            err_work = work.loc[status_valid.index, ["serviceName", "sec", "statusCode"]].copy()
+            err_work["is_err"] = (err_work["statusCode"].astype(float) > 0.0).astype(float)
+            err_agg = err_work.groupby(["serviceName", "sec"], sort=False)["is_err"].mean().reset_index()
+            for svc, grp in err_agg.groupby("serviceName", sort=False):
+                before_vals = grp[grp["sec"] < inject_time]["is_err"].round(4).tolist()
+                during_vals = grp[grp["sec"] >= inject_time]["is_err"].round(4).tolist()
+                if before_vals and during_vals:
+                    anomalies.setdefault(str(svc), {})["error_series"] = {
+                        "before": before_vals,
+                        "during": during_vals,
+                    }
+
+    return anomalies, trace_graph
 
 
 def _parse_metric_column(column: str) -> tuple[str | None, str | None]:
@@ -230,32 +333,73 @@ def _fmt_ci(hits: int, total: int) -> str:
     return f"[{low:.3f}, {high:.3f}]"
 
 
-def _load_slice(dataset: str = DATASET) -> list[dict[str, Any]]:
+def _load_slice(
+    dataset: str = DATASET,
+    *,
+    repetition: int = REPETITION,
+    with_traces: bool = False,
+) -> list[dict[str, Any]]:
     pd = _require_pandas()
     index = pd.read_parquet(_ensure_index())
-    selected = index[(index["dataset"] == dataset) & (index["repetition"] == REPETITION)]
+    selected = index[(index["dataset"] == dataset) & (index["repetition"] == repetition)]
     selected = selected.sort_values(["fault", "root_cause_service"])
     cases: list[dict[str, Any]] = []
     for _, row in selected.iterrows():
         case_id = str(row["case"])
-        case_dir = _ensure_case(case_id)
+        has_traces = bool(row.get("has_traces", False))
+        case_dir = _ensure_case(case_id, with_traces=with_traces, has_traces=has_traces)
         cases.append(
             {
                 "case": case_id,
                 "fault": str(row["fault"]),
                 "root_cause_service": str(row["root_cause_service"]),
                 "metrics_path": case_dir / "metrics.parquet",
+                "traces_path": case_dir / "traces.parquet",
+                "has_traces": has_traces,
                 "inject_time": int((case_dir / "inject_time.txt").read_text(encoding="utf-8").strip()),
             }
         )
     return cases
 
 
-def _evaluate(dataset: str = DATASET) -> tuple[list[dict[str, Any]], list[str]]:
+def _load_or_build_trace_summary(
+    case: dict[str, Any],
+    *,
+    pd: Any,
+    drop_traces_after: bool = False,
+) -> tuple[dict[str, dict[str, dict[str, list[float]]]], dict[str, list[str]]]:
+    if not case.get("has_traces"):
+        return {}, {}
+    cache_path = DATA_DIR / "cache" / f"{case['case']}_traces.json"
+    if cache_path.exists():
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        return cached.get("anomalies") or {}, cached.get("graph") or {}
+    traces_path: Path = case["traces_path"]
+    if not traces_path.exists():
+        return {}, {}
+    tdf = pd.read_parquet(traces_path)
+    anomalies, graph = traces_to_summary(tdf, case["inject_time"])
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(
+        json.dumps({"anomalies": anomalies, "graph": graph}, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    if drop_traces_after:
+        traces_path.unlink(missing_ok=True)
+    return anomalies, graph
+
+
+def _evaluate(
+    dataset: str = DATASET,
+    *,
+    repetition: int = REPETITION,
+    with_traces: bool = False,
+    drop_traces_after: bool = False,
+) -> tuple[list[dict[str, Any]], list[str]]:
     pd = _require_pandas()
-    cases = _load_slice(dataset)
+    cases = _load_slice(dataset, repetition=repetition, with_traces=with_traces)
     if not cases:
-        raise RuntimeError(f"No RCAEval cases found for {dataset} repetition={REPETITION}")
+        raise RuntimeError(f"No RCAEval cases found for {dataset} repetition={repetition}")
 
     counts = Counter(case["root_cause_service"] for case in cases)
     constant_rank = [service for service, _ in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
@@ -267,6 +411,15 @@ def _evaluate(dataset: str = DATASET) -> tuple[list[dict[str, Any]], list[str]]:
         df = pd.read_parquet(case["metrics_path"])
         inject_time = case["inject_time"]
         telemetry = case_to_telemetry_delta(df, inject_time)
+        if with_traces:
+            trace_anomalies, trace_graph = _load_or_build_trace_summary(
+                case,
+                pd=pd,
+                drop_traces_after=drop_traces_after,
+            )
+            if trace_anomalies:
+                telemetry["service_trace_anomalies"] = trace_anomalies
+                telemetry["trace_graph"] = trace_graph
         localization = localize_from_telemetry(telemetry)
         z_rank = _rank_zscore(df, inject_time)
         rel_rank = _rank_relative_spike(df, inject_time)
@@ -456,17 +609,35 @@ def main() -> None:
         default=DATASET,
         choices=("RE1-OB", "RE1-SS", "RE1-TT", "RE2-OB", "RE2-SS", "RE2-TT"),
     )
+    parser.add_argument("--repetition", type=int, default=REPETITION, choices=(1, 2, 3))
+    parser.add_argument("--with-traces", action="store_true")
+    parser.add_argument("--drop-traces-after", action="store_true")
     parser.add_argument("--no-write-report", action="store_true")
     args = parser.parse_args()
-    rows, constant_top3 = _evaluate(args.dataset)
-    out_json = RESULTS_PATH if args.dataset == "RE1-OB" else RESULTS_PATH.with_name(f"rcaeval_{args.dataset.lower()}_results.json")
+    rows, constant_top3 = _evaluate(
+        args.dataset,
+        repetition=args.repetition,
+        with_traces=args.with_traces,
+        drop_traces_after=args.drop_traces_after,
+    )
+    suffix_parts = [args.dataset.lower()]
+    if args.repetition != 1:
+        suffix_parts.append(f"rep{args.repetition}")
+    if args.with_traces:
+        suffix_parts.append("traces")
+    out_json = (
+        RESULTS_PATH
+        if args.dataset == "RE1-OB" and args.repetition == 1 and not args.with_traces
+        else RESULTS_PATH.with_name(f"rcaeval_{'_'.join(suffix_parts)}_results.json")
+    )
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    if args.dataset == "RE1-OB" and not args.no_write_report:
+    if args.dataset == "RE1-OB" and args.repetition == 1 and not args.with_traces and not args.no_write_report:
         _write_report(rows, constant_top3)
 
     total = len(rows)
-    print(f"RCAEval {args.dataset} slice: n={total}")
+    tag = f"{args.dataset} rep={args.repetition} traces={args.with_traces}"
+    print(f"RCAEval {tag} slice: n={total}")
     for label, key in (
         ("localizer Top-1", "localizer_top1_hit"),
         ("localizer Top-3", "localizer_top3_hit"),
