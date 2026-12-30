@@ -1,0 +1,38 @@
+{
+  "total_judged": 1200,
+  "judge_model": "deepseek-v4.1-flash",
+  "verdicts_all": {
+    "OOD": 621,
+    "EXACT_MATCH": 115,
+    "PARTIAL": 122,
+    "UNCOVERED": 342
+  },
+  "verdicts_by_split": {
+    "train": {
+      "OOD": 382,
+      "EXACT_MATCH": 84,
+      "PARTIAL": 74,
+      "UNCOVERED": 180
+    },
+    "cal": {
+      "PARTIAL": 28,
+      "OOD": 131,
+      "UNCOVERED": 68,
+      "EXACT_MATCH": 13
+    },
+    "test": {
+      "UNCOVERED": 94,
+      "PARTIAL": 20,
+      "OOD": 108,
+      "EXACT_MATCH": 18
+    }
+  },
+  "test_slice_b_strict_miss_verdicts": {
+    "UNCOVERED": 89,
+    "OOD": 102,
+    "PARTIAL": 17,
+    "EXACT_MATCH": 11
+  },
+  "train_only_new_runbook_candidates": 180,
+  "blind_audit_50_path": "data/external/real_v5/blind_audit_50_test.jsonl"
+}

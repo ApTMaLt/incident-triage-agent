@@ -391,3 +391,34 @@ ChromaDB rebuilt on `Qwen/Qwen3-Embedding-0.6B-Q` (`100` runbooks, `484` chunks;
 
 - **5-mode Cost-Cascade (`E2E69`, `n=69`, `benchmarks/results/v4_2_cost_cascade_eval.json`):** `strict_rule` `0.0%` (`$0.087632`, `14.00 s`) → `v3 LR` `1.4%` (`$0.086362`, `13.80 s`) → `v4.1 MiniLM` `27.5%` (`$0.063501`, `10.16 s`) → **`v4.2 Qwen3` `47.8%` deflection / savings (`$0.045721`, `7.79 s`)**.
 - **Cold-start `unseen_v3` (`n=8`):** **`FAST_PATH = 3/8`** (`u3_redis_wrongtype` `p=0.989`, `u3_nginx_504` `p=0.962`, `u3_nginx_proxy_timeout → nginx_504_gateway_timeout.md` `p=0.964` — semantically matching runbook, conservatively flagged `false_fast=1` because `runbook_hint=None`); uncovered `u3_pg_lock_timeout` (`0.140`), `u3_redis_maxclients` (`0.003`), `u3_cascade_redis_latency_pg` (`0.261`) safely blocked as `SAFE_ABSTAIN`.
+
+## Stage 12 — `SRE-Jev v5`: Real-World Chronological Benchmark (`1,200` Posts, `24` Services, `2019–2026` Test) & `100 → 250` Scale Test
+
+Eliminating synthetic-paraphrase bias via a real public dataset (`scripts/mine_real_incidents_v2.py`, `scripts/judge_real_v5_corp.py` with `deepseek-v4.1-flash`, `0` errors / `0` 429s / `0` secrets):
+- **Sources:** `1,164` StackExchange (`dba`, `serverfault`, `devops`, `stackoverflow`, `unix`) + `36` ops-filtered closed GitHub Issues across **`24` services**.
+- **Strict chronological split:** `train = 720` (`<= 2017-10-08`), `cal = 240` (`>= 2017-10-11`), frozen future **`real_test_v2 = 240`** (`2019-08-02 .. 2026-05-11`).
+- **4 anti-leakage guardrails:** (1) all `150` drafted new runbooks came **strictly from `split == 'train'`** (`0` cal/test leaks verified by manifest assert); (2) LLM judge received **`union(top-5 Qwen3 + top-3 BM25)`** (6–8 unique candidates); (3) 97% StackExchange ops density; (4) blind `n=50` manual audit file exported (`blind_audit_50_test.jsonl`, judge verdicts hidden — pending human labeling for Cohen's κ).
+
+### 4-Slice Evaluation on Frozen `real_test_v2` (`100` runbooks, `scripts/eval_jev_v5_real.py` → `benchmarks/results/jev_v5_real_eval.json`)
+
+| Model (standalone, zero kNN bypass) | `tau_hi/lo` | `TP / 18` | `FP` | `Precision` | `FPR` | `PR-AUC` | Slice A (`strict HIT`, `n=21`) | Slice B (`strict MISS`, `n=219`) | `UNCOVERED` (`94`) | `OOD` (`108`) | `E2E69` | `Adv152` |
+|---|---|---:|---:|---:|---:|---:|---|---|---|---|---:|---:|
+| **`strict_rule`** | exact | `6/18` | **`15`** | **`0.29`** | **`0.068`** | — | `6/7`, **`15` FP** | `0/11`, `0` FP | **`5/94`** | **`6/108`** | — | — |
+| `v4.2_qwen3` *(zero-shot)* | `0.96/0.37` | `3/18` | **`0`** | **`1.00`** | **`0.000`** | `0.655` | `3/7`, **`0` FP** | `0/11`, `0` FP | **`0/94`** | **`0/108`** | `32/44` | `0.946` |
+| **`v5_no_ex_lr @ 0.01`** | `0.88/0.41` | **`7/18`** | **`2`** | **`0.78`** | **`0.009`** | **`0.720`** | **`6/7`, `0` FP** | `1/11`, `2` FP | **`0/94`** | `1/108` | `5/44` | `0.967` |
+| **`v5_mlp_rerank @ 0.02`** | `0.74/0.44` | **`9/18`** | **`3`** | **`0.75`** | **`0.013`** | `0.638` | **`6/7`, `0` FP** | **`3/11`, `3` FP** | **`0/94`** | `2/108` | **`38/44`** | **`0.983`** |
+
+**Key findings on real `2019–2026` incidents:**
+1. **`strict_rule` fails `71%` of the time it fires** (`6` exact right vs **`15` false hits** across `UNCOVERED`/`OOD`/`PARTIAL`/wrong-runbook). **`v5` eliminated all `15/15` false hits with zero loss in recall (`6/7, 0 FP` on Slice A!).**
+2. **On Slice B (`strict_rule == MISS`, `219/240 = 91.3%`):** `v5_mlp_rerank @ 0.02` rescued **`3/11`** real exact matches with **`0/94` `UNCOVERED` FP**, while simultaneously lifting `E2E69` **`32/44 → 38/44`** and `Adv152` **`0.946 → 0.983`**.
+3. **Honest ablation insight:** on **novel future questions without matching exemplars**, `v5_no_ex_lr` achieved the highest ranking (`PR-AUC = 0.720`, `7/18, 2 FP, FPR=0.009`); on **recurring/paraphrased queries**, `v5_mlp_rerank` dominated (`38/44`).
+
+### `100 → 250` Runbook Scale Test (`+150` `train-only` drafts, `scripts/eval_jev_v5_scale_250.py` → `benchmarks/results/jev_v5_scale_250_eval.json`)
+
+| System (`real_test_v2`, `n=240`) | `100` runbooks | `250` runbooks (`+150` train-only drafts) |
+|---|---|---|
+| `strict_rule` | `TP=6/18, FP=15, Prec=0.29, FPR=0.068` (`UNC=5/94, OOD=6/108`) | `TP=6/18, FP=15, Prec=0.29, FPR=0.068` (unchanged: `21 → 21` raw hits) |
+| `v5_no_ex_lr @ 0.02` | `TP=7/18, FP=2, Prec=0.78, FPR=0.009` (`PR=0.720`) | `TP=5/18, FP=2, Prec=0.71, FPR=0.009` (`PR=0.538`, `UNC=0/94, OOD=1/108`) |
+| `v5_mlp_rerank @ 0.02` | `TP=9/18, FP=3, Prec=0.75, FPR=0.013` (`PR=0.638`, `SlB=3/11`) | `TP=7/18, FP=4, Prec=0.64, FPR=0.018` (`PR=0.553`, `SlB=1/11, UNC=0/94, OOD=2/108`) |
+
+*(Note: `data/jev_models/router_model.json` remains `v4.2_mlp_rerank-fpr2` pending blind manual audit `n=50` Cohen's κ and `SO_holdout` / `V109` verification of `v5_mlp_rerank@0.02`.)*
