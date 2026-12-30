@@ -311,6 +311,151 @@ class AgentOrchestrator:
             logger.debug("SRE-Jev fast path skipped: %s", exc)
             return None, 0.0, [], "SLOW_PATH"
 
+    def _attach_slow_path_context(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        telemetry: dict[str, Any] | None,
+        telemetry_loc: Any,
+        probe_facts: ProbeResult | dict[str, Any] | None,
+        initial_matches: list[dict[str, Any]],
+        resolved_service: str | None,
+        jev_route: str,
+        jev_confidence: float,
+        agent_steps: list[str],
+    ) -> tuple[str | None, str | None, bool]:
+        """Inject telemetry/probe context and apply the structural SLOW_PATH pre-fetch gate."""
+        telemetry_ctx = format_telemetry_context(telemetry, telemetry_loc)
+        if telemetry_ctx and len(messages) > 1 and messages[1].get("role") == "user":
+            messages[1]["content"] = f"{messages[1]['content']}\n\n{telemetry_ctx}"
+            agent_steps.append(
+                f"Telemetry L1 localizer: {telemetry_loc.root_service or 'unknown'} ({telemetry_loc.reason})"
+            )
+        probe_ctx = format_probe_context(probe_facts)
+        if probe_ctx and len(messages) > 1 and messages[1].get("role") == "user":
+            messages[1]["content"] = f"{messages[1]['content']}\n\n{probe_ctx}"
+            agent_steps.append("Read-only diagnostic probe facts attached")
+
+        if jev_route == "SAFE_ABSTAIN":
+            agent_steps.append(f"SRE-Jev Safety Net: SAFE_ABSTAIN (confidence={jev_confidence:.3f})")
+        if not initial_matches or jev_route == "SAFE_ABSTAIN":
+            return None, None, False
+
+        top = initial_matches[0]
+        top_service_match = self._matches_service(top, resolved_service)
+        bm25_rank = top.get("bm25_rank")
+        if not (top_service_match and bm25_rank == 1):
+            reason = "no service match" if not top_service_match else f"weak lexical match bm25_rank={bm25_rank}"
+            agent_steps.append(f"Pre-fetched RAG candidate skipped on SLOW_PATH ({reason})")
+            return None, None, False
+
+        top_source = str(top.get("source_file") or "runbook.md")
+        matched_runbook = str(
+            top.get("formatted_source")
+            or runbook_service.format_source(top_source, top.get("runbook_content", ""))
+        )
+        matched_runbook_remediation = str(
+            top.get("remediation_content") or top.get("runbook_content") or ""
+        )
+        truncated = truncate_runbook_context(
+            str(top.get("runbook_content", "")),
+            remediation_content=str(top.get("remediation_content", "")),
+        )
+        guidance = (
+            "Evaluate whether it matches the incident. Only call search_knowledge_base if you need "
+            "a different runbook, and keep exact service name and error signature tokens."
+            if settings.agent_mode == "react"
+            else "Evaluate whether this candidate matches the incident based on the evidence below."
+        )
+        prefetched_block = (
+            f"\n\nPre-fetched runbook candidate from raw log ({matched_runbook}):\n{truncated}\n{guidance}"
+        )
+        if len(messages) > 1 and messages[1].get("role") == "user":
+            messages[1]["content"] = f"{messages[1]['content']}{prefetched_block}"
+        else:
+            messages.append({"role": "user", "content": prefetched_block.strip()})
+        agent_steps.append(
+            f"Pre-fetched RAG candidate reused on SLOW_PATH: {matched_runbook} "
+            f"(service_match={top_service_match}, bm25_rank={bm25_rank})"
+        )
+        return matched_runbook, matched_runbook_remediation, top_service_match
+
+    def _gather_single_turn_evidence(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        sanitized_log: str,
+        resolved_service: str | None,
+        telemetry: dict[str, Any] | None,
+        telemetry_loc: Any,
+        initial_matches: list[dict[str, Any]],
+        matched_runbook: str | None,
+        matched_runbook_remediation: str | None,
+        agent_steps: list[str],
+    ) -> tuple[str | None, str | None, str | None, str | None]:
+        """Gather deterministic RAG, socket health, and process-trace evidence for single-turn synthesis."""
+        service_health: str | None = None
+        process_trace: str | None = None
+        retrieval_query = strip_transport_wrappers(extract_high_signal_query(sanitized_log))
+        parsed = parse_log_stacktrace(retrieval_query)
+        if matched_runbook is None and not initial_matches:
+            search_query = (
+                f"{resolved_service} {retrieval_query}"
+                if resolved_service and resolved_service.lower() not in retrieval_query.lower()
+                else retrieval_query
+            )
+            search_res = search_knowledge_base(
+                query=search_query,
+                n_results=2,
+                preferred_service=resolved_service,
+            )
+            cand_list = list(search_res.get("matches") or [])
+            if (
+                cand_list
+                and self._matches_service(cand_list[0], resolved_service)
+                and (cand_list[0].get("bm25_rank") == 1 or cand_list[0].get("dense_rank") == 1)
+            ):
+                top_src = str(cand_list[0].get("source_file") or "runbook.md")
+                matched_runbook = str(
+                    cand_list[0].get("formatted_source")
+                    or runbook_service.format_source(top_src, cand_list[0].get("runbook_content", ""))
+                )
+                matched_runbook_remediation = str(
+                    cand_list[0].get("remediation_content") or cand_list[0].get("runbook_content") or ""
+                )
+                truncated = truncate_runbook_context(
+                    str(cand_list[0].get("runbook_content", "")),
+                    remediation_content=str(cand_list[0].get("remediation_content", "")),
+                )
+                messages[1]["content"] = (
+                    f"{messages[1]['content']}\n\nMatched runbook candidate ({matched_runbook}):\n{truncated}"
+                )
+                agent_steps.append(f"Deterministic RAG (service-matched): {matched_runbook}")
+        telemetry_active = telemetry is not None and telemetry_loc.reason != "no_telemetry"
+        if resolved_service:
+            if not telemetry_active:
+                try:
+                    service_health = format_socket_badge(check_service_health(resolved_service))
+                except (RuntimeError, ValueError, OSError):
+                    service_health = None
+            try:
+                trace_res = discover_process_trace(resolved_service)
+                process_trace = str(trace_res.get("summary") or "") or None
+            except (RuntimeError, ValueError, OSError):
+                process_trace = None
+        health_note = service_health or (
+            "skipped (telemetry active; host TCP unreliable for containers)" if telemetry_active else "not checked"
+        )
+        messages[1]["content"] = (
+            f"{messages[1]['content']}\n\n"
+            f"Extracted error lines:\n{retrieval_query}\n"
+            f"Parsed exception: {parsed.get('detected_exception')} — {parsed.get('root_cause_summary')}\n"
+            f"Detected service: {resolved_service or 'unknown'}\n"
+            f"Service health: {health_note}"
+        )
+        agent_steps.append(f"Single-turn evidence gathered (service={resolved_service or 'unknown'})")
+        return matched_runbook, matched_runbook_remediation, service_health, process_trace
+
     def analyze_incident(
         self,
         raw_log: str,
@@ -320,16 +465,14 @@ class AgentOrchestrator:
         probe_facts: ProbeResult | dict[str, Any] | None = None,
         env_context: dict[str, Any] | None = None,
     ) -> IncidentReport:
-        """Run System-1 SRE-Jev cascade -> System-2 ReAct + Process Mining -> structured IncidentReport."""
+        """Run System-1 two-stage cascade (ExemplarMemory + SRE-Jev) -> System-2 LLM -> IncidentReport."""
         started_at = time.perf_counter()
         turns_limit = max_turns or settings.max_react_turns
         sanitized_log = sanitize_log(raw_log)
         text_service = detect_target_service(sanitized_log, service)
         telemetry_loc = localize_from_telemetry(telemetry, fallback_service=text_service)
-        # Explicit caller `service` wins; otherwise RED telemetry localization beats proxy-biased text regex.
         resolved_service = service or (telemetry_loc.root_service if telemetry else text_service)
 
-        # Strict non-incident gate: skip LLM only when EVERY line is verified healthy 200 access telemetry.
         if settings.agent_mode == "single_turn" and is_healthy_telemetry_only(sanitized_log):
             duration = time.perf_counter() - started_at
             metrics_registry.record_inference_duration(duration, route="FAST_NO_INCIDENT")
@@ -365,67 +508,20 @@ class AgentOrchestrator:
             get_single_turn_system_prompt() if settings.agent_mode == "single_turn" else get_system_prompt()
         )
         messages = prepare_initial_messages(sanitized_log, service, system_prompt)
-        matched_runbook: str | None = None
-        matched_runbook_remediation: str | None = None
-        initial_service_match = False
+        agent_steps: list[str] = []
+        matched_runbook, matched_runbook_remediation, initial_service_match = self._attach_slow_path_context(
+            messages,
+            telemetry=telemetry,
+            telemetry_loc=telemetry_loc,
+            probe_facts=probe_facts,
+            initial_matches=initial_matches,
+            resolved_service=resolved_service,
+            jev_route=jev_route,
+            jev_confidence=jev_confidence,
+            agent_steps=agent_steps,
+        )
         service_health: str | None = None
         process_trace: str | None = None
-        agent_steps: list[str] = []
-        telemetry_ctx = format_telemetry_context(telemetry, telemetry_loc)
-        if telemetry_ctx and len(messages) > 1 and messages[1].get("role") == "user":
-            messages[1]["content"] = f"{messages[1]['content']}\n\n{telemetry_ctx}"
-            agent_steps.append(
-                f"Telemetry L1 localizer: {telemetry_loc.root_service or 'unknown'} ({telemetry_loc.reason})"
-            )
-        probe_ctx = format_probe_context(probe_facts)
-        if probe_ctx and len(messages) > 1 and messages[1].get("role") == "user":
-            messages[1]["content"] = f"{messages[1]['content']}\n\n{probe_ctx}"
-            agent_steps.append("Read-only diagnostic probe facts attached")
-
-        if jev_route == "SAFE_ABSTAIN":
-            agent_steps.append(f"SRE-Jev Safety Net: SAFE_ABSTAIN (confidence={jev_confidence:.3f})")
-        if initial_matches and jev_route != "SAFE_ABSTAIN":
-            top = initial_matches[0]
-            top_service_match = self._matches_service(top, resolved_service)
-            bm25_rank = top.get("bm25_rank")
-            has_bm25_top1 = bm25_rank == 1
-            # Structural gate (no magic threshold): only anchor SLOW_PATH when BOTH service matches
-            # AND the candidate is the #1 lexical BM25 match — prevents same-service wrong-fault anchoring
-            # (e.g. pool_exhaustion.md for UndefinedColumn or connection reset on small local LLMs).
-            if top_service_match and has_bm25_top1:
-                top_source = str(top.get("source_file") or "runbook.md")
-                matched_runbook = str(
-                    top.get("formatted_source")
-                    or runbook_service.format_source(top_source, top.get("runbook_content", ""))
-                )
-                matched_runbook_remediation = str(
-                    top.get("remediation_content") or top.get("runbook_content") or ""
-                )
-                initial_service_match = top_service_match
-                truncated = truncate_runbook_context(
-                    str(top.get("runbook_content", "")),
-                    remediation_content=str(top.get("remediation_content", "")),
-                )
-                if settings.agent_mode == "react":
-                    guidance = (
-                        "Evaluate whether it matches the incident. Only call search_knowledge_base if you need "
-                        "a different runbook, and keep exact service name and error signature tokens."
-                    )
-                else:
-                    guidance = "Evaluate whether this candidate matches the incident based on the evidence below."
-                prefetched_block = f"\n\nPre-fetched runbook candidate from raw log ({matched_runbook}):\n{truncated}\n{guidance}"
-                if len(messages) > 1 and messages[1].get("role") == "user":
-                    messages[1]["content"] = f"{messages[1]['content']}{prefetched_block}"
-                else:
-                    messages.append({"role": "user", "content": prefetched_block.strip()})
-                agent_steps.append(
-                    f"Pre-fetched RAG candidate reused on SLOW_PATH: {matched_runbook} "
-                    f"(service_match={initial_service_match}, bm25_rank={bm25_rank})"
-                )
-            else:
-                reason = "no service match" if not top_service_match else f"weak lexical match bm25_rank={bm25_rank}"
-                agent_steps.append(f"Pre-fetched RAG candidate skipped on SLOW_PATH ({reason})")
-
         usage_accumulator: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "reasoning_tokens": 0}
         acquired = _inference_semaphore.acquire(timeout=settings.inference_queue_timeout_seconds)
         if not acquired:
@@ -436,62 +532,19 @@ class AgentOrchestrator:
         try:
             if settings.agent_mode == "single_turn":
                 with log_stage_duration(logger, "deterministic_gather"):
-                    retrieval_query = strip_transport_wrappers(extract_high_signal_query(sanitized_log))
-                    parsed = parse_log_stacktrace(retrieval_query)
-                    if matched_runbook is None and not initial_matches:
-                        search_query = (
-                            f"{resolved_service} {retrieval_query}"
-                            if resolved_service and resolved_service.lower() not in retrieval_query.lower()
-                            else retrieval_query
+                    matched_runbook, matched_runbook_remediation, service_health, process_trace = (
+                        self._gather_single_turn_evidence(
+                            messages,
+                            sanitized_log=sanitized_log,
+                            resolved_service=resolved_service,
+                            telemetry=telemetry,
+                            telemetry_loc=telemetry_loc,
+                            initial_matches=initial_matches,
+                            matched_runbook=matched_runbook,
+                            matched_runbook_remediation=matched_runbook_remediation,
+                            agent_steps=agent_steps,
                         )
-                        search_res = search_knowledge_base(
-                            query=search_query,
-                            n_results=2,
-                            preferred_service=resolved_service,
-                        )
-                        cand_list = list(search_res.get("matches") or [])
-                        if (
-                            cand_list
-                            and self._matches_service(cand_list[0], resolved_service)
-                            and (cand_list[0].get("bm25_rank") == 1 or cand_list[0].get("dense_rank") == 1)
-                        ):
-                            top_src = str(cand_list[0].get("source_file") or "runbook.md")
-                            matched_runbook = str(
-                                cand_list[0].get("formatted_source")
-                                or runbook_service.format_source(top_src, cand_list[0].get("runbook_content", ""))
-                            )
-                            matched_runbook_remediation = str(
-                                cand_list[0].get("remediation_content") or cand_list[0].get("runbook_content") or ""
-                            )
-                            truncated = truncate_runbook_context(
-                                str(cand_list[0].get("runbook_content", "")),
-                                remediation_content=str(cand_list[0].get("remediation_content", "")),
-                            )
-                            messages[1]["content"] = (
-                                f"{messages[1]['content']}\n\nMatched runbook candidate ({matched_runbook}):\n{truncated}"
-                            )
-                            agent_steps.append(f"Deterministic RAG (service-matched): {matched_runbook}")
-                    telemetry_active = telemetry is not None and telemetry_loc.reason != "no_telemetry"
-                    if resolved_service:
-                        if not telemetry_active:
-                            try:
-                                service_health = format_socket_badge(check_service_health(resolved_service))
-                            except (RuntimeError, ValueError, OSError):
-                                service_health = None
-                        try:
-                            trace_res = discover_process_trace(resolved_service)
-                            process_trace = str(trace_res.get("summary") or "") or None
-                        except (RuntimeError, ValueError, OSError):
-                            process_trace = None
-                    health_note = service_health or ("skipped (telemetry active; host TCP unreliable for containers)" if telemetry_active else "not checked")
-                    messages[1]["content"] = (
-                        f"{messages[1]['content']}\n\n"
-                        f"Extracted error lines:\n{retrieval_query}\n"
-                        f"Parsed exception: {parsed.get('detected_exception')} — {parsed.get('root_cause_summary')}\n"
-                        f"Detected service: {resolved_service or 'unknown'}\n"
-                        f"Service health: {health_note}"
                     )
-                    agent_steps.append(f"Single-turn evidence gathered (service={resolved_service or 'unknown'})")
             else:
                 with log_stage_duration(logger, "react_loop"):
                     matched_runbook, service_health, process_trace = self._run_tool_calling_loop(
@@ -530,7 +583,6 @@ class AgentOrchestrator:
             metrics_registry.record_inference_duration(duration, route="SLOW_REACT_PM")
             prompt_tokens = usage_accumulator["prompt_tokens"]
             completion_tokens = usage_accumulator["completion_tokens"]
-            reasoning_tokens = usage_accumulator["reasoning_tokens"]
             return report.model_copy(
                 update={
                     "execution_route": ExecutionRoute.SLOW_REACT_PM,
@@ -538,10 +590,8 @@ class AgentOrchestrator:
                     "processing_time_sec": round(duration, 4),
                     "prompt_tokens": prompt_tokens,
                     "completion_tokens": completion_tokens,
-                    "reasoning_tokens": reasoning_tokens,
-                    "estimated_llm_cost_usd": settings.estimate_llm_cost_usd(
-                        prompt_tokens, completion_tokens
-                    ),
+                    "reasoning_tokens": usage_accumulator["reasoning_tokens"],
+                    "estimated_llm_cost_usd": settings.estimate_llm_cost_usd(prompt_tokens, completion_tokens),
                     "llm_model_used": self.model_name,
                 }
             )

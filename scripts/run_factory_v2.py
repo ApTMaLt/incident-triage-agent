@@ -25,8 +25,8 @@ from scripts.run_incident_factory import (
 from src.agent.readonly_probes import run_readonly_probes
 from src.agent.telemetry_localizer import localize_from_telemetry
 
-DEV_OUT = Path("data/incident_factory/factory_v2_episodes.jsonl")
-UNSEEN_V2_OUT = Path("data/incident_factory/unseen_v2_episodes.jsonl")
+DEV_OUT = Path("benchmarks/results/factory_v2_episodes.jsonl")
+UNSEEN_V2_OUT = Path("benchmarks/results/unseen_v2_episodes.jsonl")
 
 
 def _wait_v2_healthy(timeout_s: float = 25.0) -> bool:

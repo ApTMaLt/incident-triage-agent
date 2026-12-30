@@ -14,7 +14,7 @@ from src.jev.features import extract_retrieval_signals
 from src.rag.bm25 import BM25Scorer
 from src.rag.retriever import RunbookRetriever
 
-EPISODES_PATH = Path("data/incident_factory/episodes.jsonl")
+EPISODES_PATH = Path("benchmarks/results/episodes.jsonl")
 
 FAULT_TO_RUNBOOK_HINT: dict[str, str | None] = {
     "pg_pool_exhaustion": "postgresql_pool_exhaustion",

@@ -12,8 +12,8 @@ from src.agent.telemetry_localizer import localize_from_telemetry
 from src.agent.tools.log_parser import extract_high_signal_query
 from src.core.config import settings
 
-EPISODES_PATH = Path("data/incident_factory/episodes.jsonl")
-OUT_PATH = Path("data/incident_factory/live_agent_results.json")
+EPISODES_PATH = Path("benchmarks/results/episodes.jsonl")
+OUT_PATH = Path("benchmarks/results/live_agent_results.json")
 
 FAULT_TO_RUNBOOK_HINT: dict[str, str | None] = {
     "pg_pool_exhaustion": "postgresql_pool_exhaustion",

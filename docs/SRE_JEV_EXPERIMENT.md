@@ -305,7 +305,7 @@ Measured on the 105 positive cases of `data/benchmark_cases.json` against 100 ru
 
 ## Phase 6 — Cost-Cascade Evaluation on Frozen `unseen_v3` (`n=8`)
 
-Measured with the active `v3-scaled-11-conformal` artifact on `data/incident_factory/unseen_v3_episodes.jsonl` (`db86fd2`):
+Measured with the active `v3-scaled-11-conformal` artifact on `benchmarks/results/unseen_v3_episodes.jsonl` (`db86fd2`):
 
 - **`FAST_PATH`: `0/8`** (conformal `tau_hi=0.99`; no false fast-paths).
 - **`SAFE_ABSTAIN`: `4/8`**; **`SLOW_PATH`: `4/8`**.

@@ -21,7 +21,7 @@ from src.core.config import settings
 from src.jev.features import _canonical_service
 
 MODEL_NAME = "Qwen/Qwen3-Embedding-0.6B-Q"
-EPISODES_PATH = Path("data/incident_factory/unseen_v3_episodes.jsonl")
+EPISODES_PATH = Path("benchmarks/results/unseen_v3_episodes.jsonl")
 DRAFTS_DIR = Path("docs/evidence/phase6b")
 PG_DRAFT = "auto_postgresql_86687202.md"
 REDIS_DRAFT = "auto_redis_c6e7c949.md"

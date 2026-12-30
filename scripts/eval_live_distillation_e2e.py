@@ -64,8 +64,8 @@ from src.rag.runbook_service import RunbookService
 from src.rag.vector_store import VectorStoreManager
 from src.schemas.incident import RiskLevel
 
-EPISODES_PATH = Path("data/incident_factory/unseen_v3_episodes.jsonl")
-RESULTS_PATH = Path("data/incident_factory/live_distillation_e2e_results.json")
+EPISODES_PATH = Path("benchmarks/results/unseen_v3_episodes.jsonl")
+RESULTS_PATH = Path("benchmarks/results/live_distillation_e2e_results.json")
 REPORT_PATH = Path("docs/LIVE_DISTILLATION_REPORT.md")
 POOL_PATH = Path("data/external/jev_training_pool.jsonl")
 
@@ -917,7 +917,7 @@ def _write_report(results: dict[str, Any], path: Path = REPORT_PATH) -> None:
     lines.append("# Live Closed-Loop Distillation Report — Phase 6b (`unseen_v3`)")
     lines.append("")
     lines.append(
-        "**Scope:** frozen `data/incident_factory/unseen_v3_episodes.jsonl` (commit `db86fd2`). "
+        "**Scope:** frozen `benchmarks/results/unseen_v3_episodes.jsonl` (commit `db86fd2`). "
         "All mutations (runbooks copy, ChromaDB, drafts, feedback JSONL, SRE-Jev model copy) happen "
         "inside `tempfile.TemporaryDirectory()`. Production `data/runbooks/`, "
         "`data/jev_models/router_model.json`, `data/jev_models/feedback_dataset.jsonl` and the frozen "

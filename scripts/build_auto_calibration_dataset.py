@@ -37,7 +37,7 @@ SE_API_URL = "https://api.stackexchange.com/2.3/search/advanced"
 CACHE_DIR = Path("data/external/se_calibration")
 RAW_CACHE_PATH = CACHE_DIR / "se_raw_questions.jsonl"
 DEFAULT_OUT_JSONL = Path("data/real_incidents_se.jsonl")
-DEFAULT_REPORT_JSON = Path("data/incident_factory/se_calibration_report.json")
+DEFAULT_REPORT_JSON = Path("benchmarks/results/se_calibration_report.json")
 SERVICES = ("postgresql", "redis", "nginx", "docker", "kubernetes", "kafka")
 
 _SO_ID_RE = re.compile(r"stackoverflow\.com/questions/(\d+)|StackOverflow #(\d+)", re.IGNORECASE)

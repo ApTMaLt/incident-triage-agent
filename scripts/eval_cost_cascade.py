@@ -32,8 +32,8 @@ from src.core.ollama_client import ollama_provider
 from src.jev.arbiter import jev_arbiter
 from src.jev.features import extract_retrieval_signals
 
-EPISODES_PATH = Path("data/incident_factory/unseen_v3_episodes.jsonl")
-RESULTS_PATH = Path("data/incident_factory/cost_cascade_results.json")
+EPISODES_PATH = Path("benchmarks/results/unseen_v3_episodes.jsonl")
+RESULTS_PATH = Path("benchmarks/results/cost_cascade_results.json")
 REPORT_PATH = Path("docs/COST_CASCADE_REPORT.md")
 
 DEFAULT_REMOTE_MODEL = "deepseek-v4.1-flash"
@@ -759,7 +759,7 @@ def _write_report(results: dict[str, Any], path: Path = REPORT_PATH) -> None:
     lines.append("# Cost-Cascade Report — Phase 6 (`unseen_v3`, n=8)")
     lines.append("")
     lines.append(
-        "**Scope:** frozen `data/incident_factory/unseen_v3_episodes.jsonl` (commit `db86fd2`), "
+        "**Scope:** frozen `benchmarks/results/unseen_v3_episodes.jsonl` (commit `db86fd2`), "
         "same 8 episodes for all modes. No frozen data, localizer, or runbooks were modified."
     )
     lines.append("")

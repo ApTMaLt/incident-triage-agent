@@ -29,7 +29,7 @@ from src.rag.retriever import RunbookRetriever
 from src.rag.runbook_service import RunbookService
 from src.rag.vector_store import VectorStoreManager
 
-EPISODES_PATH = Path("data/incident_factory/unseen_v3_episodes.jsonl")
+EPISODES_PATH = Path("benchmarks/results/unseen_v3_episodes.jsonl")
 DRAFTS_DIR = Path("docs/evidence/phase6b")
 PG_DRAFT = "auto_postgresql_86687202.md"
 REDIS_DRAFT = "auto_redis_c6e7c949.md"

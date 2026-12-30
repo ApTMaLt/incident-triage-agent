@@ -10,9 +10,9 @@ from src.agent.service_detector import detect_target_service
 from src.agent.telemetry_localizer import localize_from_telemetry
 from src.core.config import settings
 
-DEV_PATH = Path("data/incident_factory/factory_v2_episodes.jsonl")
-UNSEEN_PATH = Path("data/incident_factory/unseen_v2_episodes.jsonl")
-OUT_PATH = Path("data/incident_factory/factory_v2_eval_results.json")
+DEV_PATH = Path("benchmarks/results/factory_v2_episodes.jsonl")
+UNSEEN_PATH = Path("benchmarks/results/unseen_v2_episodes.jsonl")
+OUT_PATH = Path("benchmarks/results/factory_v2_eval_results.json")
 
 
 def _eval_split(name: str, path: Path, orchestrator: AgentOrchestrator, run_llm: bool) -> dict:

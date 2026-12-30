@@ -30,7 +30,7 @@ from scripts.run_incident_factory import (
 from src.agent.readonly_probes import capture_pg_baseline, capture_redis_baseline, run_readonly_probes
 from src.agent.telemetry_localizer import localize_from_telemetry
 
-UNSEEN_V4_OUT = Path("data/incident_factory/unseen_v4_episodes.jsonl")
+UNSEEN_V4_OUT = Path("benchmarks/results/unseen_v4_episodes.jsonl")
 NGINX_LIMIT_PATH = Path("incident_factory/nginx-limits/body_size.conf")
 _PCT_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)")
 _CONTAINER_TO_SERVICE = {

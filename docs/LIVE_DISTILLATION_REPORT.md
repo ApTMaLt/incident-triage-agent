@@ -1,6 +1,6 @@
 # Live Closed-Loop Distillation Report — Phase 6b (`unseen_v3`)
 
-**Scope:** frozen `data/incident_factory/unseen_v3_episodes.jsonl` (commit `db86fd2`). All mutations (runbooks copy, ChromaDB, drafts, feedback JSONL, SRE-Jev model copy) happen inside `tempfile.TemporaryDirectory()`. Production `data/runbooks/`, `data/jev_models/router_model.json`, `data/jev_models/feedback_dataset.jsonl` and the frozen episode files are never modified.
+**Scope:** frozen `benchmarks/results/unseen_v3_episodes.jsonl` (commit `db86fd2`). All mutations (runbooks copy, ChromaDB, drafts, feedback JSONL, SRE-Jev model copy) happen inside `tempfile.TemporaryDirectory()`. Production `data/runbooks/`, `data/jev_models/router_model.json`, `data/jev_models/feedback_dataset.jsonl` and the frozen episode files are never modified.
 
 **Teacher model:** `deepseek-v4.1-flash` via an OpenAI-compatible remote endpoint configured through local environment variables (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`); the endpoint URL and key are not committed. Equivalent cost uses public DeepSeek off-peak reference rates `$0.15` / `$0.60` per 1M input/output tokens. Actual corporate-endpoint spend is `$0.00`; the dollar figures below are equivalent public-API cost for the measured real tokens.
 

@@ -10,8 +10,8 @@ from src.agent.service_detector import detect_target_service
 from src.agent.telemetry_localizer import localize_from_telemetry
 from src.core.config import settings
 
-UNSEEN_PATH = Path("data/incident_factory/unseen_episodes.jsonl")
-OUT_PATH = Path("data/incident_factory/unseen_agent_results.json")
+UNSEEN_PATH = Path("benchmarks/results/unseen_episodes.jsonl")
+OUT_PATH = Path("benchmarks/results/unseen_agent_results.json")
 
 # Hidden configuration/state markers absent from the raw exception text.
 HIDDEN_CAUSE_MARKERS: dict[str, tuple[str, ...]] = {

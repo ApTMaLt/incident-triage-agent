@@ -27,7 +27,7 @@ DATA_DIR = Path("data/external/rcaeval")
 CASES_DIR = DATA_DIR / "cases"
 INDEX_PATH = DATA_DIR / "cases.parquet"
 REPORT_PATH = Path("docs/RCAEVAL_BENCHMARK.md")
-RESULTS_PATH = Path("data/incident_factory/rcaeval_results.json")
+RESULTS_PATH = Path("benchmarks/results/rcaeval_results.json")
 
 DATASET = "RE1-OB"
 REPETITION = 1
@@ -642,7 +642,7 @@ def _write_report(rows: list[dict[str, Any]], constant_top3: list[str]) -> None:
         "",
         "The script downloads `cases.parquet` and the 25 selected `metrics.parquet` / `inject_time.txt` files "
         "from HuggingFace into `data/external/rcaeval/` if they are missing, then writes this report and "
-        "`data/incident_factory/rcaeval_results.json`.",
+        "`benchmarks/results/rcaeval_results.json`.",
         "",
         "## Adapter mapping (`telemetry_delta`)",
         "",

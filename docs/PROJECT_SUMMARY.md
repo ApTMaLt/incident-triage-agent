@@ -17,9 +17,9 @@
    - `log_localizer.py` *(stdlib, opt-in)*: нормализация шаблонов (UUID/IP/hex/числа, включая `USD247.82`), `error_rate_series` + `novel_template_series`, калиброванный **two-sample Poisson-Wald** (`poisson_wald`).
    - `readonly_probes.py`: обобщённый **config drift** (PG `pg_settings` / Redis `CONFIG GET *` против baseline) с жесткой маскировкой секретов.
    - `signature_matcher.py` + `execution_templates.py`: строгий матч по ранбукам и параметризованные typed-slot / **config-drift rollback** шаблоны через `CommandRiskGuardrail`.
-2. **Память прецедентов и калиброванный роутер (`SRE-Jev` + `ExemplarMemory`):**
-   - `ExemplarMemory` (SQLite WAL, `<f4` BLOB, замок `embedding_model`/`dim`) — 1-shot узнавание подтверждённых инцидентов и блокировка негативов.
-   - `SRE-Jev` (`v3-scaled-11-conformal`, CPU LR + OOF Platt) — 3-зонный гейт `FAST_PATH` / `SLOW_PATH` / `SAFE_ABSTAIN`.
+2. **Двухступенчатый локальный классификатор (`ExemplarMemory` kNN + `SRE-Jev` LR):**
+   - **Ступень 1 — `ExemplarMemory` (непараметрический kNN, SQLite WAL, `<f4` BLOB, замок `embedding_model`/`dim`):** закрывает **1-shot повторы** (включая EN-перефразы и RU-переводы, где regex промахивается) за **`~0.08 ms` и `$0.00`**, с калиброванным `margin` (`986` кейсов, `0` FP) и блокировкой негативных эталонов.
+   - **Ступень 2 — `SRE-Jev` (`v3-scaled-11-conformal`, CPU LR + OOF Platt):** глобальный предохранитель и 3-зонный гейт `FAST_PATH` / `SLOW_PATH` / `SAFE_ABSTAIN` (`0` ложных `FAST_PATH`; честно зафиксировано dilution на 1–2 новых кейсах при `tau_hi=0.99`, поэтому 1-shot перехват вынесен в `ExemplarMemory`).
 3. **Опциональный Teacher LLM (`single_turn` | `react`):**
    - Холодный синтез черновиков ранбуков в `data/runbooks_drafts/` (`verified: false`) с учётом `prompt_tokens`, `completion_tokens`, `reasoning_tokens` и эквивалентной стоимости USD.
 4. **Человек (HITL) и коннекторы:**
@@ -37,7 +37,7 @@
 | **+ Logs, `poisson_wald` (Wave 5)** | Frozen holdout `n=114` (`RE2` + `RE3`) | **`80/114 (70.2%) T1 / 102/114 (89.5%) T3`**, **0 регрессий на всех 5 наборах** (`--with-logs` opt-in); `legacy+novel` на `RE3`: **`42/54 (77.8%) T1 / 54/54 T3`** | [RCAEVAL_BENCHMARK.md](RCAEVAL_BENCHMARK.md) |
 | **Live L4 Remediation (Wave 6B)** | Docker `incident_factory` (до `cleanup_fn`) | Track A `nginx_413`: **`raw_rec=True`** (`413→200→413`); Track C config-drift: **`2/2`** (`pg_lock_timeout`, `redis_maxclients`); Track B: **`3/3` отказ** | [INCIDENT_FACTORY_REPORT.md](INCIDENT_FACTORY_REPORT.md) |
 | **Cost-Cascade & Distillation** | `unseen_v3` (`n=8`, real tokens) | `deepseek-v4.1-flash` `single_turn` (после `9420a20`): L3 **`6/8`** (`covered 3/3`), `0.5×` токенов к `react`; Phase 6b warm strict/signature **`6/6` за `~0.026 s` и `$0.00`**, negative **`0/3`** | [COST_CASCADE_DEEPSEEK_V2_REPORT.md](COST_CASCADE_DEEPSEEK_V2_REPORT.md), [LIVE_DISTILLATION_REPORT.md](LIVE_DISTILLATION_REPORT.md) |
-| **Auto-Calibration (A+B)** | SO `n=917` + Docker L4 oracle `3/3` (`n=986`) | `0` FP, `fpr_upper_95 <= 0.0084` (`sim=0.80, margin=0.15`) | `data/incident_factory/unified_calibration_report.json` |
+| **Auto-Calibration (A+B)** | SO `n=917` + Docker L4 oracle `3/3` (`n=986`) | `0` FP, `fpr_upper_95 <= 0.0084` (`sim=0.80, margin=0.15`) | `benchmarks/results/unified_calibration_report.json` |
 
 ## 4. Честные отрицательные результаты и ограничения
 
@@ -58,5 +58,5 @@ openspec validate --specs --strict     # 42/42 specs valid
 python scripts/eval_rcaeval.py --dataset RE2-OB --repetition 2 --with-traces --with-logs --log-mode novel
 
 # Живой L4 sandbox (требуется запущенный incident_factory)
-python scripts/eval_l4_sandbox.py --no-llm --track all --output-json data/incident_factory/l4_sandbox_wave6b_results.json
+python scripts/eval_l4_sandbox.py --no-llm --track all --output-json benchmarks/results/l4_sandbox_wave6b_results.json
 ```

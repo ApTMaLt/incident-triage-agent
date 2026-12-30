@@ -34,7 +34,7 @@ from src.agent.readonly_probes import (
 )
 from src.agent.telemetry_localizer import localize_from_telemetry
 
-UNSEEN_V3_OUT = Path("data/incident_factory/unseen_v3_episodes.jsonl")
+UNSEEN_V3_OUT = Path("benchmarks/results/unseen_v3_episodes.jsonl")
 NGINX_CONF_PATH = Path("incident_factory/nginx.conf")
 _NGINX_DIRECTIVE_RE = re.compile(r"^\s*([a-zA-Z_][\w]*)\s+([^;]+);")
 

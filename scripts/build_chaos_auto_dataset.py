@@ -44,18 +44,18 @@ from src.core.sanitizer import sanitize_log
 from src.jev.features import _canonical_service
 
 EPISODE_FILES = (
-    ("stage1_dev", Path("data/incident_factory/episodes.jsonl")),
-    ("stage1_unseen", Path("data/incident_factory/unseen_episodes.jsonl")),
-    ("stage2_dev", Path("data/incident_factory/factory_v2_episodes.jsonl")),
-    ("stage2_unseen_v2", Path("data/incident_factory/unseen_v2_episodes.jsonl")),
-    ("stage3_unseen_v3", Path("data/incident_factory/unseen_v3_episodes.jsonl")),
-    ("stage4_unseen_v4", Path("data/incident_factory/unseen_v4_episodes.jsonl")),
+    ("stage1_dev", Path("benchmarks/results/episodes.jsonl")),
+    ("stage1_unseen", Path("benchmarks/results/unseen_episodes.jsonl")),
+    ("stage2_dev", Path("benchmarks/results/factory_v2_episodes.jsonl")),
+    ("stage2_unseen_v2", Path("benchmarks/results/unseen_v2_episodes.jsonl")),
+    ("stage3_unseen_v3", Path("benchmarks/results/unseen_v3_episodes.jsonl")),
+    ("stage4_unseen_v4", Path("benchmarks/results/unseen_v4_episodes.jsonl")),
 )
 
 SE_JSONL = Path("data/real_incidents_se.jsonl")
 CHAOS_JSONL = Path("data/real_incidents_chaos.jsonl")
 UNIFIED_JSONL = Path("data/real_incidents_unified.jsonl")
-REPORT_JSON = Path("data/incident_factory/unified_calibration_report.json")
+REPORT_JSON = Path("benchmarks/results/unified_calibration_report.json")
 
 
 def _unit_matrix(vectors: list[list[float]]) -> np.ndarray:

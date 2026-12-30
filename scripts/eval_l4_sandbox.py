@@ -33,7 +33,7 @@ from src.agent.readonly_probes import (
 from src.core.config import settings
 from src.schemas.incident import RiskLevel
 
-OUT_PATH = Path("data/incident_factory/l4_sandbox_results.json")
+OUT_PATH = Path("benchmarks/results/l4_sandbox_results.json")
 
 # Strict sandbox allowlist: ONLY reversible recovery commands targeting factory-* containers.
 _SANDBOX_ALLOWLIST_PATTERNS: tuple[re.Pattern[str], ...] = (

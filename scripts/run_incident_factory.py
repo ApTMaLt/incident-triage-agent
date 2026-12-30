@@ -14,7 +14,7 @@ TOXIPROXY_URL = "http://127.0.0.1:18474"
 NGINX_URL = "http://127.0.0.1:18088"
 APP_URL = "http://127.0.0.1:18080"
 PROM_URL = "http://127.0.0.1:19090"
-OUTPUT_PATH = Path("data/incident_factory/episodes.jsonl")
+OUTPUT_PATH = Path("benchmarks/results/episodes.jsonl")
 
 
 def _docker(*args: str, check: bool = False) -> subprocess.CompletedProcess[str]:

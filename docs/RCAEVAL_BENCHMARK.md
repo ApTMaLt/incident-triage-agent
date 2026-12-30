@@ -13,7 +13,7 @@ pip install pandas pyarrow  # optional evaluation dependencies
 PYTHONPATH=/tmp/opencode/pylibs:. python3 scripts/eval_rcaeval.py
 ```
 
-The script downloads `cases.parquet` and the 25 selected `metrics.parquet` / `inject_time.txt` files from HuggingFace into `data/external/rcaeval/` if they are missing, then writes this report and `data/incident_factory/rcaeval_results.json`.
+The script downloads `cases.parquet` and the 25 selected `metrics.parquet` / `inject_time.txt` files from HuggingFace into `data/external/rcaeval/` if they are missing, then writes this report and `benchmarks/results/rcaeval_results.json`.
 
 ## Adapter mapping (`telemetry_delta`)
 
@@ -107,7 +107,7 @@ After adding the dataset-agnostic `compute_metric_zscores()` scorer (`mean_durin
 | **`RE1-TT`** (TrainTicket) | **Unseen generalization** | `25` | — | **`12/25 (0.480)`** | **`22/25 (0.880)`** | `10/25 (0.400) / 19/25 (0.760)` | `5/25 (0.200)` |
 | **Combined (3 systems)** | *`50/75` unseen* | **`75`** | — | **`54/75 (0.720)`** | **`71/75 (0.947)`** | `50/75 (0.667) / 66/75 (0.880)` | `15/75 (0.200)` |
 
-**Reproduce:** `python -m scripts.eval_rcaeval --dataset RE1-OB --no-write-report` (and `--dataset RE1-SS`, `--dataset RE1-TT`). Machine outputs saved to `data/incident_factory/rcaeval_results.json`, `rcaeval_re1-ss_results.json`, and `rcaeval_re1-tt_results.json`.
+**Reproduce:** `python -m scripts.eval_rcaeval --dataset RE1-OB --no-write-report` (and `--dataset RE1-SS`, `--dataset RE1-TT`). Machine outputs saved to `benchmarks/results/rcaeval_results.json`, `rcaeval_re1-ss_results.json`, and `rcaeval_re1-tt_results.json`.
 
 **Honest limitations:** `RE1-TT` (TrainTicket) is harder at Top-1 (`12/25 = 48.0%`, though `22/25 = 88.0%` at Top-3) because dense call graphs propagate spikes across multiple services; graph/causal-discovery methods could further improve Top-1 beyond pure per-metric z-score.
 
@@ -129,7 +129,7 @@ Failure analysis on `RE1-TT` showed that pure `max(z)` was dominated by single n
 
 - **Note on onset heuristic:** pure earliest `3σ` crossing was also tested on `RE1` in exploratory analysis and **performed worse** (`18/25` OB, `15/25` SS, `9/25` TT) due to scrape jitter across independent metrics, so it was rejected rather than added.
 - **Honest limitations:** `RE2-TT` (TrainTicket with socket faults) remains the hardest slice (`16/30 = 53.3%` Top-1, `23/30 = 76.7%` Top-3), still `+23.3 pp` T1 / `+30.0 pp` T3 above `max z-score` (`30.0% / 46.7%`). Further gains on dense call graphs likely require multimodal traces/logs (available in `RE2`).
-- **Reproduce:** `python -m scripts.eval_rcaeval --dataset RE2-OB --no-write-report` (and `RE1-OB`, `RE1-SS`, `RE1-TT`, `RE2-SS`, `RE2-TT`). Outputs: `data/incident_factory/rcaeval_results.json`, `rcaeval_re1-ss_results.json`, `rcaeval_re1-tt_results.json`, `rcaeval_re2-ob_results.json`, `rcaeval_re2-ss_results.json`, `rcaeval_re2-tt_results.json`.
+- **Reproduce:** `python -m scripts.eval_rcaeval --dataset RE2-OB --no-write-report` (and `RE1-OB`, `RE1-SS`, `RE1-TT`, `RE2-SS`, `RE2-TT`). Outputs: `benchmarks/results/rcaeval_results.json`, `rcaeval_re1-ss_results.json`, `rcaeval_re1-tt_results.json`, `rcaeval_re2-ob_results.json`, `rcaeval_re2-ss_results.json`, `rcaeval_re2-tt_results.json`.
 
 ## Multimodal Trace Self-Time & Call-Graph Causal Layer (`RE2` `rep=1` dev vs strictly unseen `rep=2`, `n=150`)
 
@@ -247,6 +247,6 @@ Read-only inspection of `re2ob_currencyservice_cpu_1/logs.parquet` uncovered two
 - **`poisson_wald + additive (novel)`** achieved **zero regressions across all 5 suites** (`RE2-OB rep=2` **`28/30`**, `RE2-TT rep=2` **`23/30`**, `RE3-OB` **`15/20`**, `RE3-SS` **`7/18` (`T3 +5`!)**, `RE3-TT` **`7/16`**), lifting pooled `114` cases from `75/114 (65.8%)` → **`80/114 (70.2%)`** (`T3 96 → 102`).
 - **Pre-declared gate outcome:** `RE2-OB rep=2 >= 27/30` **PASS** (`28/30`), `RE2-TT rep=2 >= 22/30` **PASS** (`23/30`), `RE3 rep=2+3 >= 60%` **NOT MET** (`29/54 = 53.7%`, `+7.4 pp` over Wave 2). Therefore **`--with-logs` remains opt-in** in `scripts/eval_rcaeval.py` rather than moving goalposts!
 - **Calibrated default change:** `log_scoring="poisson_wald"` is now the safe default inside `compute_log_zscores()` and `localize_from_telemetry()` so any caller supplying `service_log_anomalies` avoids the `1e-6` zero-baseline blowup. Users specifically triaging application code-bug suites can still opt into `--log-scoring legacy --log-mode novel`, which with the fixed Wave 5 tokenizer reached **`42/54 (77.8%)` Top-1 / `54/54 (100.0%)` Top-3** on `RE3 rep=2+3` (at the documented cost of `−4` on `RE2-OB` and `−3` on `RE2-TT`).
-- Machine summary: `data/incident_factory/rcaeval_wave5_holdout_summary.json`.
+- Machine summary: `benchmarks/results/rcaeval_wave5_holdout_summary.json`.
 
 

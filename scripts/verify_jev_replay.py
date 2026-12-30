@@ -65,7 +65,7 @@ def main() -> None:
     """Verify replay retraining improves a target missed incident with zero false fast-paths on frozen unseen_v2."""
     project_root = Path(settings.project_root)
     pool_path = project_root / "data" / "external" / "jev_training_pool.jsonl"
-    unseen_v2_path = project_root / "data" / "incident_factory" / "unseen_v2_episodes.jsonl"
+    unseen_v2_path = project_root / "benchmarks" / "results" / "unseen_v2_episodes.jsonl"
 
     pool_records = [json.loads(line) for line in pool_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     # Keep all safety-critical negatives + evenly spaced positives so live replay check stays fast (~30s) and honest.

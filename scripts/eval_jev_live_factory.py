@@ -14,7 +14,7 @@ from src.rag.retriever import RunbookRetriever
 SPLITS = [
     (
         "stage1_dev",
-        "data/incident_factory/episodes.jsonl",
+        "benchmarks/results/episodes.jsonl",
         {
             "pg_pool_exhaustion": "postgresql_pool_exhaustion",
             "redis_oom_maxmemory": "redis_oom_maxmemory",
@@ -27,7 +27,7 @@ SPLITS = [
     ),
     (
         "unseen_v2 (frozen 9a393e6)",
-        "data/incident_factory/unseen_v2_episodes.jsonl",
+        "benchmarks/results/unseen_v2_episodes.jsonl",
         {
             "pg_pool_exhaustion_shared": "postgresql_pool_exhaustion",
             "redis_oom_maxmemory": "redis_oom_maxmemory",
