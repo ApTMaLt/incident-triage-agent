@@ -58,6 +58,16 @@ class JevModelArtifact:
     mlp_w2: list[float] | None = None
     mlp_b2: float | None = None
     min_dense_margin: float = 0.03
+    uses_reranker: bool = False
+
+    @property
+    def requires_reranker(self) -> bool:
+        """Return True when the artifact expects a live cross-encoder rerank_score feature."""
+        return bool(
+            self.uses_reranker
+            or self.feature_dim == V4_RERANK_FEATURE_COUNT
+            or float((self.metrics or {}).get("uses_reranker", 0.0)) >= 0.5
+        )
 
     def _standardize(self, features: np.ndarray) -> np.ndarray:
         """Apply stored z-score standardization when scaler parameters are present."""
@@ -130,6 +140,8 @@ class JevModelArtifact:
             payload["mlp_b2"] = self.mlp_b2
         if self.feature_dim >= V4_NO_EXEMPLAR_FEATURE_COUNT:
             payload["min_dense_margin"] = self.min_dense_margin
+        if self.requires_reranker:
+            payload["uses_reranker"] = True
         return payload
 
     @classmethod
@@ -165,6 +177,7 @@ class JevModelArtifact:
             mlp_w2=[float(x) for x in raw_w2] if raw_w2 is not None else None,
             mlp_b2=float(payload["mlp_b2"]) if payload.get("mlp_b2") is not None else None,
             min_dense_margin=float(payload.get("min_dense_margin", 0.03)),
+            uses_reranker=bool(payload.get("uses_reranker", False)),
         )
 
 

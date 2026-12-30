@@ -140,3 +140,85 @@ def test_orchestrator_accepts_dense_rank1_for_cyrillic_queries() -> None:
         agent_steps=en_steps,
     )
     assert en_rb is None
+
+
+def test_orchestrator_try_fast_path_wires_live_v4_1_features(monkeypatch, tmp_path) -> None:
+    """_try_fast_path requests top-5, scopes exemplar_pos_sim to top_source, and computes rerank_score."""
+    from types import SimpleNamespace
+
+    import src.agent.orchestrator as orch_mod
+    import src.agent.tools as tools_mod
+    from src.jev.features import V4_RERANK_FEATURE_COUNT
+
+    seen: dict[str, object] = {}
+
+    def _fake_search(query: str, n_results: int = 2, preferred_service: str | None = None):
+        seen["n_results"] = n_results
+        return {
+            "matches": [
+                {
+                    "source_file": "nginx_504_gateway_timeout.md",
+                    "title": "Nginx 504",
+                    "matched_content": "proxy_read_timeout expired",
+                    "rrf_score": 0.03,
+                    "relevance_distance": 0.25,
+                    "bm25_rank": None,
+                },
+                {
+                    "source_file": "nginx_502_bad_gateway.md",
+                    "title": "Nginx 502",
+                    "matched_content": "upstream refused",
+                    "rrf_score": 0.02,
+                    "relevance_distance": 0.45,
+                    "bm25_rank": 1,
+                },
+            ]
+        }
+
+    class _FakeMem:
+        def __len__(self) -> int:
+            return 1
+
+        def lookup(self, emb, detected_service=None):
+            # Matching top_source -> exemplar_pos_sim must populate!
+            return SimpleNamespace(
+                best_pos_sim=0.73,
+                best_pos_source="nginx_504_gateway_timeout.md",
+                best_neg_sim=0.22,
+            )
+
+    class _FakeArbiter:
+        def __init__(self) -> None:
+            self.exemplar_memory = _FakeMem()
+            self.active_model = JevModelArtifact(
+                version="v4.1-test",
+                model_type="linear",
+                coef=[0.0] * V4_RERANK_FEATURE_COUNT,
+                intercept=0.0,
+                feature_dim=V4_RERANK_FEATURE_COUNT,
+                uses_reranker=True,
+                tau_hi=0.95,
+                tau_lo=0.10,
+            )
+
+        def route(self, embedding, signals, top_source=None, detected_service=None):
+            seen["signals"] = signals
+            return SimpleNamespace(route="SLOW_PATH", confidence=0.5)
+
+    monkeypatch.setattr(orch_mod, "search_knowledge_base", _fake_search)
+    monkeypatch.setattr(orch_mod.runbook_reranker, "_get_scores", lambda q, docs: [2.5])
+    monkeypatch.setattr(tools_mod, "get_vector_store", lambda: SimpleNamespace(generate_embeddings=lambda xs: [np.ones(4, dtype=np.float32)]))
+    monkeypatch.setattr(orch_mod.settings, "jev_enabled", True)
+    monkeypatch.setattr(orch_mod.settings, "jev_exemplar_enabled", True)
+
+    orch = object.__new__(AgentOrchestrator)
+    orch.arbiter = _FakeArbiter()
+    _, _, _, route = orch._try_fast_path("Таймаут на прокси Nginx", "nginx", 0.0)
+    assert route == "SLOW_PATH"
+    assert seen["n_results"] == 5
+    sig = seen["signals"]
+    assert isinstance(sig, RetrievalSignals)
+    assert abs(sig.top1_top2_dense_margin - 0.20) < 1e-6
+    assert abs(sig.exemplar_pos_sim - 0.73) < 1e-6
+    assert abs(sig.exemplar_neg_sim - 0.22) < 1e-6
+    assert abs(sig.rerank_score - 2.5) < 1e-6

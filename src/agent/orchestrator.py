@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -52,8 +53,11 @@ from src.jev.arbiter import SREJevArbiter, jev_arbiter
 from src.jev.features import (
     SCALAR_FEATURE_COUNT,
     V3_SCALAR_FEATURE_COUNT,
+    V4_NO_EXEMPLAR_FEATURE_COUNT,
+    V4_SCALAR_FEATURE_COUNT,
     extract_retrieval_signals,
 )
+from src.rag.reranker import runbook_reranker
 from src.rag.runbook_service import runbook_service
 from src.schemas.incident import ExecutionRoute, IncidentReport
 
@@ -254,17 +258,23 @@ class AgentOrchestrator:
             return None, 0.0, [], "SLOW_PATH"
         try:
             retrieval_query = strip_transport_wrappers(extract_high_signal_query(sanitized_log))
+            is_v4_model = active_model is not None and active_model.feature_dim >= V4_NO_EXEMPLAR_FEATURE_COUNT
             search_res = search_knowledge_base(
                 query=retrieval_query,
-                n_results=2,
+                n_results=5 if is_v4_model else 2,
                 preferred_service=service,
             )
             matches = list(search_res.get("matches") or [])
             if not matches:
                 return None, 0.0, [], "SLOW_PATH"
+            need_exemplar_feats = active_model is not None and active_model.feature_dim >= V4_SCALAR_FEATURE_COUNT
             need_embedding = has_exemplars or (
                 active_model is not None
-                and active_model.feature_dim not in {SCALAR_FEATURE_COUNT, V3_SCALAR_FEATURE_COUNT}
+                and active_model.feature_dim not in {
+                    SCALAR_FEATURE_COUNT,
+                    V3_SCALAR_FEATURE_COUNT,
+                    V4_NO_EXEMPLAR_FEATURE_COUNT,
+                }
             )
             if need_embedding:
                 from src.agent.tools import get_vector_store
@@ -272,13 +282,38 @@ class AgentOrchestrator:
                 embedding = get_vector_store().generate_embeddings([retrieval_query])[0]
             else:
                 embedding = np.zeros(0, dtype=np.float32)
+            top_source = str(matches[0].get("source_file") or "")
+            top_name = Path(top_source).name
+            exemplar_pos_sim = 0.0
+            exemplar_neg_sim = 0.0
+            if need_exemplar_feats and has_exemplars and self.arbiter.exemplar_memory is not None and len(embedding) > 0:
+                ex_match = self.arbiter.exemplar_memory.lookup(embedding, detected_service=service)
+                if ex_match is not None:
+                    if ex_match.best_pos_source == top_name:
+                        exemplar_pos_sim = ex_match.best_pos_sim
+                    exemplar_neg_sim = ex_match.best_neg_sim
+            rerank_score = 0.0
+            if active_model is not None and active_model.requires_reranker:
+                top_doc = (
+                    f"{matches[0].get('title') or ''} "
+                    f"{matches[0].get('matched_content') or matches[0].get('runbook_content') or ''}"
+                ).strip()[:400]
+                if top_doc:
+                    try:
+                        scores = runbook_reranker._get_scores(retrieval_query, [top_doc])
+                        if scores:
+                            rerank_score = float(scores[0])
+                    except (ImportError, OSError, RuntimeError, ValueError) as rr_exc:
+                        logger.debug("Skipping live rerank_score feature: %s", rr_exc)
             signals = extract_retrieval_signals(
                 retrieval_query,
                 matches,
                 detected_service=service,
                 telemetry_grounded=telemetry_grounded,
+                exemplar_pos_sim=exemplar_pos_sim,
+                exemplar_neg_sim=exemplar_neg_sim,
+                rerank_score=rerank_score,
             )
-            top_source = str(matches[0].get("source_file") or "")
             decision = self.arbiter.route(
                 embedding,
                 signals,

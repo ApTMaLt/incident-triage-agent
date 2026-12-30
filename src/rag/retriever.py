@@ -1,6 +1,7 @@
 """Hybrid Dense + BM25 retriever using Reciprocal Rank Fusion (RRF) and remediation assembly."""
 
 import logging
+import re
 from typing import Any
 
 from src.core.config import settings
@@ -12,6 +13,18 @@ from src.rag.runbook_service import runbook_service
 from src.rag.vector_store import VectorStoreManager
 
 logger = logging.getLogger(__name__)
+
+# Technical Latin error codes/exceptions/HTTP statuses where BM25 adds real precision even inside RU tickets.
+_TECH_CODE_RE = re.compile(
+    r"\b(?:[A-Z]{2,}[A-Z0-9_]{2,}|[A-Za-z0-9_]+(?:Error|Exception|Timeout|Killed|Fault)|0x[0-9a-fA-F]+|[45]\d{2}|err(?:or)?\s+\d+)\b"
+)
+
+
+def _prefers_dense_ranking(query: str) -> bool:
+    """Use dense cosine order for natural-language non-ASCII tickets lacking technical error tokens."""
+    if not any(ord(ch) > 127 for ch in query):
+        return False
+    return _TECH_CODE_RE.search(query) is None
 
 
 class RunbookRetriever:
@@ -190,7 +203,17 @@ class RunbookRetriever:
                                 entry["relevance_distance"] = round(max(0.0, min(2.0, 1.0 - cos_sim)), 4)
                 except (RuntimeError, ValueError, TypeError, OSError) as exc:
                     logger.debug("Skipping BM25 cosine backfill: %s", exc)
-            if preferred_service and preferred_service.strip():
+            if _prefers_dense_ranking(query):
+                svc_key = preferred_service.lower().strip() if (preferred_service and preferred_service.strip()) else ""
+                rerank_pool = sorted(
+                    rerank_pool,
+                    key=lambda entry: (
+                        (0 if svc_key in entry["source_file"].lower() else 1) if svc_key else 0,
+                        float(entry["relevance_distance"] if entry.get("relevance_distance") is not None else 2.0),
+                        -entry["rrf_score"],
+                    ),
+                )
+            elif preferred_service and preferred_service.strip():
                 svc_key = preferred_service.lower().strip()
                 # Structural service-aware promotion (no magic numbers): prefer matching service within top-K RRF pool.
                 rerank_pool = sorted(

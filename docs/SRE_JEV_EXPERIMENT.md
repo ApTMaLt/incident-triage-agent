@@ -338,3 +338,29 @@ To test whether a genuinely trained semantic model (`LR` or pure-`numpy` JSON `M
 - **Every safety gate passed** on `v4_mlp @ 0.01` and `v4_mlp_rerank @ 0.01–0.02` (`0` E2E FP, `0` wrong-runbook FP, `Adv152 >= 0.945`, `hard_neg_fpr = 0.000`, `raw_mismatch_fast = 0`, `SO FPR <= 0.01`).
 - **Recall gate (`>= 15/44`) was NOT cleared** (best: **`9/44`** standalone = `30%` of the `30/44` retriever top-1 ceiling). Root cause: synthetic `train` positives average `exemplar_pos_sim = 0.858` vs real hard-paraphrase `holdout` positives `0.582`.
 - **Decision:** keep `data/jev_models/router_model.json` untouched at `v3-scaled-11-conformal`. Next high-leverage step is real hard-paraphrase positive training data (closing the `0.858 → 0.582` domain gap) rather than lowering thresholds.
+
+## Stage 10 — `SRE-Jev v4.1`: Disjoint DEV Expansion, Non-ASCII Dense Fallback & Promotion (`v4.1_mlp_rerank-fpr2`)
+
+Addressing the two root causes identified in Stage 9 (`RU` retrieval ceiling `10/21`, domain gap `0.858` vs `0.582`):
+1. **Language-aware dense fallback (`src/rag/retriever.py`, `0 ms`, zero new models):** natural-language non-ASCII tickets lacking Latin technical error codes/exceptions (`_prefers_dense_ranking()`) sort `rerank_pool` by dense cosine distance within `preferred_service` instead of English BM25 RRF. Result: **`benchmark_cases.json` = `103/105` (0 regressions)**; frozen `hard_paraphrase_holdout` **`RU` T1 jumped `10/21 → 14/21` (`+40%`), overall ceiling `30/44 → 34/44`**. *(For comparison, English cross-encoder top-5 reranking destroyed `RU` `10/21 → 4/21`.)*
+2. **Disjoint expanded DEV paraphrase suite (`scripts/build_expanded_dev_paraphrases.py` → `benchmarks/results/hard_paraphrase_dev_expanded.jsonl`):** `224` rows (`199` pos / `25` SO neg, **`68` unique runbooks**), strictly verified `0` overlap against `hard_paraphrase_holdout`, `Adv152`, `real_incidents_se`, and `benchmark_cases` (only `1/154` added positives hit `strict_rule`).
+
+### Promoted Active Artifact (`data/jev_models/router_model.json` = `v4.1_mlp_rerank-fpr2`, `w_dev = 1.0`, `tau = 0.95/0.09`)
+
+| Model (`w_dev=1.0`, standalone, zero kNN bypass) | `max_cal_fpr` | `tau_hi/lo` | `E2E_exp` (`EN/RU`, `FP`) | `E2E_o` (`dev_orig`) | `V109` (`TP/44, FP/65`) | `Adv152` `bal_acc` (`HFP/MM`) | `SO_holdout` (`n=625`) | Gate |
+|---|---:|---|---|---|---|---|---|---|
+| `baseline_v3` (`11` LR) | base | `0.99/0.59` | `1/44` (`1/0`, `0`) | — | — | `0.9469` (`0.000/0`) | `0/625` (`0.00%`) | CTRL |
+| `v4.1_mlp` (`15` MLP, no rerank) | `0.02` | `0.94/0.37` | `12/44` (`7/5`, `1`) | `12/44` | `12/44, 3/65` | `0.9577` (`0.000/0`) | `1/625` (`0.16%`) | FAIL (`<15`) |
+| **`v4.1_mlp_rerank` (`16` MLP, PROMOTED)** | **`0.02`** | **`0.95/0.09`** | **`18/44` (`9/9`, `1` / `0` wrb)** | **`14/44`** | **`21/44, 5/65`** | **`0.9662` (`0.000/0`)** | **`2/625` (`0.32%`)** | **PASS** |
+
+*(Also passed at `w_dev=2.0`: `fpr=0.01 → 15/44, V109 16/44 0/65 FP, Adv 0.9529, SO 1/625`; `fpr=0.02 → 20/44 (EN 10 / RU 10), E2E_o 18/44, SO 2/625`. We promoted unit-weight **`w_dev=1.0`** for maximum cleanliness and `Adv152 = 0.9662`. Audit note: 5 of the top-8 `SO_holdout` `label=0` logits — e.g. `redis Error 111`, `docker.sock permission denied`, `php7.0-fpm.sock` — are genuine runbook-covered positives mislabeled by the automatic SO labeler; untouched labels were kept for scoring.)*
+
+### Live Wiring & 4-Mode E2E Cost-Cascade (`scripts/eval_v4_1_cost_cascade.py`)
+
+`AgentOrchestrator._try_fast_path()` now fetches `n_results=5` for `v4+` artifacts, passes `exemplar_pos_sim` (strictly when `best_pos_source == top_source`) and `exemplar_neg_sim` as **MLP features**, and auto-computes top-1 `rerank_score` when `JevModelArtifact.requires_reranker` is `True`:
+
+- **`hard_paraphrase_holdout` (`E2E69`, `n=69`, Teacher ref `deepseek-v4.1-flash` `$0.001270/query`, `14.00 s`):**
+  - `deterministic_strict_rule`: `0/44`, `0.0%` deflection, `$0.087632`, `14.00 s`
+  - `v3_lr_router`: `1/44`, `1.4%` deflection, `$0.086362`, `13.80 s`
+  - **`v4_1_mlp_rerank_router`**: **`18/44` (`1` FP), `27.5%` deflection / savings, `$0.063501`, `10.16 s`**
+- **Cold-start `unseen_v3` (`n=8`):** `v3 FAST=0`, **`v4.1 FAST=0` (`0` false `FAST_PATH`)**.
