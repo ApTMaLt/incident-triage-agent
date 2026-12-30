@@ -441,3 +441,58 @@ Replacing `w_real=3.0` + `real_cal`-only thresholding (which dropped `tau_hi` to
 | Cold-start `unseen_v3` (`n=8`) | `3/8` (`1` hint=`None`) | `3/8` (`1` hint=`None`) | unchanged |
 
 *(Blind manual audit sheet `data/external/real_v5/blind_audit_50.html` and `scripts/compute_judge_kappa.py` are ready for human Cohen's κ verification.)*
+
+## Stage 13 — Postmortem: `train/serve skew` on `exemplar_*` Features & Architectural Decoupling
+
+### Discovery (`scripts/eval_real240_warm.py` → `benchmarks/results/real240_warm_eval.json`)
+
+After an initial synthetic format-drift benchmark (`scripts/eval_trace_format_drift.py`) showed the coupled `v5.1` MLP hitting **`25/30`** on `logfmt_systemd + broken_trace + ru_summary` with `0` wrong-runbook FP (while `cold` scored `1/30` and `strict_rule` scored `2/30`), we audited the **same** production `v5.1` path on chronological **real** incidents (`train+cal <= 2019` → frozen `Real240`, `2019–2026`, `n=240`).
+
+That audit caught a **severe `train/serve skew` bug** in feeding `exemplar_pos_sim / exemplar_neg_sim / exemplar_margin` into the parametric MLP:
+
+- **Root cause:** during training, the pool always contained negative exemplars (`ex_neg ≈ 0.5–0.7`), so the MLP learned a shortcut on `ex_margin = ex_pos - ex_neg`. In production, operators primarily confirm resolved incidents (`label=1`) without collecting exhaustive `label=0` negatives for every possible `OOD` post (`ex_neg = 0.0`).
+- **Direct sensitivity probe on a single `OOD` post from `Real240` (`ex_neg = 0.0`):**
+
+| `ex_pos` | `ex_neg` | `v5.1` MLP `p` | Route |
+|---:|---:|---:|---|
+| `0.0` | `0.0` | `0.0142` | `SAFE_ABSTAIN` |
+| `0.4` | `0.0` | `0.7895` | `SLOW_PATH` |
+| **`0.5`** | **`0.0`** | **`0.9419`** | **`FAST_PATH` (false positive!)** |
+| `0.6` | `0.0` | `0.9859` | `FAST_PATH` |
+| `0.7` | `0.0` | `0.9967` | `FAST_PATH` |
+| `0.8` | `0.0` | `0.9992` | `FAST_PATH` |
+
+- Dumping all `863` unrelated historical `non-EXACT` posts as global negatives (`pos+neg = 960`) did not fix it either: real `EXACT_MATCH` posts had median `ex_neg = 0.785` (nearly equal to `ex_pos = 0.835`), crushing recall to **`0/18`**.
+
+### Fix (Option 1): Strict Decoupling in `AgentOrchestrator._try_fast_path()`
+
+- **Parametric MLP (`v5.1`):** always receives **cold `(0.0, 0.0, 0.0)`** exemplar features — eliminating the `ex_neg=0.0` shortcut class completely and acting purely as a calibrated safety gate on new/unseen incidents. (As a bonus, pure scalar models skip redundant query embeddings when `ExemplarMemory` is empty.)
+- **Non-parametric `ExemplarMemory` (kNN):** operates as a **separate, explicit Stage-1 layer** inside `SREJevArbiter._check_exemplar_memory()` requiring `sim >= 0.80`, `best_pos_source == top_source`, `service_mismatch == 0`, and margin guard when competing negatives exist.
+- Regression-locked by `test_orchestrator_try_fast_path_decouples_exemplar_from_mlp` and `test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut` in `tests/test_jev_v4_semantic.py`.
+
+### Before vs After — Chronological `Real240` (`train+cal` → `test`, `n=240`)
+
+| Mode | Memory | `TP/18` | `FP/222` | Precision | `SlB TP/11` | `SlB FP/208` | `kNN / MLP` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `cold` (baseline) | `0` | `3/18` | `2/222` | `0.60` | `0/11` | `2/208` | `0 / 5` |
+| `coupled_old_pos_only_mlp` *(buggy)* | `97` | `6/18` | **`52/222`** | **`0.10`** | `2/11` | **`50/208`** | `0 / 58` |
+| `coupled_old_pos_neg_mlp` *(buggy)* | `960` | `0/18` | `0/222` | `1.00` | `0/11` | `0/208` | `0 / 0` |
+| **`decoupled_v5_1_pos_only` (FIXED)** | **`97`** | **`6/18`** | **`3/222`** | **`0.67`** | **`2/11`** | **`3/208`** | **`5 / 4`** |
+| **`decoupled_v5_1_pos_neg` (FIXED)** | **`960`** | **`3/18`** | **`0/222`** | **`1.00`** | `0/11` | `0/208` | `1 / 2` |
+
+**Result:** decoupling **preserved all `6/18` TP** while cutting false positives by **94%** (`52/222 → 3/222`, Precision `0.10 → 0.67`) in `pos_only` mode, and restored **`0/18 → 3/18` (`0/222` FP)** in `pos+neg` mode.
+
+### Before vs After — Synthetic `format-drift` (`n=10` canonical cases × `6` variants)
+
+| Slice | `strict_rule` | `v5.1 cold` | `old coupled MLP` *(buggy shortcut)* | **`decoupled v5.1 LIVE` (`kNN≥0.80 + cold MLP`)** | `kNN / MLP` |
+|---|---:|---:|---:|---:|---:|
+| `clean_original` | `8/10` | `5/10` | `10/10` | **`10/10`** | `10 / 0` |
+| `json_wrapped` | `6/10` | `0/10` | `10/10` | **`9/10`** | `9 / 0` |
+| `logfmt_systemd` | `0/10` | `0/10` | `8/10` *(ex_pos=0.58–0.72)* | **`0/10`** | `0 / 0` |
+| `broken_trace` | `1/10` | `0/10` | `9/10` *(ex_pos=0.63–0.77)* | **`0/10`** | `0 / 0` |
+| `ru_summary` | `1/10` | `1/10` | `8/10` *(ex_pos=0.59–0.75)* | **`1/10`** | `0 / 1` |
+| `sibling_negative` *(wrong-rb FP)* | `0/10` | `0/10`† | `0/10`† | **`0/10`†** | — |
+
+† Two formal hits on `sibling_negative` routed covered sibling errors to their **own** correct runbooks (`redis_wrongtype_operation.md`, `nginx_413_request_entity_too_large.md`).
+
+**Honest takeaway:** the earlier `25/30` on `logfmt + broken + ru` came from the exact same `ex_pos ∈ [0.58, 0.77], ex_neg = 0.0` shortcut zone where real `OOD`/`UNCOVERED` posts on `Real240` sit (median `ex_pos = 0.676`). After decoupling, `format-drift` honestly reports **`10/10` on `clean`**, **`9/10` on `json_wrapped` (vs `strict_rule 6/10`)**, and **`1/30` on hard drift** — trading inflated synthetic recall for safety on real `OOD` traffic (`52/222 → 3/222` FP).

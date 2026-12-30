@@ -142,8 +142,8 @@ def test_orchestrator_accepts_dense_rank1_for_cyrillic_queries() -> None:
     assert en_rb is None
 
 
-def test_orchestrator_try_fast_path_wires_live_v4_1_features(monkeypatch, tmp_path) -> None:
-    """_try_fast_path requests top-5, scopes exemplar_pos_sim to top_source, and computes rerank_score."""
+def test_orchestrator_try_fast_path_decouples_exemplar_from_mlp(monkeypatch, tmp_path) -> None:
+    """_try_fast_path requests top-5, computes rerank_score, and feeds cold (0,0,0) exemplar features to MLP."""
     from types import SimpleNamespace
 
     import src.agent.orchestrator as orch_mod
@@ -180,18 +180,17 @@ def test_orchestrator_try_fast_path_wires_live_v4_1_features(monkeypatch, tmp_pa
             return 1
 
         def lookup(self, emb, detected_service=None):
-            # Matching top_source -> exemplar_pos_sim must populate!
             return SimpleNamespace(
-                best_pos_sim=0.73,
+                best_pos_sim=0.55,
                 best_pos_source="nginx_504_gateway_timeout.md",
-                best_neg_sim=0.22,
+                best_neg_sim=0.0,
             )
 
     class _FakeArbiter:
         def __init__(self) -> None:
             self.exemplar_memory = _FakeMem()
             self.active_model = JevModelArtifact(
-                version="v4.1-test",
+                version="v5.1-test",
                 model_type="linear",
                 coef=[0.0] * V4_RERANK_FEATURE_COUNT,
                 intercept=0.0,
@@ -223,9 +222,102 @@ def test_orchestrator_try_fast_path_wires_live_v4_1_features(monkeypatch, tmp_pa
     sig = seen["signals"]
     assert isinstance(sig, RetrievalSignals)
     assert abs(sig.top1_top2_dense_margin - 0.20) < 1e-6
-    assert abs(sig.exemplar_pos_sim - 0.73) < 1e-6
-    assert abs(sig.exemplar_neg_sim - 0.22) < 1e-6
+    assert sig.exemplar_pos_sim == 0.0
+    assert sig.exemplar_neg_sim == 0.0
+    assert sig.exemplar_margin == 0.0
     assert abs(sig.rerank_score - 2.5) < 1e-6
+
+
+def test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut(monkeypatch, tmp_path) -> None:
+    """Weak pos-only exemplar (sim=0.55, neg=0.0) must NOT trigger FAST_PATH in decoupled orchestrator + arbiter."""
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import src.agent.orchestrator as orch_mod
+    import src.agent.tools as tools_mod
+    from src.core.config import settings
+    from src.jev.arbiter import SREJevArbiter
+    from src.jev.exemplar_memory import ExemplarMemory, ExemplarRecord
+
+    model_path = Path(settings.jev_model_path)
+    if not model_path.exists():
+        return
+    art = JevModelArtifact.from_dict(json.loads(model_path.read_text(encoding="utf-8")))
+    dim = int(art.embedding_dim or 1024)
+    rng = np.random.default_rng(7)
+    base = rng.normal(size=dim).astype(np.float32)
+    base /= np.linalg.norm(base)
+    orth = rng.normal(size=dim).astype(np.float32)
+    orth -= np.dot(orth, base) * base
+    orth /= np.linalg.norm(orth)
+    # Construct query vectors with exact cosine sim 0.55 (weak) and 0.85 (strong) to base exemplar.
+    q_weak = 0.55 * base + float(np.sqrt(1.0 - 0.55**2)) * orth
+    q_strong = 0.85 * base + float(np.sqrt(1.0 - 0.85**2)) * orth
+
+    mem = ExemplarMemory(path=tmp_path / "mem.json", embedding_model=art.embedding_model, embedding_dim=dim)
+    mem._records = [
+        ExemplarRecord(
+            id="e1",
+            service="nginx",
+            runbook_source="nginx_504_gateway_timeout.md",
+            label=1,
+            sanitized_signature="upstream timed out",
+            embedding=base.tolist(),
+            timestamp="",
+            source="test",
+        )
+    ]
+    mem._rebuild_matrix()
+
+    arb = SREJevArbiter(model_path=model_path, exemplar_memory=mem)
+    orch = object.__new__(AgentOrchestrator)
+    orch.arbiter = arb
+
+    monkeypatch.setattr(
+        orch_mod,
+        "search_knowledge_base",
+        lambda query, n_results=2, preferred_service=None: {
+            "matches": [
+                {
+                    "source_file": "nginx_504_gateway_timeout.md",
+                    "title": "Nginx 504",
+                    "matched_content": "proxy timeout",
+                    "rrf_score": 0.016,
+                    "relevance_distance": 0.55,
+                    "bm25_rank": None,
+                },
+                {
+                    "source_file": "nginx_502_bad_gateway.md",
+                    "title": "Nginx 502",
+                    "matched_content": "upstream refused",
+                    "rrf_score": 0.015,
+                    "relevance_distance": 0.58,
+                    "bm25_rank": 1,
+                },
+            ]
+        },
+    )
+    monkeypatch.setattr(orch_mod.runbook_reranker, "_get_scores", lambda q, docs: [-3.0])
+    monkeypatch.setattr(orch_mod.settings, "jev_enabled", True)
+    monkeypatch.setattr(orch_mod.settings, "jev_exemplar_enabled", True)
+
+    monkeypatch.setattr(
+        tools_mod,
+        "get_vector_store",
+        lambda: SimpleNamespace(generate_embeddings=lambda xs, is_query=False: [q_weak]),
+    )
+    _, _, _, weak_route = orch._try_fast_path("unrelated nginx config question", "nginx", 0.0)
+    assert weak_route != "FAST_PATH"
+
+    monkeypatch.setattr(
+        tools_mod,
+        "get_vector_store",
+        lambda: SimpleNamespace(generate_embeddings=lambda xs, is_query=False: [q_strong]),
+    )
+    monkeypatch.setattr(orch_mod, "check_service_health", lambda svc: {"status": "unknown"})
+    _, _, _, strong_route = orch._try_fast_path("upstream read timeout nginx", "nginx", 0.0)
+    assert strong_route == "FAST_PATH"
 
 
 def test_vector_store_applies_qwen3_instruction_prefix_to_queries_only() -> None:

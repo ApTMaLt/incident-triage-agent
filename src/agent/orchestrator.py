@@ -5,7 +5,6 @@ import logging
 import threading
 import time
 import uuid
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -54,6 +53,7 @@ from src.jev.features import (
     SCALAR_FEATURE_COUNT,
     V3_SCALAR_FEATURE_COUNT,
     V4_NO_EXEMPLAR_FEATURE_COUNT,
+    V4_RERANK_FEATURE_COUNT,
     V4_SCALAR_FEATURE_COUNT,
     extract_retrieval_signals,
 )
@@ -267,13 +267,17 @@ class AgentOrchestrator:
             matches = list(search_res.get("matches") or [])
             if not matches:
                 return None, 0.0, [], "SLOW_PATH"
-            need_exemplar_feats = active_model is not None and active_model.feature_dim >= V4_SCALAR_FEATURE_COUNT
+            # Strictly decouple 1-shot ExemplarMemory kNN from the parametric MLP:
+            # always feed cold (0, 0, 0) exemplar features into the MLP to prevent
+            # train/serve skew (e.g. ex_pos=0.50, ex_neg=0.0 -> p=0.942 on OOD posts).
             need_embedding = has_exemplars or (
                 active_model is not None
                 and active_model.feature_dim not in {
                     SCALAR_FEATURE_COUNT,
                     V3_SCALAR_FEATURE_COUNT,
                     V4_NO_EXEMPLAR_FEATURE_COUNT,
+                    V4_SCALAR_FEATURE_COUNT,
+                    V4_RERANK_FEATURE_COUNT,
                 }
             )
             if need_embedding:
@@ -283,15 +287,6 @@ class AgentOrchestrator:
             else:
                 embedding = np.zeros(0, dtype=np.float32)
             top_source = str(matches[0].get("source_file") or "")
-            top_name = Path(top_source).name
-            exemplar_pos_sim = 0.0
-            exemplar_neg_sim = 0.0
-            if need_exemplar_feats and has_exemplars and self.arbiter.exemplar_memory is not None and len(embedding) > 0:
-                ex_match = self.arbiter.exemplar_memory.lookup(embedding, detected_service=service)
-                if ex_match is not None:
-                    if ex_match.best_pos_source == top_name:
-                        exemplar_pos_sim = ex_match.best_pos_sim
-                    exemplar_neg_sim = ex_match.best_neg_sim
             rerank_score = 0.0
             if active_model is not None and active_model.requires_reranker:
                 top_doc = (
@@ -310,8 +305,8 @@ class AgentOrchestrator:
                 matches,
                 detected_service=service,
                 telemetry_grounded=telemetry_grounded,
-                exemplar_pos_sim=exemplar_pos_sim,
-                exemplar_neg_sim=exemplar_neg_sim,
+                exemplar_pos_sim=0.0,
+                exemplar_neg_sim=0.0,
                 rerank_score=rerank_score,
             )
             decision = self.arbiter.route(
