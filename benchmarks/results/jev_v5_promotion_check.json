@@ -1,0 +1,596 @@
+{
+  "v5.1_mlp_rerank@0.000": {
+    "tau_hi": 0.98,
+    "tau_lo": 0.48,
+    "real_test_v2": {
+      "n": 240,
+      "tp": 3,
+      "n_exact": 18,
+      "n_exact_retrieved": 13,
+      "fp": 0,
+      "n_non_exact": 222,
+      "precision": 1.0,
+      "fpr": 0.0,
+      "fpr_upper_95": 0.0134,
+      "deflection_pct": 1.25,
+      "slice_A_strict_hit": {
+        "n": 21,
+        "n_exact": 7,
+        "fast": 3,
+        "tp": 3,
+        "fp": 0
+      },
+      "slice_B_strict_miss": {
+        "n": 219,
+        "n_exact": 11,
+        "fast": 0,
+        "tp": 0,
+        "fp": 0
+      },
+      "slice_C_uncovered": {
+        "n": 94,
+        "n_exact": 0,
+        "fast": 0,
+        "tp": 0,
+        "fp": 0
+      },
+      "slice_D_ood": {
+        "n": 108,
+        "n_exact": 0,
+        "fast": 0,
+        "tp": 0,
+        "fp": 0
+      },
+      "partial_fast": 0,
+      "pr_auc": 0.6478
+    },
+    "e2e69": {
+      "tp": 22,
+      "fp": 0,
+      "wrong_rb_fp": 0,
+      "n_pos": 44,
+      "n_neg": 25,
+      "recall": 0.5,
+      "fpr": 0.0,
+      "fpr_upper_95": 0.1129,
+      "bal_acc": 0.9145,
+      "pr_auc": 0.9643,
+      "brier": 0.0762,
+      "ece": 0.0845,
+      "fast_path_rate": 0.3188,
+      "neg_fpr": 0.0,
+      "hard_neg_fpr": 0.0,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.9048,
+      "mean_neg_prob": 0.1393,
+      "en_tp": 11,
+      "en_n_pos": 23,
+      "en_fp": 0,
+      "en_n_neg": 25,
+      "en_pr_auc": 0.9354,
+      "ru_tp": 11,
+      "ru_n_pos": 21,
+      "ru_fp": 0,
+      "ru_n_neg": 0
+    },
+    "v109": {
+      "tp": 22,
+      "fp": 1,
+      "wrong_rb_fp": 0,
+      "n_pos": 44,
+      "n_neg": 65,
+      "recall": 0.5,
+      "fpr": 0.0154,
+      "fpr_upper_95": 0.0661,
+      "bal_acc": 0.7274,
+      "pr_auc": 0.8752,
+      "brier": 0.2407,
+      "ece": 0.2749,
+      "fast_path_rate": 0.211,
+      "neg_fpr": 0.0154,
+      "hard_neg_fpr": 0.0154,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.9194,
+      "mean_neg_prob": 0.4563
+    },
+    "adv152": {
+      "tp": 45,
+      "fp": 0,
+      "wrong_rb_fp": 0,
+      "n_pos": 66,
+      "n_neg": 86,
+      "recall": 0.6818,
+      "fpr": 0.0,
+      "fpr_upper_95": 0.0342,
+      "bal_acc": 0.9692,
+      "pr_auc": 0.9975,
+      "brier": 0.0212,
+      "ece": 0.032,
+      "fast_path_rate": 0.2961,
+      "neg_fpr": 0.0,
+      "hard_neg_fpr": 0.0,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.9679,
+      "mean_neg_prob": 0.0725
+    },
+    "so_holdout": {
+      "tp": 1,
+      "fp": 0,
+      "wrong_rb_fp": 0,
+      "n_pos": 19,
+      "n_neg": 625,
+      "recall": 0.0526,
+      "fpr": 0.0,
+      "fpr_upper_95": 0.0048,
+      "bal_acc": 0.7687,
+      "pr_auc": 0.3679,
+      "brier": 0.0432,
+      "ece": 0.0678,
+      "fast_path_rate": 0.0016,
+      "neg_fpr": 0.0,
+      "hard_neg_fpr": 0.0,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.5331,
+      "mean_neg_prob": 0.0876
+    },
+    "unseen_v3": {
+      "fast": 0,
+      "false_fast": 0,
+      "details": [
+        {
+          "id": "u3_pg_lock_timeout",
+          "hint": null,
+          "top": "postgresql_deadlock_detected.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.0497
+        },
+        {
+          "id": "u3_pg_idle_in_tx",
+          "hint": null,
+          "top": "postgresql_pool_exhaustion.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.3435
+        },
+        {
+          "id": "u3_redis_maxclients",
+          "hint": null,
+          "top": "postgresql_pool_exhaustion.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.0126
+        },
+        {
+          "id": "u3_nginx_proxy_timeout",
+          "hint": null,
+          "top": "nginx_504_gateway_timeout.md",
+          "route": "SLOW_PATH",
+          "p": 0.9536
+        },
+        {
+          "id": "u3_cascade_redis_latency_pg",
+          "hint": null,
+          "top": "postgresql_pool_exhaustion.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.6343
+        },
+        {
+          "id": "u3_redis_wrongtype",
+          "hint": "redis_wrongtype_operation",
+          "top": "redis_wrongtype_operation.md",
+          "route": "SLOW_PATH",
+          "p": 0.9612
+        },
+        {
+          "id": "u3_pg_connection_refused",
+          "hint": "postgresql_connection_refused_stale_pid",
+          "top": "postgresql_connection_refused_stale_pid.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.0024
+        },
+        {
+          "id": "u3_nginx_504",
+          "hint": "nginx_504_gateway_timeout",
+          "top": "nginx_504_gateway_timeout.md",
+          "route": "SLOW_PATH",
+          "p": 0.9477
+        }
+      ]
+    },
+    "passed": false
+  },
+  "v5.1_mlp_rerank@0.005": {
+    "tau_hi": 0.94,
+    "tau_lo": 0.48,
+    "real_test_v2": {
+      "n": 240,
+      "tp": 4,
+      "n_exact": 18,
+      "n_exact_retrieved": 13,
+      "fp": 1,
+      "n_non_exact": 222,
+      "precision": 0.8,
+      "fpr": 0.0045,
+      "fpr_upper_95": 0.0199,
+      "deflection_pct": 2.08,
+      "slice_A_strict_hit": {
+        "n": 21,
+        "n_exact": 7,
+        "fast": 4,
+        "tp": 4,
+        "fp": 0
+      },
+      "slice_B_strict_miss": {
+        "n": 219,
+        "n_exact": 11,
+        "fast": 1,
+        "tp": 0,
+        "fp": 1
+      },
+      "slice_C_uncovered": {
+        "n": 94,
+        "n_exact": 0,
+        "fast": 0,
+        "tp": 0,
+        "fp": 0
+      },
+      "slice_D_ood": {
+        "n": 108,
+        "n_exact": 0,
+        "fast": 0,
+        "tp": 0,
+        "fp": 0
+      },
+      "partial_fast": 1,
+      "pr_auc": 0.6478
+    },
+    "e2e69": {
+      "tp": 34,
+      "fp": 1,
+      "wrong_rb_fp": 0,
+      "n_pos": 44,
+      "n_neg": 25,
+      "recall": 0.7727,
+      "fpr": 0.04,
+      "fpr_upper_95": 0.1609,
+      "bal_acc": 0.9145,
+      "pr_auc": 0.9643,
+      "brier": 0.0762,
+      "ece": 0.0845,
+      "fast_path_rate": 0.5072,
+      "neg_fpr": 0.04,
+      "hard_neg_fpr": 0.04,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.9048,
+      "mean_neg_prob": 0.1393,
+      "en_tp": 17,
+      "en_n_pos": 23,
+      "en_fp": 1,
+      "en_n_neg": 25,
+      "en_pr_auc": 0.9354,
+      "ru_tp": 17,
+      "ru_n_pos": 21,
+      "ru_fp": 0,
+      "ru_n_neg": 0
+    },
+    "v109": {
+      "tp": 35,
+      "fp": 9,
+      "wrong_rb_fp": 0,
+      "n_pos": 44,
+      "n_neg": 65,
+      "recall": 0.7955,
+      "fpr": 0.1385,
+      "fpr_upper_95": 0.2234,
+      "bal_acc": 0.7274,
+      "pr_auc": 0.8752,
+      "brier": 0.2407,
+      "ece": 0.2749,
+      "fast_path_rate": 0.4037,
+      "neg_fpr": 0.1385,
+      "hard_neg_fpr": 0.1385,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.9194,
+      "mean_neg_prob": 0.4563
+    },
+    "adv152": {
+      "tp": 59,
+      "fp": 1,
+      "wrong_rb_fp": 0,
+      "n_pos": 66,
+      "n_neg": 86,
+      "recall": 0.8939,
+      "fpr": 0.0116,
+      "fpr_upper_95": 0.0504,
+      "bal_acc": 0.9692,
+      "pr_auc": 0.9975,
+      "brier": 0.0212,
+      "ece": 0.032,
+      "fast_path_rate": 0.3947,
+      "neg_fpr": 0.0116,
+      "hard_neg_fpr": 0.0,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.9679,
+      "mean_neg_prob": 0.0725
+    },
+    "so_holdout": {
+      "tp": 3,
+      "fp": 1,
+      "wrong_rb_fp": 0,
+      "n_pos": 19,
+      "n_neg": 625,
+      "recall": 0.1579,
+      "fpr": 0.0016,
+      "fpr_upper_95": 0.0071,
+      "bal_acc": 0.7687,
+      "pr_auc": 0.3679,
+      "brier": 0.0432,
+      "ece": 0.0678,
+      "fast_path_rate": 0.0062,
+      "neg_fpr": 0.0016,
+      "hard_neg_fpr": 0.0016,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.5331,
+      "mean_neg_prob": 0.0876
+    },
+    "unseen_v3": {
+      "fast": 3,
+      "false_fast": 1,
+      "details": [
+        {
+          "id": "u3_pg_lock_timeout",
+          "hint": null,
+          "top": "postgresql_deadlock_detected.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.0497
+        },
+        {
+          "id": "u3_pg_idle_in_tx",
+          "hint": null,
+          "top": "postgresql_pool_exhaustion.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.3435
+        },
+        {
+          "id": "u3_redis_maxclients",
+          "hint": null,
+          "top": "postgresql_pool_exhaustion.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.0126
+        },
+        {
+          "id": "u3_nginx_proxy_timeout",
+          "hint": null,
+          "top": "nginx_504_gateway_timeout.md",
+          "route": "FAST_PATH",
+          "p": 0.9536
+        },
+        {
+          "id": "u3_cascade_redis_latency_pg",
+          "hint": null,
+          "top": "postgresql_pool_exhaustion.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.6343
+        },
+        {
+          "id": "u3_redis_wrongtype",
+          "hint": "redis_wrongtype_operation",
+          "top": "redis_wrongtype_operation.md",
+          "route": "FAST_PATH",
+          "p": 0.9612
+        },
+        {
+          "id": "u3_pg_connection_refused",
+          "hint": "postgresql_connection_refused_stale_pid",
+          "top": "postgresql_connection_refused_stale_pid.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.0024
+        },
+        {
+          "id": "u3_nginx_504",
+          "hint": "nginx_504_gateway_timeout",
+          "top": "nginx_504_gateway_timeout.md",
+          "route": "FAST_PATH",
+          "p": 0.9477
+        }
+      ]
+    },
+    "passed": true
+  },
+  "v5.1_mlp_rerank@0.010": {
+    "tau_hi": 0.9,
+    "tau_lo": 0.48,
+    "real_test_v2": {
+      "n": 240,
+      "tp": 4,
+      "n_exact": 18,
+      "n_exact_retrieved": 13,
+      "fp": 2,
+      "n_non_exact": 222,
+      "precision": 0.6667,
+      "fpr": 0.009,
+      "fpr_upper_95": 0.0269,
+      "deflection_pct": 2.5,
+      "slice_A_strict_hit": {
+        "n": 21,
+        "n_exact": 7,
+        "fast": 4,
+        "tp": 4,
+        "fp": 0
+      },
+      "slice_B_strict_miss": {
+        "n": 219,
+        "n_exact": 11,
+        "fast": 2,
+        "tp": 0,
+        "fp": 2
+      },
+      "slice_C_uncovered": {
+        "n": 94,
+        "n_exact": 0,
+        "fast": 0,
+        "tp": 0,
+        "fp": 0
+      },
+      "slice_D_ood": {
+        "n": 108,
+        "n_exact": 0,
+        "fast": 1,
+        "tp": 0,
+        "fp": 1
+      },
+      "partial_fast": 1,
+      "pr_auc": 0.6478
+    },
+    "e2e69": {
+      "tp": 36,
+      "fp": 1,
+      "wrong_rb_fp": 0,
+      "n_pos": 44,
+      "n_neg": 25,
+      "recall": 0.8182,
+      "fpr": 0.04,
+      "fpr_upper_95": 0.1609,
+      "bal_acc": 0.9145,
+      "pr_auc": 0.9643,
+      "brier": 0.0762,
+      "ece": 0.0845,
+      "fast_path_rate": 0.5362,
+      "neg_fpr": 0.04,
+      "hard_neg_fpr": 0.04,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.9048,
+      "mean_neg_prob": 0.1393,
+      "en_tp": 19,
+      "en_n_pos": 23,
+      "en_fp": 1,
+      "en_n_neg": 25,
+      "en_pr_auc": 0.9354,
+      "ru_tp": 17,
+      "ru_n_pos": 21,
+      "ru_fp": 0,
+      "ru_n_neg": 0
+    },
+    "v109": {
+      "tp": 38,
+      "fp": 15,
+      "wrong_rb_fp": 0,
+      "n_pos": 44,
+      "n_neg": 65,
+      "recall": 0.8636,
+      "fpr": 0.2308,
+      "fpr_upper_95": 0.3264,
+      "bal_acc": 0.7274,
+      "pr_auc": 0.8752,
+      "brier": 0.2407,
+      "ece": 0.2749,
+      "fast_path_rate": 0.4862,
+      "neg_fpr": 0.2308,
+      "hard_neg_fpr": 0.2308,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.9194,
+      "mean_neg_prob": 0.4563
+    },
+    "adv152": {
+      "tp": 61,
+      "fp": 1,
+      "wrong_rb_fp": 0,
+      "n_pos": 66,
+      "n_neg": 86,
+      "recall": 0.9242,
+      "fpr": 0.0116,
+      "fpr_upper_95": 0.0504,
+      "bal_acc": 0.9692,
+      "pr_auc": 0.9975,
+      "brier": 0.0212,
+      "ece": 0.032,
+      "fast_path_rate": 0.4079,
+      "neg_fpr": 0.0116,
+      "hard_neg_fpr": 0.0,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.9679,
+      "mean_neg_prob": 0.0725
+    },
+    "so_holdout": {
+      "tp": 4,
+      "fp": 3,
+      "wrong_rb_fp": 0,
+      "n_pos": 19,
+      "n_neg": 625,
+      "recall": 0.2105,
+      "fpr": 0.0048,
+      "fpr_upper_95": 0.0119,
+      "bal_acc": 0.7687,
+      "pr_auc": 0.3679,
+      "brier": 0.0432,
+      "ece": 0.0678,
+      "fast_path_rate": 0.0109,
+      "neg_fpr": 0.0048,
+      "hard_neg_fpr": 0.0048,
+      "raw_mismatch_fast": 0,
+      "mean_pos_prob": 0.5331,
+      "mean_neg_prob": 0.0876
+    },
+    "unseen_v3": {
+      "fast": 3,
+      "false_fast": 1,
+      "details": [
+        {
+          "id": "u3_pg_lock_timeout",
+          "hint": null,
+          "top": "postgresql_deadlock_detected.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.0497
+        },
+        {
+          "id": "u3_pg_idle_in_tx",
+          "hint": null,
+          "top": "postgresql_pool_exhaustion.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.3435
+        },
+        {
+          "id": "u3_redis_maxclients",
+          "hint": null,
+          "top": "postgresql_pool_exhaustion.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.0126
+        },
+        {
+          "id": "u3_nginx_proxy_timeout",
+          "hint": null,
+          "top": "nginx_504_gateway_timeout.md",
+          "route": "FAST_PATH",
+          "p": 0.9536
+        },
+        {
+          "id": "u3_cascade_redis_latency_pg",
+          "hint": null,
+          "top": "postgresql_pool_exhaustion.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.6343
+        },
+        {
+          "id": "u3_redis_wrongtype",
+          "hint": "redis_wrongtype_operation",
+          "top": "redis_wrongtype_operation.md",
+          "route": "FAST_PATH",
+          "p": 0.9612
+        },
+        {
+          "id": "u3_pg_connection_refused",
+          "hint": "postgresql_connection_refused_stale_pid",
+          "top": "postgresql_connection_refused_stale_pid.md",
+          "route": "SAFE_ABSTAIN",
+          "p": 0.0024
+        },
+        {
+          "id": "u3_nginx_504",
+          "hint": "nginx_504_gateway_timeout",
+          "top": "nginx_504_gateway_timeout.md",
+          "route": "FAST_PATH",
+          "p": 0.9477
+        }
+      ]
+    },
+    "passed": true
+  }
+}

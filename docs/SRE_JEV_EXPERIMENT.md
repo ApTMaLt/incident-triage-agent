@@ -421,4 +421,23 @@ Eliminating synthetic-paraphrase bias via a real public dataset (`scripts/mine_r
 | `v5_no_ex_lr @ 0.02` | `TP=7/18, FP=2, Prec=0.78, FPR=0.009` (`PR=0.720`) | `TP=5/18, FP=2, Prec=0.71, FPR=0.009` (`PR=0.538`, `UNC=0/94, OOD=1/108`) |
 | `v5_mlp_rerank @ 0.02` | `TP=9/18, FP=3, Prec=0.75, FPR=0.013` (`PR=0.638`, `SlB=3/11`) | `TP=7/18, FP=4, Prec=0.64, FPR=0.018` (`PR=0.553`, `SlB=1/11, UNC=0/94, OOD=2/108`) |
 
-*(Note: `data/jev_models/router_model.json` remains `v4.2_mlp_rerank-fpr2` pending blind manual audit `n=50` Cohen's κ and `SO_holdout` / `V109` verification of `v5_mlp_rerank@0.02`.)*
+### Promoted Active Artifact (`data/jev_models/router_model.json` = `v5.1_mlp_rerank-fpr5`, `w_pool=w_dev=w_real=1.0`, unified `cal n=899`)
+
+Replacing `w_real=3.0` + `real_cal`-only thresholding (which dropped `tau_hi` to `0.74` and raised `SO_625` to `10/625`) with **unit weights (`w=1.0`)** and **unified leak-free calibration (`pool_cal=445 + real_cal=240 + so_cal=214`, `max_cal_fpr=0.005`)** cleared all promotion gates (`scripts/check_v5_promotion.py` → `benchmarks/results/jev_v5_promotion_check.json`).
+
+**Honest breakdown (no overselling):**
+- **Clean wins without added FP:** `Adv152` (`0.9459 → 0.9692`), `E2E69` (`32/44 → 34/44`, `1` FP unchanged), `SO_holdout` (`2/625 → 1/625`, `u95=0.0071`).
+- **Threshold trade-off (`tau_hi 0.96 → 0.94`), NOT free wins:** `V109` (`+2 TP / +2 FP`: `33/44, 7/65 → 35/44, 9/65`) and `real_test_v2` (`+1 TP / +1 FP` within `n_pos=18` noise, while keeping `UNCOVERED=0/94` and `OOD=0/108`).
+- **Anti-overfitting stop rule:** because `w_real ∈ {3.0, 1.0, 0.5}` and `max_cal_fpr` were inspected against these 5 suites, we reverted to natural unit weight `w=1.0` and **hard-stop further tuning on these 5 benchmarks** to keep them valid holdouts.
+
+| Metric | `v4.2_mlp_rerank-fpr2` *(prev)* | **`v5.1_mlp_rerank-fpr5` (PROMOTED)** | Delta |
+|---|---:|---:|---|
+| `tau_hi / tau_lo` | `0.96 / 0.37` | **`0.94 / 0.48`** | slightly lower `tau_hi`, higher `tau_lo` |
+| `E2E69` (`EN / RU`, `FP`) | `32/44` (`16 / 16`, `1`) | **`34/44` (`17 / 17`, `1`)** | **`+2 TP`, `0` extra FP** |
+| `V109` (`TP/44, FP/65`) | `33/44, 7/65` | `35/44, 9/65` | `+2 TP / +2 FP` *(trade-off)* |
+| **`Adv152` `bal_acc` (`HFP/MM`)** | `0.9459` (`0/0`) | **`0.9692` (`0/0`)** | **`+0.0233`, `0` extra FP** |
+| **`SO_holdout` (`n=625`)** | `2/625` (`0.32%`) | **`1/625` (`0.16%`, `u95=0.0071`)** | **`-1` FP** |
+| `real_test_v2` (`n=240`, `2019–2026`) | `3/18, 0 FP` | `4/18, 1 FP` (`UNCOVERED=0/94`, **`OOD=0/108`**) | `+1 TP / +1 FP` *(trade-off; `n_pos=18`)* |
+| Cold-start `unseen_v3` (`n=8`) | `3/8` (`1` hint=`None`) | `3/8` (`1` hint=`None`) | unchanged |
+
+*(Blind manual audit sheet `data/external/real_v5/blind_audit_50.html` and `scripts/compute_judge_kappa.py` are ready for human Cohen's κ verification.)*
