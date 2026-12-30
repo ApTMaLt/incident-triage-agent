@@ -9,6 +9,9 @@ import numpy as np
 EMBEDDING_DIM = 384
 SCALAR_FEATURE_COUNT = 8
 V3_SCALAR_FEATURE_COUNT = 11
+V4_NO_EXEMPLAR_FEATURE_COUNT = 12
+V4_SCALAR_FEATURE_COUNT = 15
+V4_RERANK_FEATURE_COUNT = 16
 FEATURE_DIM = EMBEDDING_DIM + SCALAR_FEATURE_COUNT
 
 _FATAL_RE = re.compile(r"\b(?:FATAL|CRITICAL|OOMKilled|PANIC|ENOSPC|deadlock|refused|exhausted)\b", re.IGNORECASE)
@@ -68,6 +71,12 @@ class RetrievalSignals:
     service_mismatch: float = 0.0
     bm25_is_top1: float = 0.0
     telemetry_grounded: float = 0.0
+    # V4 semantic signals (appended for full backward compatibility with 8-dim and 11-dim models).
+    top1_top2_dense_margin: float = 0.0
+    exemplar_pos_sim: float = 0.0
+    exemplar_neg_sim: float = 0.0
+    exemplar_margin: float = 0.0
+    rerank_score: float = 0.0
 
     def as_list(self) -> list[float]:
         """Return legacy 8 scalar features in canonical order."""
@@ -91,6 +100,31 @@ class RetrievalSignals:
             self.telemetry_grounded,
         ]
 
+    def as_list_v4_no_exemplar(self) -> list[float]:
+        """Return 12 features: V3 11 + distinct-source top1_top2_dense_margin (no exemplar features)."""
+        return [*self.as_list_v3(), self.top1_top2_dense_margin]
+
+    def as_list_v4(self) -> list[float]:
+        """Return 15 semantic features: V3 11 + dense margin + out-of-fold exemplar similarities/margin."""
+        return [
+            *self.as_list_v3(),
+            self.top1_top2_dense_margin,
+            self.exemplar_pos_sim,
+            self.exemplar_neg_sim,
+            self.exemplar_margin,
+        ]
+
+    def as_list_v4_rerank(self) -> list[float]:
+        """Return 16 semantic features: V4 15 + optional cross-encoder rerank_score."""
+        return [*self.as_list_v4(), self.rerank_score]
+
+
+def _dense_sim_from_match(match: dict[str, Any]) -> float:
+    raw_dist = match.get("relevance_distance")
+    if raw_dist is None:
+        return 0.0
+    return max(0.0, min(1.0, 1.0 - float(raw_dist)))
+
 
 def extract_retrieval_signals(
     raw_log: str,
@@ -98,34 +132,51 @@ def extract_retrieval_signals(
     detected_service: str | None = None,
     *,
     telemetry_grounded: bool = False,
+    exemplar_pos_sim: float = 0.0,
+    exemplar_neg_sim: float = 0.0,
+    rerank_score: float = 0.0,
 ) -> RetrievalSignals:
-    """Derive retrieval agreement, mismatch, and keyword features from hybrid RAG matches."""
+    """Derive retrieval agreement, mismatch, dense-margin, exemplar, and keyword features."""
     has_fatal = 1.0 if _FATAL_RE.search(raw_log) else 0.0
     has_exc = 1.0 if _EXC_RE.search(raw_log) else 0.0
     tel_flag = 1.0 if telemetry_grounded else 0.0
+    ex_pos = max(0.0, min(1.0, float(exemplar_pos_sim)))
+    ex_neg = max(0.0, min(1.0, float(exemplar_neg_sim)))
+    ex_margin = ex_pos - ex_neg
     if not matches:
         return RetrievalSignals(
             has_fatal_keyword=has_fatal,
             has_exception_token=has_exc,
             telemetry_grounded=tel_flag,
+            exemplar_pos_sim=ex_pos,
+            exemplar_neg_sim=ex_neg,
+            exemplar_margin=ex_margin,
+            rerank_score=float(rerank_score),
         )
 
     top1 = matches[0]
-    top2 = matches[1] if len(matches) > 1 else {}
+    top1_source = str(top1.get("source_file", ""))
+    # Deduplicate by source_file so top2 margin always compares distinct runbooks, never sibling chunks.
+    top2: dict[str, Any] = {}
+    for cand in matches[1:]:
+        if str(cand.get("source_file", "")) != top1_source:
+            top2 = cand
+            break
+
     top1_rrf = float(top1.get("rrf_score") or 0.0)
     top2_rrf = float(top2.get("rrf_score") or 0.0)
     rrf_margin = max(0.0, top1_rrf - top2_rrf)
 
-    raw_dist = top1.get("relevance_distance")
-    top1_dense_sim = max(0.0, min(1.0, 1.0 - float(raw_dist))) if raw_dist is not None else 0.0
+    top1_dense_sim = _dense_sim_from_match(top1)
+    top2_dense_sim = _dense_sim_from_match(top2) if top2 else 0.0
+    dense_margin = max(0.0, top1_dense_sim - top2_dense_sim) if top2 else top1_dense_sim
     bm25_rank = top1.get("bm25_rank")
     bm25_hit = 1.0 if bm25_rank is not None else 0.0
     bm25_is_top1 = 1.0 if bm25_rank == 1 else 0.0
 
-    source_file = str(top1.get("source_file", ""))
-    source_text = f"{source_file} {top1.get('title', '')}".lower()
+    source_text = f"{top1_source} {top1.get('title', '')}".lower()
     canon_det = _canonical_service(detected_service)
-    rb_svc = _runbook_service_prefix(source_file)
+    rb_svc = _runbook_service_prefix(top1_source)
 
     if canon_det and (canon_det in source_text or (rb_svc is not None and canon_det == rb_svc)):
         service_match = 1.0
@@ -149,6 +200,11 @@ def extract_retrieval_signals(
         service_mismatch=service_mismatch,
         bm25_is_top1=bm25_is_top1,
         telemetry_grounded=tel_flag,
+        top1_top2_dense_margin=dense_margin,
+        exemplar_pos_sim=ex_pos,
+        exemplar_neg_sim=ex_neg,
+        exemplar_margin=ex_margin,
+        rerank_score=float(rerank_score),
     )
 
 

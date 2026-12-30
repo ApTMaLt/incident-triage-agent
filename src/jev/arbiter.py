@@ -21,6 +21,9 @@ from src.jev.features import (
     EMBEDDING_DIM,
     SCALAR_FEATURE_COUNT,
     V3_SCALAR_FEATURE_COUNT,
+    V4_NO_EXEMPLAR_FEATURE_COUNT,
+    V4_RERANK_FEATURE_COUNT,
+    V4_SCALAR_FEATURE_COUNT,
     RetrievalSignals,
     build_feature_vector,
 )
@@ -49,6 +52,12 @@ class JevModelArtifact:
     cal_fpr_upper_95: float | None = None
     embedding_model: str | None = None
     embedding_dim: int | None = None
+    model_type: str = "linear"
+    mlp_w1: list[list[float]] | None = None
+    mlp_b1: list[float] | None = None
+    mlp_w2: list[float] | None = None
+    mlp_b2: float | None = None
+    min_dense_margin: float = 0.03
 
     def _standardize(self, features: np.ndarray) -> np.ndarray:
         """Apply stored z-score standardization when scaler parameters are present."""
@@ -61,14 +70,31 @@ class JevModelArtifact:
         safe_scale = np.where(np.abs(scale) < 1e-8, 1.0, scale)
         return (features - mean) / safe_scale
 
-    def predict_proba(self, features: np.ndarray) -> float:
-        """Compute calibrated positive probability in [0.0, 1.0] via dot product + Platt sigmoid."""
-        weights = np.asarray(self.coef, dtype=np.float32)
-        if weights.size != features.size:
-            raise ValueError(f"Feature dim mismatch: expected {weights.size}, got {features.size}")
+    def raw_logit(self, features: np.ndarray) -> float:
+        """Compute uncalibrated model logit for either linear or shallow ReLU MLP artifact."""
         scaled = self._standardize(np.asarray(features, dtype=np.float32))
-        raw_logit = float(np.dot(weights, scaled) + self.intercept)
-        calibrated_logit = self.platt_a * raw_logit + self.platt_b
+        if (
+            self.model_type == "mlp"
+            and self.mlp_w1 is not None
+            and self.mlp_b1 is not None
+            and self.mlp_w2 is not None
+            and self.mlp_b2 is not None
+        ):
+            w1 = np.asarray(self.mlp_w1, dtype=np.float32)
+            b1 = np.asarray(self.mlp_b1, dtype=np.float32)
+            w2 = np.asarray(self.mlp_w2, dtype=np.float32)
+            if w1.shape[0] != scaled.size:
+                raise ValueError(f"MLP input dim mismatch: expected {w1.shape[0]}, got {scaled.size}")
+            hidden = np.maximum(0.0, scaled @ w1 + b1)
+            return float(np.dot(hidden, w2) + self.mlp_b2)
+        weights = np.asarray(self.coef, dtype=np.float32)
+        if weights.size != scaled.size:
+            raise ValueError(f"Feature dim mismatch: expected {weights.size}, got {scaled.size}")
+        return float(np.dot(weights, scaled) + self.intercept)
+
+    def predict_proba(self, features: np.ndarray) -> float:
+        """Compute calibrated positive probability in [0.0, 1.0] via raw logit + Platt sigmoid."""
+        calibrated_logit = self.platt_a * self.raw_logit(features) + self.platt_b
         clamped = max(-30.0, min(30.0, calibrated_logit))
         return 1.0 / (1.0 + math.exp(-clamped))
 
@@ -76,6 +102,7 @@ class JevModelArtifact:
         """Serialize artifact to plain JSON-compatible dictionary."""
         payload: dict[str, Any] = {
             "version": self.version,
+            "model_type": self.model_type,
             "coef": self.coef,
             "intercept": self.intercept,
             "platt_a": self.platt_a,
@@ -96,14 +123,25 @@ class JevModelArtifact:
             payload["embedding_model"] = self.embedding_model
         if self.embedding_dim is not None:
             payload["embedding_dim"] = self.embedding_dim
+        if self.model_type == "mlp" and self.mlp_w1 is not None:
+            payload["mlp_w1"] = self.mlp_w1
+            payload["mlp_b1"] = self.mlp_b1
+            payload["mlp_w2"] = self.mlp_w2
+            payload["mlp_b2"] = self.mlp_b2
+        if self.feature_dim >= V4_NO_EXEMPLAR_FEATURE_COUNT:
+            payload["min_dense_margin"] = self.min_dense_margin
         return payload
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "JevModelArtifact":
         """Validate and load artifact from JSON dictionary."""
-        coef = [float(value) for value in payload["coef"]]
+        coef = [float(value) for value in (payload.get("coef") or [])]
         raw_mean = payload.get("scaler_mean")
         raw_scale = payload.get("scaler_scale")
+        model_type = str(payload.get("model_type") or "linear")
+        raw_w1 = payload.get("mlp_w1")
+        raw_b1 = payload.get("mlp_b1")
+        raw_w2 = payload.get("mlp_w2")
         return cls(
             version=str(payload.get("version", "v1")),
             coef=coef,
@@ -121,6 +159,12 @@ class JevModelArtifact:
             ),
             embedding_model=str(payload["embedding_model"]).strip() if payload.get("embedding_model") else None,
             embedding_dim=int(payload["embedding_dim"]) if payload.get("embedding_dim") is not None else None,
+            model_type=model_type,
+            mlp_w1=[[float(x) for x in row] for row in raw_w1] if raw_w1 is not None else None,
+            mlp_b1=[float(x) for x in raw_b1] if raw_b1 is not None else None,
+            mlp_w2=[float(x) for x in raw_w2] if raw_w2 is not None else None,
+            mlp_b2=float(payload["mlp_b2"]) if payload.get("mlp_b2") is not None else None,
+            min_dense_margin=float(payload.get("min_dense_margin", 0.03)),
         )
 
 
@@ -265,13 +309,18 @@ class SREJevArbiter:
             with self._lock:
                 model = self._model
             if model is not None:
-                feats = (
-                    np.asarray(signals.as_list_v3(), dtype=np.float32)
-                    if model.feature_dim == V3_SCALAR_FEATURE_COUNT
-                    else np.asarray(signals.as_list(), dtype=np.float32)
-                    if model.feature_dim == SCALAR_FEATURE_COUNT
-                    else build_feature_vector(embedding, signals)
-                )
+                if model.feature_dim == V4_RERANK_FEATURE_COUNT:
+                    feats = np.asarray(signals.as_list_v4_rerank(), dtype=np.float32)
+                elif model.feature_dim == V4_SCALAR_FEATURE_COUNT:
+                    feats = np.asarray(signals.as_list_v4(), dtype=np.float32)
+                elif model.feature_dim == V4_NO_EXEMPLAR_FEATURE_COUNT:
+                    feats = np.asarray(signals.as_list_v4_no_exemplar(), dtype=np.float32)
+                elif model.feature_dim == V3_SCALAR_FEATURE_COUNT:
+                    feats = np.asarray(signals.as_list_v3(), dtype=np.float32)
+                elif model.feature_dim == SCALAR_FEATURE_COUNT:
+                    feats = np.asarray(signals.as_list(), dtype=np.float32)
+                else:
+                    feats = build_feature_vector(embedding, signals)
                 confidence = model.predict_proba(feats)
             return RouteDecision(
                 route="SAFE_ABSTAIN",
@@ -296,8 +345,15 @@ class SREJevArbiter:
             return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="model_not_loaded", agreement_passed=False)
 
         # Fail safe if a vector-backed artifact was trained on a different embedding model.
+        _scalar_dims = {
+            SCALAR_FEATURE_COUNT,
+            V3_SCALAR_FEATURE_COUNT,
+            V4_NO_EXEMPLAR_FEATURE_COUNT,
+            V4_SCALAR_FEATURE_COUNT,
+            V4_RERANK_FEATURE_COUNT,
+        }
         if (
-            model.feature_dim not in {SCALAR_FEATURE_COUNT, V3_SCALAR_FEATURE_COUNT}
+            model.feature_dim not in _scalar_dims
             and model.embedding_model
             and model.embedding_model != settings.embedding_model
         ):
@@ -313,7 +369,13 @@ class SREJevArbiter:
                 agreement_passed=False,
             )
 
-        if model.feature_dim == V3_SCALAR_FEATURE_COUNT:
+        if model.feature_dim == V4_RERANK_FEATURE_COUNT:
+            features = np.asarray(signals.as_list_v4_rerank(), dtype=np.float32)
+        elif model.feature_dim == V4_SCALAR_FEATURE_COUNT:
+            features = np.asarray(signals.as_list_v4(), dtype=np.float32)
+        elif model.feature_dim == V4_NO_EXEMPLAR_FEATURE_COUNT:
+            features = np.asarray(signals.as_list_v4_no_exemplar(), dtype=np.float32)
+        elif model.feature_dim == V3_SCALAR_FEATURE_COUNT:
             features = np.asarray(signals.as_list_v3(), dtype=np.float32)
         elif model.feature_dim == SCALAR_FEATURE_COUNT:
             features = np.asarray(signals.as_list(), dtype=np.float32)
@@ -323,6 +385,8 @@ class SREJevArbiter:
 
         active_tau_hi = model.tau_hi if model.tau_hi is not None else settings.jev_confidence_threshold
         agreement_passed = (signals.bm25_hit >= 0.5) or (signals.rrf_margin >= settings.effective_min_rrf_margin)
+        if model.feature_dim >= V4_NO_EXEMPLAR_FEATURE_COUNT:
+            agreement_passed = agreement_passed or (signals.top1_top2_dense_margin >= model.min_dense_margin)
         if confidence >= active_tau_hi and agreement_passed:
             return RouteDecision(
                 route="FAST_PATH",

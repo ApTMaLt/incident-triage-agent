@@ -43,6 +43,7 @@
 ## 4. Честные отрицательные результаты и ограничения
 
 - **`SRE-Jev` LR (на 11 скалярах) сам не открывает `FAST_PATH` на `unseen_v3`:** сработало `0/8` (conformal `tau_hi=0.99`), поэтому экономия в Cost-Cascade не приписывается `SRE-Jev` — её дают ранбук/config-drift/cascade-правила и `ExemplarMemory`.
+- **`SRE-Jev v4-semantic` (свежие 12/15/16-фичевые модели, `benchmarks/results/jev_v4_semantic_eval.json`, zero kNN bypass):** JSON-MLP (`v4_mlp`, 15 фич, без `early_stopping`, OOF Platt, симметричный 40% exemplar-dropout) дал **7×–9× рост** recall над `v3` (`E2E69`: `1/44 → 7/44` @ `0.01`, `0` FP, **`PR-AUC = 0.932`**, **`V109 = 7/44, 1/65` FP**, **`Adv152 bal_acc = 0.9505`**, **`SO = 2/625 = 0.32%`**; с `rerank_score`: `Adv152 = 0.9735`, `SO = 0/625` @ `0.01`, `9/44` @ `0.02` и `SO = 1/625`). Однако целевой гейт `>= 15/44` не пробит (потолок `retriever` — `30/44`, а `train` `exemplar_pos_sim = 0.858` против `holdout = 0.582`), поэтому **`router_model.json` оставлен на `v3-scaled-11-conformal`**.
 - **`glm-5.3-flash` хуже подходит как штатный Teacher, чем `deepseek-v4.1-flash`:** ~70% токенов уходят в `reasoning_tokens`, выше задержка и стоимость (`1` таймаут на `single_turn`).
 - **Логи в мультимодальной локализации остаются opt-in (`--with-logs` / `MULTIMODAL_LIVE_LOGS_ENABLED=false`):** `poisson_wald` убрал все регрессии на `RE2`, но на кодовых багах `RE3` набрал `29/54 = 53.7%` ниже заданного порога `60%`.
 - **Локальная `qwen2.5:3b` не обгоняет детерминированное ядро** (причина перехода на архитектуру Teacher → локальный каскад).

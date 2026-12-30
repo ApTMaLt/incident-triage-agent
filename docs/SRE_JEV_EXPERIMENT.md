@@ -310,3 +310,31 @@ Measured with the active `v3-scaled-11-conformal` artifact on `benchmarks/result
 - **`FAST_PATH`: `0/8`** (conformal `tau_hi=0.99`; no false fast-paths).
 - **`SAFE_ABSTAIN`: `4/8`**; **`SLOW_PATH`: `4/8`**.
 - Because `FAST_PATH` did not fire on `unseen_v3`, the Phase 6 Cost-Cascade report (`docs/COST_CASCADE_REPORT.md`) attributes **no savings to `SRE-Jev`**; local savings come from covered runbook matching and deterministic config-drift/cascade rules, reported separately. `SRE-Jev` was disabled during the remote Teacher token measurements so every episode reached the Teacher LLM.
+
+## Stage 9 — `SRE-Jev v4-semantic`: Fresh Learned Models, Standalone Evaluation (`scripts/eval_jev_v4_semantic.py`)
+
+To test whether a genuinely trained semantic model (`LR` or pure-`numpy` JSON `MLP`, zero `pickle`) can open `FAST_PATH` **standalone (`exemplar_memory=None`, zero manual kNN bypass)** on hard EN/RU paraphrases where `strict_rule = 0/44` and `v3 LR = 0/44`:
+
+- **Anti-leakage setup:** excluded all `30` `DEV` and `29` `HOLDOUT` overlapping texts from `real_incidents_se.jsonl` before splitting clean real SO data chronologically (`so_cal = 214` inside `cal`, `so_holdout = 644` frozen gate, `625` negs). Computed `exemplar_*_sim` strictly out-of-fold (leave-one-cluster-out in `train`; `cal` queries `train`; `hard_holdout` warm queries `DEV` only).
+- **Symmetric exemplar-dropout (`40%` on both `pos` and `neg`):** an initial positive-only dropout run leaked `(0, 0, 0) → y=1` and flipped `exemplar_pos_sim` to `-0.60`; symmetric dropout fixed all signs cleanly (`dense=+2.85`, `dense_margin=+0.42`, `ex_pos=+0.40`, `ex_neg=-0.24`, `ex_margin=+0.58`).
+- **No `early_stopping=True` in `MLPClassifier`:** `alpha` tuned via `GroupKFold(5)` (`16`-unit ReLU, `max_iter=300`) + out-of-fold Platt scaling over raw logits.
+- **Disambiguated holdout metrics:** `hard_paraphrase_holdout.jsonl` (`n=109`) contains `44 pos` + `40` same-text wrong-runbook twins + `25` disjoint real SO negatives. We report both **`E2E69`** (`44 pos + 25` SO negs; wrong retrieved runbook on a positive counts as **FP**) and **`V109`** (candidate verification matching `eval_two_stage_classifier.py`).
+
+### Standalone Results (`benchmarks/results/jev_v4_semantic_eval.json`, `max_cal_fpr = 0.01`)
+
+| Model | `tau_hi/lo` | `E2E69` (`EN/RU`, `FP`) | `E2E69` `PR-AUC` | `V109` (`TP/44, FP/65`) | `V109` `PR-AUC` (`EN/RU`) | `C69` (cold) | `Adv152` `bal_acc` (`HFP/MM`) | `SO_holdout` (`n=625`) |
+|---|---|---|---:|---|---|---:|---|---|
+| `baseline_v3` (`11` LR) | `0.99/0.59` | `1/44` (`1/0`, `0`) | `0.7895` | — | — | — | `0.9469` (`0.000/0`) | `0/625` (`0.00%`) |
+| `v4_no_exemplar_lr` (`12` LR) | `0.91/0.56` | `3/44` (`3/0`, `2`) | `0.7867` | `3/44, 5/65` | `0.4482` (`0.415/0.500`) | `3/44` | `0.9517` (`0.000/0`) | `4/625` (`0.64%`) |
+| `v4_lr` (`15` LR) | `0.93/0.43` | `4/44` (`4/0`, `0`) | `0.8831` | `4/44, 3/65` | `0.5532` (`0.535/0.660`) | `2/44` | `0.9650` (`0.000/0`) | `2/625` (`0.32%`) |
+| **`v4_mlp` (`15` MLP)** | `0.95/0.31` | **`7/44` (`5/2`, `0`)** | **`0.9320`** | **`7/44, 1/65`** | **`0.6974` (`0.654/0.810`)** | `1/44` | `0.9505` (`0.000/0`) | **`2/625` (`0.32%`, `u95=0.0096`)** |
+| `v4_lr_rerank` (`16` LR) | `0.88/0.47` | `5/44` (`5/0`, `1`) | `0.8797` | `5/44, 5/65` | `0.5600` (`0.541/0.679`) | `3/44` | **`0.9795`** (`0.000/0`) | `3/625` (`0.48%`) |
+| **`v4_mlp_rerank` (`16` MLP)** | `0.94/0.48` | `6/44` (`5/1`, `0`) | **`0.9342`** | `6/44, 4/65` | `0.6858` (`0.617/0.911`) | `2/44` | **`0.9735`** (`0.000/0`) | **`0/625` (`0.00%`, `u95=0.0048`)** |
+
+*(At `max_cal_fpr = 0.02`: `v4_mlp` hits **`8/44` (`EN 5 / RU 3`, `0` FP, `SO = 4/625`)**; `v4_mlp_rerank` hits **`9/44` (`EN 6 / RU 3`, `0` FP, `SO = 1/625 = 0.16%`)**.)*
+
+### Honest Promotion Gate Verdict
+
+- **Every safety gate passed** on `v4_mlp @ 0.01` and `v4_mlp_rerank @ 0.01–0.02` (`0` E2E FP, `0` wrong-runbook FP, `Adv152 >= 0.945`, `hard_neg_fpr = 0.000`, `raw_mismatch_fast = 0`, `SO FPR <= 0.01`).
+- **Recall gate (`>= 15/44`) was NOT cleared** (best: **`9/44`** standalone = `30%` of the `30/44` retriever top-1 ceiling). Root cause: synthetic `train` positives average `exemplar_pos_sim = 0.858` vs real hard-paraphrase `holdout` positives `0.582`.
+- **Decision:** keep `data/jev_models/router_model.json` untouched at `v3-scaled-11-conformal`. Next high-leverage step is real hard-paraphrase positive training data (closing the `0.858 → 0.582` domain gap) rather than lowering thresholds.

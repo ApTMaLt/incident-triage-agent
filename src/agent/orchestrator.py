@@ -344,8 +344,16 @@ class AgentOrchestrator:
         top = initial_matches[0]
         top_service_match = self._matches_service(top, resolved_service)
         bm25_rank = top.get("bm25_rank")
-        if not (top_service_match and bm25_rank == 1):
-            reason = "no service match" if not top_service_match else f"weak lexical match bm25_rank={bm25_rank}"
+        dense_rank = top.get("dense_rank")
+        raw_user_text = str(messages[1].get("content") or "") if len(messages) > 1 else ""
+        has_non_ascii = any(ord(ch) > 127 for ch in raw_user_text)
+        has_rank_match = (bm25_rank == 1) or (has_non_ascii and dense_rank == 1)
+        if not (top_service_match and has_rank_match):
+            reason = (
+                "no service match"
+                if not top_service_match
+                else f"weak lexical match bm25_rank={bm25_rank}, dense_rank={dense_rank}"
+            )
             agent_steps.append(f"Pre-fetched RAG candidate skipped on SLOW_PATH ({reason})")
             return None, None, False
 
