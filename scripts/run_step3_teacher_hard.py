@@ -60,7 +60,8 @@ def main() -> None:
 
     try:
         with tempfile.TemporaryDirectory() as tmp_dir:
-            synthesizer = RunbookSynthesizer(drafts_dir=Path(tmp_dir) / "drafts")
+            drafts_dir = Path(tmp_dir) / "drafts"
+            synthesizer = RunbookSynthesizer()
             for idx, row in enumerate(pos_rows, start=1):
                 t0 = time.perf_counter()
                 try:
@@ -77,11 +78,15 @@ def main() -> None:
                             blocked += 1
                         else:
                             passed += 1
-                    draft_path = synthesizer.synthesize_draft(
-                        report,
-                        raw_log=str(row["raw_log"]),
+                    draft_name = synthesizer.synthesize_draft(
+                        service_name=report.service_name,
+                        error_signature=report.error_signature,
+                        root_cause=report.root_cause,
+                        remediation_steps=list(report.remediation_steps or []),
+                        fix_commands=cmds,
+                        drafts_dir=drafts_dir,
                     )
-                    if draft_path is not None:
+                    if draft_name:
                         drafts_written += 1
 
                     tot_p += report.prompt_tokens
@@ -109,7 +114,7 @@ def main() -> None:
                             "commands_total": len(cmds),
                             "commands_passed_guardrail": passed,
                             "commands_blocked": blocked,
-                            "draft_created": draft_path is not None,
+                            "draft_created": bool(draft_name),
                         }
                     )
                     print(

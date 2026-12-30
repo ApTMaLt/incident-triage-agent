@@ -124,6 +124,7 @@ Added generic secret-safe `render_config_drift_remediations(probe_facts, env_con
 | Track C (`config_drift`) | `redis_config_maxclients` | `["maxclients"]` | `1 / 1 / 0` (`CONFIG SET maxclients 10000`) | **`True`** |
 
 - **Honest summary:** Track C config-drift rollback achieved **`2/2` live raw L4 recovery** strictly before `cleanup_fn`; `nginx_413_payload` now passes end-to-end in `eval_l4_sandbox.py` (`proposed=3, raw_exec=3, raw_rec=True`); Track B kept **`3/3` safe abstention** with zero hallucinated commands. (In `--no-llm` mode, `model="deterministic_templates"`, `tokens P/C/R = 0/0/0`.)
+- **Live 3-track run with `deepseek-v4.1-flash` (`benchmarks/results/l4_sandbox_wave6b_deepseek_results.json`, `tokens P/C/R = 6878/16249/14836`):** Track A **`2/4`** (`pg_pool_exhaustion`, `redis_oom_maxmemory`), Track B **`3/3` abstained**, Track C **`2/2` recovered** (`pg_config_lock_timeout`, `redis_config_maxclients`). On `nginx_413_payload`, `deepseek` proposed the **exact 3 valid commands** (`skipped_commands=[]`); execution failed solely because the corporate WSL Docker stack lacked the `/etc/nginx` bind-mount (`open() "/etc/nginx/nginx.conf" failed: No such file or directory`).
 
 ## 7. Reproducing
 
