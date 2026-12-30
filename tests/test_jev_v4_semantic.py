@@ -207,7 +207,11 @@ def test_orchestrator_try_fast_path_wires_live_v4_1_features(monkeypatch, tmp_pa
 
     monkeypatch.setattr(orch_mod, "search_knowledge_base", _fake_search)
     monkeypatch.setattr(orch_mod.runbook_reranker, "_get_scores", lambda q, docs: [2.5])
-    monkeypatch.setattr(tools_mod, "get_vector_store", lambda: SimpleNamespace(generate_embeddings=lambda xs: [np.ones(4, dtype=np.float32)]))
+    monkeypatch.setattr(
+        tools_mod,
+        "get_vector_store",
+        lambda: SimpleNamespace(generate_embeddings=lambda xs, is_query=False: [np.ones(4, dtype=np.float32)]),
+    )
     monkeypatch.setattr(orch_mod.settings, "jev_enabled", True)
     monkeypatch.setattr(orch_mod.settings, "jev_exemplar_enabled", True)
 
@@ -222,3 +226,17 @@ def test_orchestrator_try_fast_path_wires_live_v4_1_features(monkeypatch, tmp_pa
     assert abs(sig.exemplar_pos_sim - 0.73) < 1e-6
     assert abs(sig.exemplar_neg_sim - 0.22) < 1e-6
     assert abs(sig.rerank_score - 2.5) < 1e-6
+
+
+def test_vector_store_applies_qwen3_instruction_prefix_to_queries_only() -> None:
+    """Qwen3-Embedding prefixes queries with Instruct task prompt while leaving documents raw."""
+    from src.rag.vector_store import VectorStoreManager
+
+    vs = object.__new__(VectorStoreManager)
+    vs._uses_e5_prefix = False
+    vs._uses_qwen3_prefix = True
+    q_out = vs._prepare_texts(["Postgres connection refused"], is_query=True)
+    d_out = vs._prepare_texts(["# Postgres Pool Exhaustion"], is_query=False)
+    assert q_out[0].startswith("Instruct: ")
+    assert "Postgres connection refused" in q_out[0]
+    assert d_out[0] == "# Postgres Pool Exhaustion"

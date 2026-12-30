@@ -90,7 +90,7 @@ def submit_incident_feedback(
         try:
             # Use the exact same preprocessing pipeline as orchestrator._try_fast_path to avoid train/serve skew.
             query_text = strip_transport_wrappers(extract_high_signal_query(safe_log)) or safe_log
-            emb = store.generate_embeddings([query_text])[0]
+            emb = store.generate_embeddings([query_text], is_query=True)[0]
             exemplar_store.add(
                 emb,
                 runbook_source=effective_runbook,

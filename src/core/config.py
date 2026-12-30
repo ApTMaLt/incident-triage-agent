@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     chroma_db_path: str = str(PROJECT_ROOT / "data" / "chroma_db")
     chroma_collection_name: str = "incident_runbooks"
     fastembed_cache_dir: Path = PROJECT_ROOT / "data" / "fastembed_cache"
-    embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    embedding_model: str = "Qwen/Qwen3-Embedding-0.6B-Q"
     cosine_threshold: float | None = None
     rrf_k: int = 60
     reranker_enabled: bool = False

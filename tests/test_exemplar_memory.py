@@ -128,7 +128,7 @@ def test_feedback_endpoint_registers_exemplar_without_retraining(tmp_path, monke
     temp_mem = ExemplarMemory(path=tmp_path / "exemplars.json")
 
     class _FakeStore:
-        def generate_embeddings(self, texts):
+        def generate_embeddings(self, texts, is_query: bool = False):
             return [_unit_vec(9).tolist() for _ in texts]
 
     from src.api.routes import feedback as fb_route
@@ -168,7 +168,7 @@ def test_feedback_positive_existing_runbook_uses_same_query_preprocessing(tmp_pa
     seen_texts: list[str] = []
 
     class _RecordingStore:
-        def generate_embeddings(self, texts):
+        def generate_embeddings(self, texts, is_query: bool = False):
             seen_texts.extend(texts)
             return [_unit_vec(12).tolist() for _ in texts]
 
@@ -233,7 +233,7 @@ def test_orchestrator_uses_exemplar_memory_even_without_loaded_lr_model(tmp_path
     }
 
     class _FakeVecStore:
-        def generate_embeddings(self, texts):
+        def generate_embeddings(self, texts, is_query: bool = False):
             return [vec.tolist() for _ in texts]
 
     with (

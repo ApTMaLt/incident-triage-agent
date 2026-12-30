@@ -190,12 +190,12 @@ class RunbookRetriever:
                 try:
                     import numpy as np
 
-                    texts = [query] + [str(entry["matched_content"])[:1000] for entry in missing_dist]
-                    embs = self.store.generate_embeddings(texts)
-                    if embs is not None and len(embs) == len(texts):
-                        q_vec = np.asarray(embs[0], dtype=np.float32)
+                    q_embs = self.store.generate_embeddings([query], is_query=True)
+                    doc_embs = self.store.generate_embeddings([str(entry["matched_content"])[:1000] for entry in missing_dist], is_query=False)
+                    if q_embs and doc_embs and len(doc_embs) == len(missing_dist):
+                        q_vec = np.asarray(q_embs[0], dtype=np.float32)
                         q_norm = float(np.linalg.norm(q_vec))
-                        for entry, doc_emb in zip(missing_dist, embs[1:], strict=True):
+                        for entry, doc_emb in zip(missing_dist, doc_embs, strict=True):
                             d_vec = np.asarray(doc_emb, dtype=np.float32)
                             d_norm = float(np.linalg.norm(d_vec))
                             if q_norm > 1e-8 and d_norm > 1e-8:

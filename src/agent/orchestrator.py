@@ -279,7 +279,7 @@ class AgentOrchestrator:
             if need_embedding:
                 from src.agent.tools import get_vector_store
 
-                embedding = get_vector_store().generate_embeddings([retrieval_query])[0]
+                embedding = get_vector_store().generate_embeddings([retrieval_query], is_query=True)[0]
             else:
                 embedding = np.zeros(0, dtype=np.float32)
             top_source = str(matches[0].get("source_file") or "")

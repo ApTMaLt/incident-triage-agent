@@ -364,3 +364,30 @@ Addressing the two root causes identified in Stage 9 (`RU` retrieval ceiling `10
   - `v3_lr_router`: `1/44`, `1.4%` deflection, `$0.086362`, `13.80 s`
   - **`v4_1_mlp_rerank_router`**: **`18/44` (`1` FP), `27.5%` deflection / savings, `$0.063501`, `10.16 s`**
 - **Cold-start `unseen_v3` (`n=8`):** `v3 FAST=0`, **`v4.1 FAST=0` (`0` false `FAST_PATH`)**.
+
+## Stage 11 — `SRE-Jev v4.2`: `Qwen/Qwen3-Embedding-0.6B-Q` (`1024d`, FastEmbed ONNX, Zero Ollama)
+
+### 4-Encoder Apples-to-Apples Shootout (`scripts/eval_embeddings_v4_1.py` → `benchmarks/results/embedding_shootout_v4_1.json`)
+
+| Encoder | Backend | Dim | `ms/q` | `T1 All` (`EN/RU`) | `Unscoped T1` | `MRR` | `E2E PR-AUC` | `E2E @ 0 FP` | `V109 @ 0 FP` |
+|---|---|---:|---:|---|---:|---:|---:|---:|---:|
+| `MiniLM-L12-v2` | FastEmbed CPU | `384` | `37.9` | `37/44` (`21/16`) | `31/44` | `0.903` | `0.951` | `23/44` | `12/44` |
+| `mpnet-base-v2` | FastEmbed CPU | `768` | `124.9` | `32/44` (`17/15`) | `27/44` | `0.812` | `0.919` | `13/44` | `16/44` |
+| `bge-m3` | Ollama | `1024` | `114.5` | `37/44` (`20/17`) | `33/44` | `0.905` | `0.961` | `19/44` | `20/44` |
+| **`Qwen3-Emb-0.6B-Q`** | **FastEmbed CPU** | **`1024`** | **`871.9`** | **`41/44` (`22/19`)** | **`41/44`** | **`0.962`** | **`0.985`** | **`35/44`** | **`33/44`** |
+
+### Full `v4.2` Retrain & Promotion (`scripts/eval_jev_v4_2_qwen3.py` → `benchmarks/results/jev_v4_2_qwen3_eval.json`)
+
+ChromaDB rebuilt on `Qwen/Qwen3-Embedding-0.6B-Q` (`100` runbooks, `484` chunks; `Instruct:` query prefix on queries only, raw documents). Chunked retrieval ceiling on frozen `hard_paraphrase_holdout`: **`40/44` (`EN 21/23`, `RU 19/21`)** *(vs `30/44` `v4` and `34/44` `v4.1`)*.
+
+| Model (`w_dev=1.0`, standalone, zero kNN bypass) | `fpr` | `tau_hi/lo` | `E2E69` (`EN/RU`, `FP`) | `V109` (`TP/44, FP/65`) | `Adv152` `bal_acc` (`HFP/MM`) | `SO_holdout` (`n=625`) | Gate |
+|---|---:|---|---|---|---|---|---|
+| `v4.2_no_ex_lr` (`12` LR) | `0.01` | `0.91/0.69` | `6/44` (`5/1`, `1`) | `6/44, 6/65` | `0.9482` (`0/0`) | `11/625` | FAIL |
+| `v4.2_lr` (`15` LR) | `0.01` | `0.95/0.29` | `8/44` (`6/2`, `1`) | `8/44, 5/65` | `0.9220` (`0/0`) | `4/625` | FAIL |
+| `v4.2_mlp` (`15` MLP, no rerank) | `0.01` | `0.99/0.41` | `16/44` (`9/7`, **`0`**) | **`16/44, 0/65`** | `0.9232` (`0/0`) | **`0/625`** | FAIL (`Adv`) |
+| `v4.2_mlp` (`15` MLP, no rerank) | `0.02` | `0.97/0.41` | `27/44` (`14/13`, `1`) | `28/44, 4/65` | `0.9232` (`0/0`) | `6/625` | FAIL |
+| `v4.2_mlp_rerank` (`16` MLP) | `0.01` | `0.99/0.37` | `17/44` (`9/8`, `1`) | **`17/44, 0/65`** | **`0.9459` (`0/0`)** | **`1/625` (`0.16%`)** | **PASS** |
+| **`v4.2_mlp_rerank` (`16` MLP, PROMOTED)** | **`0.02`** | **`0.96/0.37`** | **`32/44` (`16/16`, `1` / `0` wrb)** | **`33/44, 7/65`** | **`0.9459` (`0/0`)** | **`2/625` (`0.32%`)** | **PASS** |
+
+- **5-mode Cost-Cascade (`E2E69`, `n=69`, `benchmarks/results/v4_2_cost_cascade_eval.json`):** `strict_rule` `0.0%` (`$0.087632`, `14.00 s`) → `v3 LR` `1.4%` (`$0.086362`, `13.80 s`) → `v4.1 MiniLM` `27.5%` (`$0.063501`, `10.16 s`) → **`v4.2 Qwen3` `47.8%` deflection / savings (`$0.045721`, `7.79 s`)**.
+- **Cold-start `unseen_v3` (`n=8`):** **`FAST_PATH = 3/8`** (`u3_redis_wrongtype` `p=0.989`, `u3_nginx_504` `p=0.962`, `u3_nginx_proxy_timeout → nginx_504_gateway_timeout.md` `p=0.964` — semantically matching runbook, conservatively flagged `false_fast=1` because `runbook_hint=None`); uncovered `u3_pg_lock_timeout` (`0.140`), `u3_redis_maxclients` (`0.003`), `u3_cascade_redis_latency_pg` (`0.261`) safely blocked as `SAFE_ABSTAIN`.

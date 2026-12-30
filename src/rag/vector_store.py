@@ -28,6 +28,7 @@ class VectorStoreManager:
         self.model_name = model_name or settings.embedding_model
         self.cache_dir = Path(cache_dir or settings.fastembed_cache_dir)
         self._uses_e5_prefix = "e5" in self.model_name.lower()
+        self._uses_qwen3_prefix = "qwen3-embedding" in self.model_name.lower()
         self._lock = threading.Lock()
         self._version: int = 0
 
@@ -49,11 +50,17 @@ class VectorStoreManager:
         return self._version
 
     def _prepare_texts(self, texts: list[str], is_query: bool) -> list[str]:
-        """Apply E5-style instruction prefixes when using E5 embedding models."""
-        if not self._uses_e5_prefix:
-            return texts
-        prefix = "query: " if is_query else "passage: "
-        return [text if text.startswith(prefix) else f"{prefix}{text}" for text in texts]
+        """Apply model-specific instruction prefixes (E5 or Qwen3-Embedding) while leaving docs raw for Qwen3."""
+        if self._uses_e5_prefix:
+            prefix = "query: " if is_query else "passage: "
+            return [text if text.startswith(prefix) else f"{prefix}{text}" for text in texts]
+        if self._uses_qwen3_prefix and is_query:
+            prefix = (
+                "Instruct: Given an incident error log or operator ticket, "
+                "retrieve the matching SRE runbook.\nQuery: "
+            )
+            return [text if text.startswith("Instruct:") else f"{prefix}{text}" for text in texts]
+        return texts
 
     def reset_collection(self) -> None:
         """Delete and recreate the ChromaDB collection to purge all documents."""

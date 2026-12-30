@@ -8,6 +8,7 @@ on:
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -24,7 +25,22 @@ jobs:
       - name: Run Ruff linter
         run: ruff check .
 
+      - name: Cache FastEmbed ONNX model weights
+        uses: actions/cache@v4
+        with:
+          path: data/fastembed_cache
+          key: fastembed-qwen3-0.6b-q-${{ hashFiles('src/core/config.py', 'requirements.txt') }}
+          restore-keys: fastembed-qwen3-0.6b-q-
+
+      - name: Cache pre-indexed ChromaDB collection
+        id: chroma-cache
+        uses: actions/cache@v4
+        with:
+          path: data/chroma_db
+          key: chroma-qwen3-${{ hashFiles('data/runbooks/*.md', 'src/core/config.py', 'src/rag/vector_store.py', 'src/rag/runbook_service.py') }}
+
       - name: Index runbooks into ChromaDB for CI tests
+        if: steps.chroma-cache.outputs.cache-hit != 'true'
         run: python scripts/index_runbooks.py --clean
 
       - name: Run Pytest suite
@@ -50,6 +66,7 @@ jobs:
             -p 8000:8000 \
             -e OLLAMA_HOST=http://127.0.0.1:11434 \
             -e STATE_DB_PATH=/tmp/state.db \
+            -e EMBEDDING_MODEL=Qwen/Qwen3-Embedding-0.6B-Q \
             incident-triage-api:ci
           for attempt in $(seq 1 30); do
             if curl -sf http://127.0.0.1:8000/live > /dev/null; then

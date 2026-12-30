@@ -264,7 +264,9 @@ def test_retriever_backfills_cosine_distance_for_bm25_only_hits():
         }
     ]
     fake_store.get_by_source.return_value = []
-    fake_store.generate_embeddings.return_value = [[1.0, 0.0], [0.8, 0.6]]
+    fake_store.generate_embeddings.side_effect = (
+        lambda texts, is_query=False: [[1.0, 0.0]] if is_query else [[0.8, 0.6]]
+    )
 
     retriever = RunbookRetriever(store=fake_store, cosine_threshold=None, rrf_k=60)
     res = retriever.retrieve("too many clients", n_results=1)
