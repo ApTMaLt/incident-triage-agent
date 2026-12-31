@@ -32,8 +32,8 @@ from typing import Any
 
 import numpy as np
 
-from scripts.build_lora_triplets import QWEN3_QUERY_PREFIX, _load_forbidden_texts_and_ids, _norm_text
-from scripts.eval_trace_format_drift import _CASES as DRIFT_CASES
+from scripts.research.build_lora_triplets import QWEN3_QUERY_PREFIX, _load_forbidden_texts_and_ids, _norm_text
+from scripts.research.eval_trace_format_drift import _CASES as DRIFT_CASES
 
 V1_DIR = Path("data/external/lora_v1")
 V2_DIR = Path("data/external/lora_v2")

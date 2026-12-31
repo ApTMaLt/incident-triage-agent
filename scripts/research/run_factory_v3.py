@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx
 
-from scripts.run_factory_v2 import (
+from scripts.research.run_factory_v2 import (
     _compute_v2_delta,
     _http_get,
     _prom_v2_snapshot,

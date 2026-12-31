@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 from sklearn.model_selection import GroupShuffleSplit
 
-from scripts.eval_jev_v4_semantic import (
+from scripts.research.eval_jev_v4_semantic import (
     _apply_exemplar_dropout,
     _apply_platt,
     _assemble_features,

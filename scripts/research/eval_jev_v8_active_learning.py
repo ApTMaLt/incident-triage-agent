@@ -25,7 +25,7 @@ from sklearn.model_selection import GroupKFold
 from sklearn.neural_network import MLPClassifier
 from sklearn.preprocessing import StandardScaler
 
-from scripts.train_promote_jev_v7 import (
+from scripts.research.train_promote_jev_v7 import (
     QWEN_CACHE,
     REAL_V5_CACHE,
     REAL_V6_EXACT,

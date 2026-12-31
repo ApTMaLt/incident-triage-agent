@@ -24,7 +24,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from scripts.build_hard_paraphrase_suite import _check_strict
+from scripts.research.build_hard_paraphrase_suite import _check_strict
 
 RUNBOOKS_DIR = Path("data/runbooks")
 ORIG_DEV = Path("benchmarks/results/hard_paraphrase_dev.jsonl")

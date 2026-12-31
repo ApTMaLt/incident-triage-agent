@@ -36,7 +36,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[1])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from scripts.eval_lora_holdouts_colab import QWEN3_QUERY_PREFIX, _eval_embeddings  # noqa: E402
+from scripts.research.eval_lora_holdouts_colab import QWEN3_QUERY_PREFIX, _eval_embeddings  # noqa: E402
 
 
 def _last_token_pool(last_hidden_states: np.ndarray, attention_mask: np.ndarray) -> np.ndarray:

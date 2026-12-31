@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from scripts.eval_jev_v4_semantic import (
+from scripts.research.eval_jev_v4_semantic import (
     _apply_exemplar_dropout,
     _apply_platt,
     _assemble_features,
@@ -30,7 +30,7 @@ from scripts.eval_jev_v4_semantic import (
     _raw_logits,
     _select_alpha_oof,
 )
-from scripts.eval_jev_v5_real import _eval_artifact_on_real
+from scripts.research.eval_jev_v5_real import _eval_artifact_on_real
 from src.agent.tools import get_vector_store
 from src.agent.tools.log_parser import strip_transport_wrappers
 from src.core.config import settings

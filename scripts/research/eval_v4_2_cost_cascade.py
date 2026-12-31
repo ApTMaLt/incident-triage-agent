@@ -20,7 +20,11 @@ from typing import Any
 
 import numpy as np
 
-from scripts.eval_jev_v4_semantic import _assemble_features, _compute_exemplar_features, _eval_standalone_arbiter
+from scripts.research.eval_jev_v4_semantic import (
+    _assemble_features,
+    _compute_exemplar_features,
+    _eval_standalone_arbiter,
+)
 from src.agent.tools import get_vector_store
 from src.agent.tools.log_parser import strip_transport_wrappers
 from src.core.config import settings

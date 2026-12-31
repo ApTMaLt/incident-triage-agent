@@ -4,7 +4,7 @@ import json
 import time
 from pathlib import Path
 
-from scripts.eval_live_agent_factory import _norm_svc, wilson_ci
+from scripts.research.eval_live_agent_factory import _norm_svc, wilson_ci
 from src.agent.orchestrator import AgentOrchestrator
 from src.agent.service_detector import detect_target_service
 from src.agent.telemetry_localizer import localize_from_telemetry

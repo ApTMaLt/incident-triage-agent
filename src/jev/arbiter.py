@@ -33,6 +33,39 @@ from src.schemas.incident import ExecutionRoute, IncidentReport
 logger = logging.getLogger(__name__)
 
 _STEP_RE = re.compile(r"^\s*(?:\d+[\.\)]|-)\s+(.+)$", re.MULTILINE)
+_SCALAR_DIMS = frozenset(
+    {
+        SCALAR_FEATURE_COUNT,
+        V3_SCALAR_FEATURE_COUNT,
+        V4_NO_EXEMPLAR_FEATURE_COUNT,
+        V4_SCALAR_FEATURE_COUNT,
+        V4_RERANK_FEATURE_COUNT,
+    }
+)
+
+
+def _extract_model_features(
+    model: "JevModelArtifact",
+    embedding: list[float] | np.ndarray,
+    signals: RetrievalSignals,
+    doc_embedding: list[float] | np.ndarray | None,
+) -> np.ndarray | None:
+    """Build feature vector for active pair_mode (prod) or legacy scalar/vector artifacts (unit tests)."""
+    if model.pair_mode:
+        if doc_embedding is None:
+            return None
+        return build_pair_feature_vector(embedding, doc_embedding, signals, model.pair_mode)
+    scalar_dispatch = {
+        V4_RERANK_FEATURE_COUNT: signals.as_list_v4_rerank,
+        V4_SCALAR_FEATURE_COUNT: signals.as_list_v4,
+        V4_NO_EXEMPLAR_FEATURE_COUNT: signals.as_list_v4_no_exemplar,
+        V3_SCALAR_FEATURE_COUNT: signals.as_list_v3,
+        SCALAR_FEATURE_COUNT: signals.as_list,
+    }
+    builder = scalar_dispatch.get(model.feature_dim)
+    if builder is not None:
+        return np.asarray(builder(), dtype=np.float32)
+    return build_feature_vector(embedding, signals)
 
 
 @dataclass(frozen=True)
@@ -334,27 +367,8 @@ class SREJevArbiter:
             with self._lock:
                 model = self._model
             if model is not None:
-                if model.pair_mode:
-                    if doc_embedding is not None:
-                        feats = build_pair_feature_vector(embedding, doc_embedding, signals, model.pair_mode)
-                        confidence = model.predict_proba(feats)
-                elif model.feature_dim == V4_RERANK_FEATURE_COUNT:
-                    feats = np.asarray(signals.as_list_v4_rerank(), dtype=np.float32)
-                    confidence = model.predict_proba(feats)
-                elif model.feature_dim == V4_SCALAR_FEATURE_COUNT:
-                    feats = np.asarray(signals.as_list_v4(), dtype=np.float32)
-                    confidence = model.predict_proba(feats)
-                elif model.feature_dim == V4_NO_EXEMPLAR_FEATURE_COUNT:
-                    feats = np.asarray(signals.as_list_v4_no_exemplar(), dtype=np.float32)
-                    confidence = model.predict_proba(feats)
-                elif model.feature_dim == V3_SCALAR_FEATURE_COUNT:
-                    feats = np.asarray(signals.as_list_v3(), dtype=np.float32)
-                    confidence = model.predict_proba(feats)
-                elif model.feature_dim == SCALAR_FEATURE_COUNT:
-                    feats = np.asarray(signals.as_list(), dtype=np.float32)
-                    confidence = model.predict_proba(feats)
-                else:
-                    feats = build_feature_vector(embedding, signals)
+                feats = _extract_model_features(model, embedding, signals, doc_embedding)
+                if feats is not None:
                     confidence = model.predict_proba(feats)
             return RouteDecision(
                 route="SAFE_ABSTAIN",
@@ -379,14 +393,7 @@ class SREJevArbiter:
             return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="model_not_loaded", agreement_passed=False)
 
         # Fail safe if a vector-backed artifact was trained on a different embedding model or requires local ONNX.
-        _scalar_dims = {
-            SCALAR_FEATURE_COUNT,
-            V3_SCALAR_FEATURE_COUNT,
-            V4_NO_EXEMPLAR_FEATURE_COUNT,
-            V4_SCALAR_FEATURE_COUNT,
-            V4_RERANK_FEATURE_COUNT,
-        }
-        if model.feature_dim not in _scalar_dims and model.embedding_model:
+        if model.feature_dim not in _SCALAR_DIMS and model.embedding_model:
             if model.embedding_model != settings.embedding_model:
                 logger.warning(
                     "SRE-Jev embedding_model mismatch (%s != %s); failing safe to SLOW_PATH",
@@ -411,27 +418,14 @@ class SREJevArbiter:
                 agreement_passed=False,
             )
 
-        if model.pair_mode:
-            if doc_embedding is None:
-                return RouteDecision(
-                    route="SLOW_PATH",
-                    confidence=0.0,
-                    reason="missing_doc_embedding",
-                    agreement_passed=False,
-                )
-            features = build_pair_feature_vector(embedding, doc_embedding, signals, model.pair_mode)
-        elif model.feature_dim == V4_RERANK_FEATURE_COUNT:
-            features = np.asarray(signals.as_list_v4_rerank(), dtype=np.float32)
-        elif model.feature_dim == V4_SCALAR_FEATURE_COUNT:
-            features = np.asarray(signals.as_list_v4(), dtype=np.float32)
-        elif model.feature_dim == V4_NO_EXEMPLAR_FEATURE_COUNT:
-            features = np.asarray(signals.as_list_v4_no_exemplar(), dtype=np.float32)
-        elif model.feature_dim == V3_SCALAR_FEATURE_COUNT:
-            features = np.asarray(signals.as_list_v3(), dtype=np.float32)
-        elif model.feature_dim == SCALAR_FEATURE_COUNT:
-            features = np.asarray(signals.as_list(), dtype=np.float32)
-        else:
-            features = build_feature_vector(embedding, signals)
+        features = _extract_model_features(model, embedding, signals, doc_embedding)
+        if features is None:
+            return RouteDecision(
+                route="SLOW_PATH",
+                confidence=0.0,
+                reason="missing_doc_embedding",
+                agreement_passed=False,
+            )
         confidence = model.predict_proba(features)
 
         active_tau_hi = model.tau_hi if model.tau_hi is not None else settings.jev_confidence_threshold
