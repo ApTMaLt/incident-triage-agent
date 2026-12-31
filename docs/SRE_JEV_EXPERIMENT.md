@@ -567,3 +567,30 @@ Targeted the top-15 uncertainty runbooks of `v7.1` (`0.35 <= p <= 0.95` on `trai
 - **What improved:** ranking (`PR-AUC`) improved across out-of-distribution suites (`Real240: +0.016`, `SO_625: +0.030`, `Adv152: +0.002`; `MLP32 E2E69: 17 → 25/44`).
 - **Why `v7.1_prod` was KEPT (no blind promotion):** the AL batch's `61%` positive concentration shifted `tau_hi` downward (`0.93 → 0.89`), increasing FP on `R6` (`1 → 4/88`) and `SO_625` (`3 → 6/625`).
 - **Strategic takeaway:** across `5,403` train+cal rows, all router heads on the **frozen** `Qwen3-Embedding-0.6B` encoder now converge onto the same plateau (`R6 PR ≈ 0.80`, `Real240 PR ≈ 0.70`, `SO_625 PR ≈ 0.35`, `E2E69 PR ≈ 0.97–0.98`, `Adv PR ≈ 0.998`). Further meaningful lift requires **Idea #4: Contrastive LoRA fine-tuning of the encoder itself** (`MultipleNegativesRankingLoss` on `(log, true_runbook, hard_sibling_runbook)` triplets).
+
+## Stage 17 — Contrastive LoRA Fine-Tuning of `Qwen3-Embedding-0.6B` (`18 MB` Adapter, `12 min` T4)
+
+Trained LoRA (`r=16, alpha=32`, `q_proj/k_proj/v_proj/o_proj`, `4.59M / 600.4M = 0.76%` trainable params, `fp16` AMP + `fp32` master weights, `3` epochs, `lr=1.5e-4`, `MultipleNegativesRankingLoss`) strictly on **`631` leak-free triplets** (`real_v5_train: 84`, `real_v6_train: 164`, `al_v8: 184`, `dev_exp_en: 102`, `dev_exp_ru: 97`; **`0` overlap** with `617` forbidden holdout IDs / `723` texts).
+
+### Untouched Frozen Holdout Comparison (`scripts/eval_lora_holdouts_colab.py` → `benchmarks/results/lora_holdout_comparison.json`, `54.7 s` T4)
+
+| Suite / Metric (whole-runbook `1,600`-char docs) | Base `Qwen3-0.6B` | **LoRA `Qwen3-0.6B` (`18 MB`)** | Delta |
+|---|---:|---:|---:|
+| **`cal` (`71+ / 326-`) `Recall@1` / `MRR` / `gap`** | `0.930` / `0.962` / `0.174` | **`0.944` / `0.968` / `0.251`** | **`+0.014` / `+0.005` / `+44%`** |
+| `cal` `Recall@3` | `1.000` (`71/71`) | `0.986` (`70/71`) | `-0.014` (`-1`) |
+| **`Real240` `separation_gap` (`pos - neg`)** | `0.1835` (`0.710 - 0.527`) | **`0.2764`** (`0.677 - 0.401`) | **`+50.6%` wider** |
+| `Real240` `T1` / `SlB_T1` / `top-1 PR-AUC` | `16/18` / `9/11` / `0.741` | `16/18` / `9/11` / `0.727` | held (`PR: -0.014`) |
+| **`real_v6` `separation_gap` (`pos - neg`)** | `0.1225` (`0.718 - 0.596`) | **`0.1921`** (`0.707 - 0.515`) | **`+56.8%` wider** |
+| **`real_v6` `top-1 PR-AUC`** *(pure cosine!)* | `0.7408` | **`0.7801`** | **`+0.0393`** |
+| **`V109` `T1` (`ALL` / `EN` / `RU`)** | `40/44` (`21/23`, `19/21`) | **`42/44`** (`21/23`, **`21/21`!**) | **`+2` TP (`RU 100%`!)** |
+| **`V109` `separation_gap`** | `0.0433` | **`0.0667`** | **`+54.0%` wider** |
+| `E2E69` `top-1 PR-AUC` | `0.8994` | **`0.9049`** | `+0.0055` |
+| **`SO_625` `neg_mean_cos` / `neg_p95_cos`** | `0.4991` / `0.6498` | **`0.3921`** / **`0.6437`** | **`-0.1070`** / `-0.0061` |
+| **`format-drift` `sibling` cosine (`min / med / max`)** | `0.298 / 0.392 / 0.479` | **`-0.094 / 0.077 / 0.173`** | **`-0.306` max** |
+| `format-drift` 1-shot `@0.35` (`json/log/brk/ru/sib`) | `10/10/10/10/6` | **`10/10/10/9/0`** | **`39/40`, `0` sibling FP** |
+
+**Key findings (honest & actionable):**
+1. **`+44%` to `+57%` wider `pos - neg` separation gap** across `cal`, `Real240`, `real_v6`, and `V109`, while hitting **`RU T1 = 21/21 (100%)`** and **`V109 T1 = 42/44`** with **zero reranker (`0 ms`)** — matching `jina-reranker-v2-multilingual`'s `RU 21/21` without its `1.11 GB` / `2.6 s` CPU overhead!
+2. **Sibling collapse on `format-drift`:** max same-service sibling cosine dropped `0.479 → 0.173` (`3×` lower), making mutated repeats (`logfmt`, `broken`, `ru`) cleanly separable from sibling failures.
+3. **Whole-runbook bonus finding:** evaluating whole-runbook `1,600`-char docs lifted even the **base** `Qwen3-0.6B` `Real240 T1` from `13/18` (chunked ChromaDB) to **`16/18`** (`Slice B: 6/11 → 9/11`!) and `real_v6` from `63/70` to **`65/70`**.
+4. **Honest caveats:** pure-cosine `top-1 PR-AUC` dipped slightly on `real240` (`0.741 → 0.727`) and `v109` (`0.506 → 0.495`) despite wider gaps, and `cal` `Recall@3` moved `71/71 → 70/71`. Production continues using the base FastEmbed ONNX model until the `18 MB` LoRA adapter is merged and exported to ONNX INT8 (`v4.0.0` candidate).
