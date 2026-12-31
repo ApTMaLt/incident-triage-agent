@@ -381,7 +381,11 @@ def test_v9_lora_artifact_embedding_and_onnx_safety_lock(monkeypatch) -> None:
     assert art.requires_reranker is False
     assert art.pair_mode == "full_q_no_rr"
     assert art.version.startswith("v10_lora_v1_clean_cal")
-    assert art.tau_hi == 0.69
+    assert art.tau_hi == 0.73
+    # Regression guard against dense-only RRF train/serve skew (mean must reflect hybrid sum_rrf > 0.018).
+    assert art.scaler_mean is not None and art.scaler_scale is not None
+    assert 0.018 <= art.scaler_mean[-12] <= 0.034, f"Unexpected rrf_top1 mean={art.scaler_mean[-12]}"
+    assert art.scaler_scale[-12] >= 0.0005, f"Collapsed rrf_top1 scale={art.scaler_scale[-12]} (unmerged BM25/dense RRF?)"
 
     q = np.ones(1024, dtype=np.float32)
     sig = RetrievalSignals(bm25_hit=1.0, service_match=1.0, top1_top2_dense_margin=0.2)
@@ -405,6 +409,21 @@ def test_v9_lora_artifact_embedding_and_onnx_safety_lock(monkeypatch) -> None:
     monkeypatch.setattr(cfg_mod.settings, "embedding_onnx_path", "data/external/lora_v1/model_fp16.onnx")
     d3 = arb.route(q, sig, top_source="nginx_504_gateway_timeout.md", detected_service="nginx", doc_embedding=q)
     assert d3.reason != "embedding_model_mismatch"
+
+
+def test_shipped_pair_models_have_hybrid_rrf_scale() -> None:
+    """Every shipped pair-mode router artifact must be scaled on hybrid sum_rrf, not dense-only 1/(60+rank)."""
+    import json
+    from pathlib import Path
+
+    for rel in ("data/jev_models/router_model.json", "data/jev_models/router_model_v9_lora.json"):
+        path = Path(rel)
+        art = JevModelArtifact.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        assert art.scaler_mean is not None and art.scaler_scale is not None
+        rrf_mean = art.scaler_mean[-12]
+        rrf_scale = art.scaler_scale[-12]
+        assert 0.018 <= rrf_mean <= 0.034, f"{rel}: rrf_top1 mean={rrf_mean} looks dense-only"
+        assert rrf_scale >= 0.0005, f"{rel}: rrf_top1 scale={rrf_scale} collapsed"
 
 
 def test_last_token_pool_left_and_right_padding() -> None:

@@ -734,3 +734,39 @@ Strict unedited labels across `cal` (`n=533` neg) and `SO_625` (`n=625` neg) con
 - `real_v5`: `se_devops_14692` (`DeepSeek=EXACT`, `Gemini=OOD`), `se_stackoverflow_62629294` (`DeepSeek=EXACT`, `Gemini=PARTIAL`).
 - `real_v6`: `se_stackoverflow_63367988`, `se_stackoverflow_66098769`, `se_stackoverflow_67328942`, `se_stackoverflow_75758115` — везде `Gemini=EXACT`, а `DeepSeek` консервативнее (`PARTIAL`/`OOD`).
   *(Разбор глазами: на **всех 4** расхождениях в `real_v6` именно `deepseek-v4.1-flash` оказался точнее — CNI plugin ≠ kubelet, Go client how-to ≠ ops incident, missing `synonyms.txt` ≠ shard rebalance, EBS CSI dynamic provisioner ≠ static PV binding; в `real_v5` `se_devops_14692` — концептуальный вопрос, где точнее `Gemini`, а `62629294` — пограничный.)*
+
+## Stage 22 — Живой in-stack Docker-бенчмарк (`in_stack_v1`, `336/336`) и postmortem `rrf_score` skew в `v10 → v10.1`
+
+### 1. Найденный и исправленный баг train/serve skew в opt-in `v10`
+
+Стендовая проверка на `in_stack_v1` вскрыла скрытый баг в архивном `eval_jev_v10_showdown.py`:
+- **`dense_res`** передавал `id = "nginx_504.md"`, а **`BM25`** — чанковые ID из ChromaDB (`"nginx_504.md::chunk_0"`).
+- Из-за этого `_fuse_rankings()` **не склеивал** dense и BM25: `rrf_top1` застрял на **`0.016392` (`scale = 1.54e-05`, в 390× уже нормы)**, тогда как живой `RunbookRetriever` даёт **`sum_rrf ≈ 0.03278`**. В проде это раздувало z-score и давало **`p = 1.000`** на всё (спасал только замок `service_mismatch`).
+- **`router_model.json` (`v7.1_prod`, default в git)** баг **не задел** (`mean = 0.029316`, `scale = 0.005871`).
+- Переобучили **`v10.1` (`v10_lora_v1_clean_cal_hybrid_rrf@0.020`, `data/jev_models/router_model_v9_lora.json`, `113.6 KB`, `tau = 0.73 / 0.09`, `max_diff = 2.93e-08`)** на настоящем гибридном `sum_rrf` (`mean = 0.032320`, `std = 0.001422`):
+  - **`Real240`:** `5/18, 0 FP` (`PR = 0.833`)
+  - **`real_v6_test`:** `22/70, 1 FP` (`PR = 0.827`)
+  - **`E2E69`:** `23/44` (`PR = 0.931`)
+  - **`Adv152`:** `47/66, 0 FP` (`PR = 0.994`)
+  - **`SO_608_clean`:** **`2/608 (0.33%, wrb=0)`** *(рядом **`SO_625_legacy`: `6/625 = 0.96%`**, снижено с `11/625 = 1.76%`!)*
+- В `tests/test_jev_v4_semantic.py` добавлен постоянный тест-сторож `test_shipped_pair_models_have_hybrid_rrf_scale()` (`0.018 <= rrf_mean <= 0.034`, `rrf_scale >= 0.0005`).
+
+### 2. Живой `in_stack_v1` бенчмарк (`incident_factory`, `24` сценария × `14` вариантов = `336/336`)
+
+- **Сбор:** `scripts/run_instack_benchmark.py` → `data/external/in_stack_v1/in_stack_v1_episodes.jsonl` (`manifested = 336/336`, `rollback_ok = 336/336`, `11m57s`, живые HTTP-пробы, логи контейнеров, Prometheus-дельты, `config_drift` на `redis_misconf`, `ood_pg_lock_timeout`, `ood_pg_idle_in_tx`).
+- **Жёсткий сплит без утечек:** `TRAIN = 144` (`/orders`, `raw`), `CAL = 48` (другие параметры), **`TEST = 144`** (`102` покрытых + `42` OOD без ранбука; `/billing`, другие роли/ключи/лимиты + сдвиг формата `raw / json / logfmt / truncated`).
+
+**Результаты `scripts/eval_instack_benchmark.py` (with `preferred_service` promotion — как в `RunbookRetriever`, `top-1 = 92/102 = 90.2%`):**
+
+| Режим | Recall (`102`) | Precision | `OOD Abstain` (`42`) | `WRB FP` | `tau` |
+|---|---:|---:|---:|---:|---:|
+| `strict_rule` | `47/102` (`46.1%`) | `100.0%` | `42/42` (`100.0%`) | `0` | — |
+| `v10.1_cold` *(0 примеров со стека)* | `39/102` (`38.2%`) | **`100.0%`** | **`42/42` (`100.0%`)** | **`0`** | `0.73` |
+| **`v10.1 + 1-shot (>= 0.90)`** | **`62/102` (`60.8%`)** | **`100.0%`** | **`42/42` (`100.0%`)** | **`0`** | `0.73` |
+| **`v10.1 + 1-shot (>= 0.85)`** | **`74/102` (`72.5%`)** | **`100.0%`** | **`42/42` (`100.0%`)** | **`0`** | `0.73` |
+| `v10.1 + 1-shot (>= 0.80)` | `85/102` (`83.3%`) | `97.7%` | `40/42` (`95.2%`) | `0` | `0.73` |
+| `instack_retrain` *(text / + telemetry)* | `89/102` (`87.2%`) | `93.7%` | `42/42` (`100.0%`) | `6` | `0.35` |
+
+- *(Без `preferred_service` promotion, `top-1 = 82/102`: `strict_rule 46/102`, `v10.1_cold 32/102`, `+1-shot 0.90 → 55/102`, `0.85 → 67/102`, `0.80 → 78/102`, `instack_retrain 81/102` при `98.8%` Prec и `1` `wrb`.)*
+- **Калибровка `v10.1` на `in_stack` `TEST`:** медиана `cov p50 = 0.661` vs `ood p50 = 0.017` (**39× зазор**).
+- **Главный вывод:** на одном реальном стеке `SRE-Jev + LoRA v1` уже с **1 `👍` на тип сбоя** (`>= 0.85`) даёт **`72.5%` Recall при `100.0%` Precision, `0` OOD FP и `0` чужих ранбуков** (против `46.1%` у правил), а при дообучении на 6 примерах упирается в потолок ретривера (`89/92` найденных `top-1`). *(Внимание: `tau=0.35` на малом `cal=48` дал `6` `wrb` ошибок между соседними PG/Redis-ранбуками — поэтому на проде держим жёсткий порог `tau_hi` и глобальный замок `SO_608_clean`.)*
