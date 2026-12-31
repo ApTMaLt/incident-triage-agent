@@ -552,3 +552,18 @@ Testing SVD/PCA compression (`64d`/`128d` fit strictly on `train`) and a 2-logit
 
 - **Exact algebraic collapse:** since both `s12_lr` and `full_q_no_rr_lr` are linear, the 2-logit `meta-LR` collapsed into **one single `3,084`-weight linear JSON artifact (`107.2 KB`, `16.3×` smaller than `v7` MLP, `max_diff = 1.02e-05`)** with **zero code changes** in `src/`.
 - **Improvements over `v7`:** `SO_625` cut in half (`6/625 → 3/625`), `Real240` improved on all three metrics (`3/18, 1F, PR=0.630 → 4/18, 0F, PR=0.682`), `R6 PR` lifted (`0.783 → 0.800`), `Adv PR` lifted (`0.992 → 0.996`).
+
+## Stage 16 — `SRE-Jev v8` Active Learning (`+300` Borderline Cases `<= 2019-07-21`) & Diminishing Returns
+
+Targeted the top-15 uncertainty runbooks of `v7.1` (`0.35 <= p <= 0.95` on `train`), mined `637` fresh StackExchange posts (`<= 2019-07-21`, `0` overlap with all 6 holdouts), scored with `v7.1`, selected `300` borderline cases (`median p = 0.5808`), and judged via `deepseek-v4.1-flash` (`ERROR=0, PARSE_ERROR=0, 0 secrets`, **`184 EXACT_MATCH [182 top-1 OK], 43 PARTIAL, 31 UNCOVERED, 42 OOD`**).
+
+| Model (`scripts/eval_jev_v8_active_learning.py`) | `tau` | `R6 TP/70` | `R6 FP` | `R6 PR` | `Real240` (`PR`) | `SO_625` (`PR`) | `E2E69` (`PR`) | `Adv PR` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`v7.1_prod` (kept in prod, `107 KB`)** | **`0.93`** | **`15/70`** | **`1`** | `0.800` | **`4/18, 0F`** (`0.682`) | **`3/625`** (`0.32`) | `17/44` (`0.972`) | `0.996` |
+| `v8_al_w1_meta@0.000` | `0.89` | `16/70` | `4` | `0.798` | `4/18, 1F` (**`0.698`**) | `6/625` (**`0.35`**) | `21/44` (`0.971`) | **`0.998`** |
+| `v8_al_w2_meta@0.000` | `0.91` | `15/70` | `3` | `0.793` | `4/18, 0F` (**`0.698`**) | `6/625` (**`0.35`**) | `17/44` (`0.970`) | `0.997` |
+| `v8_al_mlp32@0.000` | `0.92` | `15/70` | `2` | **`0.805`** | `2/18, 0F` (`0.667`) | `5/625` (`0.33`) | **`25/44` (`0.978`)** | `0.991` |
+
+- **What improved:** ranking (`PR-AUC`) improved across out-of-distribution suites (`Real240: +0.016`, `SO_625: +0.030`, `Adv152: +0.002`; `MLP32 E2E69: 17 → 25/44`).
+- **Why `v7.1_prod` was KEPT (no blind promotion):** the AL batch's `61%` positive concentration shifted `tau_hi` downward (`0.93 → 0.89`), increasing FP on `R6` (`1 → 4/88`) and `SO_625` (`3 → 6/625`).
+- **Strategic takeaway:** across `5,403` train+cal rows, all router heads on the **frozen** `Qwen3-Embedding-0.6B` encoder now converge onto the same plateau (`R6 PR ≈ 0.80`, `Real240 PR ≈ 0.70`, `SO_625 PR ≈ 0.35`, `E2E69 PR ≈ 0.97–0.98`, `Adv PR ≈ 0.998`). Further meaningful lift requires **Idea #4: Contrastive LoRA fine-tuning of the encoder itself** (`MultipleNegativesRankingLoss` on `(log, true_runbook, hard_sibling_runbook)` triplets).
