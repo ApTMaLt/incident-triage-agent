@@ -1,0 +1,36 @@
+{
+  "total_triplets": 631,
+  "triplets_by_source": {
+    "real_v5": 84,
+    "real_v6": 164,
+    "al_v8": 184,
+    "dev_exp_en": 102,
+    "dev_exp_ru": 97
+  },
+  "unique_positive_runbooks": 91,
+  "total_hard_neg_pairs": 1059,
+  "hard_neg_by_verdict": {
+    "OOD": 609,
+    "PARTIAL": 173,
+    "UNCOVERED": 277
+  },
+  "eval_cal_total": 397,
+  "eval_cal_exact": 71,
+  "eval_cal_non_exact": 326,
+  "forbidden_holdout_ids_checked": 617,
+  "holdout_leaks": 0,
+  "top_services": {
+    "nginx": 110,
+    "docker": 81,
+    "postgresql": 68,
+    "elasticsearch": 54,
+    "redis": 53,
+    "mongodb": 52,
+    "git": 37,
+    "kubernetes": 32,
+    "jvm": 23,
+    "rabbitmq": 16,
+    "mysql": 16,
+    "kafka": 15
+  }
+}
