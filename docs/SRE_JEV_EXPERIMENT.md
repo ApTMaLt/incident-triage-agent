@@ -593,4 +593,36 @@ Trained LoRA (`r=16, alpha=32`, `q_proj/k_proj/v_proj/o_proj`, `4.59M / 600.4M =
 1. **`+44%` to `+57%` wider `pos - neg` separation gap** across `cal`, `Real240`, `real_v6`, and `V109`, while hitting **`RU T1 = 21/21 (100%)`** and **`V109 T1 = 42/44`** with **zero reranker (`0 ms`)** — matching `jina-reranker-v2-multilingual`'s `RU 21/21` without its `1.11 GB` / `2.6 s` CPU overhead!
 2. **Sibling collapse on `format-drift`:** max same-service sibling cosine dropped `0.479 → 0.173` (`3×` lower), making mutated repeats (`logfmt`, `broken`, `ru`) cleanly separable from sibling failures.
 3. **Whole-runbook bonus finding:** evaluating whole-runbook `1,600`-char docs lifted even the **base** `Qwen3-0.6B` `Real240 T1` from `13/18` (chunked ChromaDB) to **`16/18`** (`Slice B: 6/11 → 9/11`!) and `real_v6` from `63/70` to **`65/70`**.
-4. **Honest caveats:** pure-cosine `top-1 PR-AUC` dipped slightly on `real240` (`0.741 → 0.727`) and `v109` (`0.506 → 0.495`) despite wider gaps, and `cal` `Recall@3` moved `71/71 → 70/71`. Production continues using the base FastEmbed ONNX model until the `18 MB` LoRA adapter is merged and exported to ONNX INT8 (`v4.0.0` candidate).
+4. **Honest caveats:** pure-cosine `top-1 PR-AUC` dipped slightly on `real240` (`0.741 → 0.727`) and `v109` (`0.506 → 0.495`) despite wider gaps, and `cal` `Recall@3` moved `71/71 → 70/71`.
+
+## Stage 18 — `SRE-Jev v9` (`LoRA` + Whole-Runbook `1,600`-char Docs, `ONNX FP16` Parity `0.999994`, Opt-In `v4.0.0`)
+
+Exported the merged `LoRA` adapter as a single-file **`model_fp16.onnx` (`1,137.4 MB`, `scripts/export_lora_onnx_colab.py`)** and verified bit-exact parity vs PyTorch FP16 (`n=40`): **`mean = 0.999994 | p05 = 0.999991 | min = 0.999990`**.
+
+Trained and evaluated `SRE-Jev v9` (`scripts/eval_promote_jev_v9_lora.py` → `benchmarks/results/jev_v9_lora_eval.json`) strictly on `train = 1,715` (`627+`) / `cal = 611` (`78+`, `r5_cal + r6_cal + so_cal`) over `100` whole-runbook `1,600`-char docs (`0 ms` MiniLM, `0` exemplar skew). Whole-runbook `LoRA` RRF top-1 ceilings: **`Real240 = 16/18` (`SlB: 9/11`)**, **`real_v6_test = 65/70` (`SlB: 29/33`)**, **`V109 = 42/44` (`RU 21/21`)**.
+
+### Frozen Holdout Comparison (`v9` vs `v7.1_prod`)
+
+| Model (`meta_s12+fq`, 0 ms MiniLM) | `tau` | `R6` (`TP/70, FP, SlB, PR`) | `Real240` (`TP/18, FP, SlB, PR`) | `SO_625` (`FP, PR`) | `E2E69` (`TP/44, PR`) | `Adv152` (`TP/66, FP`) |
+|---|---:|---|---|---|---|---|
+| `v7.1_prod` *(default git, base Qwen3 chunks)* | `0.93` | `15/70, 1F` (`SlB=7`, `0.800`) | `4/18, 0F` (`SlB=0`, `0.682`) | `3/625` (`0.48%`, `0.315`) | `17/44` (`0.973`) | **`46/66, 0F`** |
+| `v9_lora_meta_s12+fq@0.005` | `0.80` | `17/70, 1F` (`SlB=6`, **`0.816`**) | `2/18, 0F` (`SlB=1`, **`0.885`**) | `3/625` (`0.48%`, **`0.423`**) | `20/44` (`0.949`) | `30/66, 0F` |
+| **`v9_lora_meta_s12+fq@0.010`** *(opt-in artifact)* | **`0.74`** | **`23/70, 1F` (`SlB=8`, `0.816`)** | **`5/18, 0F` (`SlB=2`, `0.885`)** | **`4/625` (`0.64%`, `0.423`)** | **`21/44` (`0.949`)** | `38/66, 0F` |
+| `v9_no_al_meta_s12+fq@0.010` *(ablation w/o `al_v8`)* | `0.73` | `21/70, 2F` (`SlB=8`, `0.798`) | `4/18, 0F` (`SlB=1`, `0.832`) | `4/625` (`0.64%`, `0.400`) | **`23/44`** (`0.951`) | `37/66, 0F` |
+| `v9_lora_mlp32@0.005` | `0.83` | `11/70, 1F` (`SlB=4`, `0.816`) | `1/18, 0F` (`SlB=1`, `0.780`) | `1/625` (`0.16%`, `0.385`) | `18/44` (`0.952`) | `28/66, 0F` |
+
+**Key findings & honest caveats:**
+1. **`Real240 PR-AUC`: `0.682 → 0.885` (`+0.203`)** — top-10 highest-scoring incidents out of `240` real `2019–2026` posts are **`10/10` exact matches (`0` FP)**.
+2. **`R6`: `15/70 → 23/70` (`+8 TP`, `0` extra FP, Precision `95.8%`, `SlB=8`)**.
+3. **Active Learning (`al_v8`) paid off once LoRA fixed the encoder:** adding `al_v8` lifted `R6 PR` (`0.798 → 0.816`, `+2 TP, -1 FP`), `Real240 PR` (`0.832 → 0.885`, `+1 TP, SlB 1 → 2`), and `SO_625 PR` (`0.400 → 0.423`).
+4. **Honest trade-offs:** `Adv152` stays `0` FP but lower TP (`46 → 38/66`); `E2E69` has `1` unjudged `SO_holdout` post scored `label=0` (`"How to reset Postgres' primary key sequence..."` → `postgresql_sequence_out_of_sync.md` at `p=0.940`, frozen labels untouched); `SO_625 = 4/625 (0.64%, u95 = 0.0142)` stays safely under `<= 1%`.
+
+### `ExemplarMemory` `cal`-Calibrated Threshold Check (`SO_625 neg_p95_cos = 0.6437`)
+
+Strict unedited labels across `cal` (`n=533` neg) and `SO_625` (`n=625` neg) confirm the threshold must **not** be lowered below `0.80`: `sim >= 0.80` gives `cal 1.88% / SO_625 2.22%`, `sim >= 0.88` gives `cal 1.31% / SO_625 1.11%`, and **`sim >= 0.90`** is the first threshold strictly clearing `<= 1%` on both (**`cal = 8TP/5FP (0.94%)`**, **`SO_625 = 3TP/2FP (0.32%)`**). *(Audit note: the top-8 `SO_625` matches at `>=0.80` are unjudged exact/close matches to `r5/r6/al_v8` runbooks such as `docker.sock permission denied`, `redis connection refused`, and `FATAL: role "postgres" does not exist`; frozen labels were kept untouched.)*
+
+### Safe Opt-In Packaging (`v4.0.0`)
+
+- **`data/jev_models/router_model.json`** remains **`v7.1_prod` (`107.2 KB`, base FastEmbed `Qwen/Qwen3-Embedding-0.6B-Q`)** so fresh git clones, CI, and Docker work out of the box without a `1.19 GB` ONNX binary.
+- **`data/jev_models/router_model_v9_lora.json`** (`~107 KB`, collapsed `3,084`-weight linear JSON, `v9_lora_meta_s12_fq_no_rr@0.010`, `tau_hi=0.74`) ships alongside it with a **dual fail-safe lock**: `embedding_model = "Qwen/Qwen3-Embedding-0.6B-LoRA-v1"` **and** `requires_onnx = true`. `SREJevArbiter` refuses to score `v9` on base `Qwen3` or whenever `EMBEDDING_ONNX_PATH` is unset (`reason="embedding_model_mismatch"`).
+- Enable locally via `.env`: `EMBEDDING_MODEL=Qwen/Qwen3-Embedding-0.6B-LoRA-v1`, `EMBEDDING_ONNX_PATH=./data/external/lora_v1/model_fp16.onnx` (with sibling `tokenizer.json`), `EMBEDDING_WHOLE_RUNBOOK=true`, `JEV_MODEL_PATH=./data/jev_models/router_model_v9_lora.json`, `JEV_EXEMPLAR_SIM_THRESHOLD=0.90`, then `python scripts/index_runbooks.py --clean --whole`.

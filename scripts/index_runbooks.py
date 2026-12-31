@@ -1,11 +1,13 @@
 """Script to parse, embed, and index markdown runbooks into ChromaDB."""
 
+import argparse
 import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from src.core.config import settings
 from src.rag.runbook_service import runbook_service
 from src.rag.vector_store import VectorStoreManager
 
@@ -14,10 +16,14 @@ def index_all_runbooks(
     runbooks_dir: str = "data/runbooks",
     db_path: str = "data/chroma_db",
     clean: bool = False,
+    whole_runbook: bool | None = None,
+    whole_max_chars: int | None = None,
 ) -> None:
-    """Read all runbooks, embed via FastEmbed, and save into ChromaDB."""
+    """Read all runbooks, embed via FastEmbed (or opt-in local ONNX), and save into ChromaDB."""
     runbooks_path = PROJECT_ROOT / runbooks_dir
     db_full_path = str(PROJECT_ROOT / db_path)
+    use_whole = settings.embedding_whole_runbook if whole_runbook is None else whole_runbook
+    max_chars = settings.embedding_whole_max_chars if whole_max_chars is None else whole_max_chars
 
     if not runbooks_path.exists():
         print(f"Error: Runbooks directory not found: {runbooks_path}")
@@ -28,20 +34,35 @@ def index_all_runbooks(
         print(f"Warning: No markdown files found in {runbooks_path}")
         return
 
-    print(f"[*] Found {len(md_files)} runbooks in {runbooks_dir}. Initializing VectorStore...")
+    mode_label = f"whole-runbook (max {max_chars} chars)" if use_whole else "chunked"
+    print(f"[*] Found {len(md_files)} runbooks in {runbooks_dir} ({mode_label}). Initializing VectorStore...")
     store = VectorStoreManager(db_path=db_full_path)
 
-    if clean or "--clean" in sys.argv or "--reset" in sys.argv:
+    if clean:
         print(f"[*] Option '--clean' detected. Purging ChromaDB collection '{store.collection_name}'...")
         store.reset_collection()
         print(f"[+] Collection '{store.collection_name}' successfully reset to 0 documents.")
 
     ids: list[str] = []
     documents: list[str] = []
-    metadata_records: list[dict[str, str]] = []
+    metadata_records: list[dict[str, object]] = []
 
     for file_path in md_files:
         parsed = runbook_service.parse_markdown_file(file_path)
+        if use_whole:
+            ids.append(f"runbook_{parsed['error_type']}_whole")
+            documents.append(str(parsed["content"])[:max_chars])
+            metadata_records.append(
+                {
+                    "source_file": parsed["filename"],
+                    "title": parsed["title"],
+                    "error_type": parsed["error_type"],
+                    "chunk_index": 0,
+                    "is_remediation": True,
+                }
+            )
+            print(f"  + Prepared: {parsed['filename']} -> '{parsed['title']}' (1 whole doc)")
+            continue
         chunks = runbook_service.chunk_runbook(
             slug=parsed["error_type"],
             source_file=parsed["filename"],
@@ -84,4 +105,9 @@ def index_all_runbooks(
 
 
 if __name__ == "__main__":
-    index_all_runbooks()
+    parser = argparse.ArgumentParser(description="Index markdown runbooks into ChromaDB.")
+    parser.add_argument("--clean", "--reset", action="store_true", dest="clean", help="Reset collection first")
+    parser.add_argument("--whole", action="store_true", help="Index 1 whole document per runbook (LoRA v9 mode)")
+    parser.add_argument("--max-chars", type=int, default=None, help="Max chars per runbook in --whole mode")
+    args = parser.parse_args()
+    index_all_runbooks(clean=args.clean, whole_runbook=args.whole or None, whole_max_chars=args.max_chars)

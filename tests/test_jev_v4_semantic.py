@@ -364,3 +364,56 @@ def test_vector_store_applies_qwen3_instruction_prefix_to_queries_only() -> None
     assert q_out[0].startswith("Instruct: ")
     assert "Postgres connection refused" in q_out[0]
     assert d_out[0] == "# Postgres Pool Exhaustion"
+
+
+def test_v9_lora_artifact_embedding_and_onnx_safety_lock(monkeypatch) -> None:
+    """v9 LoRA artifact fails safe to SLOW_PATH unless both embedding_model and EMBEDDING_ONNX_PATH match."""
+    import json
+    from pathlib import Path
+
+    import src.core.config as cfg_mod
+
+    v9_path = Path("data/jev_models/router_model_v9_lora.json")
+    assert v9_path.exists()
+    art = JevModelArtifact.from_dict(json.loads(v9_path.read_text(encoding="utf-8")))
+    assert art.embedding_model == "Qwen/Qwen3-Embedding-0.6B-LoRA-v1"
+    assert art.requires_onnx is True
+    assert art.requires_reranker is False
+    assert art.pair_mode == "full_q_no_rr"
+    assert art.tau_hi == 0.74
+
+    q = np.ones(1024, dtype=np.float32)
+    sig = RetrievalSignals(bm25_hit=1.0, service_match=1.0, top1_top2_dense_margin=0.2)
+    arb = SREJevArbiter(model_path=v9_path, exemplar_memory=None)
+
+    # 1. Default base Qwen3 model -> blocked.
+    monkeypatch.setattr(cfg_mod.settings, "embedding_model", "Qwen/Qwen3-Embedding-0.6B-Q")
+    monkeypatch.setattr(cfg_mod.settings, "embedding_onnx_path", "")
+    d1 = arb.route(q, sig, top_source="nginx_504_gateway_timeout.md", detected_service="nginx", doc_embedding=q)
+    assert d1.route == "SLOW_PATH"
+    assert d1.reason == "embedding_model_mismatch"
+
+    # 2. Matching embedding_model but missing EMBEDDING_ONNX_PATH -> still blocked.
+    monkeypatch.setattr(cfg_mod.settings, "embedding_model", "Qwen/Qwen3-Embedding-0.6B-LoRA-v1")
+    monkeypatch.setattr(cfg_mod.settings, "embedding_onnx_path", "")
+    d2 = arb.route(q, sig, top_source="nginx_504_gateway_timeout.md", detected_service="nginx", doc_embedding=q)
+    assert d2.route == "SLOW_PATH"
+    assert d2.reason == "embedding_model_mismatch"
+
+    # 3. Both set -> lock cleared, model executes without error.
+    monkeypatch.setattr(cfg_mod.settings, "embedding_onnx_path", "data/external/lora_v1/model_fp16.onnx")
+    d3 = arb.route(q, sig, top_source="nginx_504_gateway_timeout.md", detected_service="nginx", doc_embedding=q)
+    assert d3.reason != "embedding_model_mismatch"
+
+
+def test_last_token_pool_left_and_right_padding() -> None:
+    """_last_token_pool matches Qwen3-Embedding pooling for both left- and right-padded batches."""
+    from src.rag.vector_store import _last_token_pool
+
+    hidden = np.arange(2 * 4 * 3, dtype=np.float32).reshape(2, 4, 3)
+    left_mask = np.asarray([[0, 0, 1, 1], [0, 1, 1, 1]], dtype=np.int64)
+    np.testing.assert_array_equal(_last_token_pool(hidden, left_mask), hidden[:, -1])
+
+    right_mask = np.asarray([[1, 1, 0, 0], [1, 1, 1, 0]], dtype=np.int64)
+    expected = np.stack([hidden[0, 1], hidden[1, 2]], axis=0)
+    np.testing.assert_array_equal(_last_token_pool(hidden, right_mask), expected)

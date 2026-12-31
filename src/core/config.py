@@ -55,6 +55,12 @@ class Settings(BaseSettings):
     chroma_collection_name: str = "incident_runbooks"
     fastembed_cache_dir: Path = PROJECT_ROOT / "data" / "fastembed_cache"
     embedding_model: str = "Qwen/Qwen3-Embedding-0.6B-Q"
+    # Optional local ONNX embedding model (e.g. merged LoRA model_fp16.onnx with sibling tokenizer.json).
+    embedding_onnx_path: str = ""
+    embedding_onnx_max_len: int = 512
+    # Opt-in whole-runbook indexing (1 document per runbook truncated to embedding_whole_max_chars).
+    embedding_whole_runbook: bool = False
+    embedding_whole_max_chars: int = 1600
     cosine_threshold: float | None = None
     rrf_k: int = 60
     reranker_enabled: bool = False

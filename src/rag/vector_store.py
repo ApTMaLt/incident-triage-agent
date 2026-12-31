@@ -1,4 +1,4 @@
-"""Vector store module using ChromaDB and FastEmbed (ONNX runtime on CPU)."""
+"""Vector store module using ChromaDB and FastEmbed (or opt-in local ONNX encoder) on CPU."""
 
 import logging
 import threading
@@ -6,11 +6,68 @@ from pathlib import Path
 from typing import Any, cast
 
 import chromadb
+import numpy as np
 from fastembed import TextEmbedding
 
 from src.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def _last_token_pool(last_hidden_states: np.ndarray, attention_mask: np.ndarray) -> np.ndarray:
+    """Exact Qwen3-Embedding last-token pooling for left- or right-padded batches."""
+    if attention_mask[:, -1].sum() == attention_mask.shape[0]:
+        return last_hidden_states[:, -1]
+    seq_lens = attention_mask.sum(axis=1) - 1
+    return last_hidden_states[np.arange(last_hidden_states.shape[0]), seq_lens]
+
+
+class _OnnxTextEmbedder:
+    """Minimal CPU ONNX Runtime embedder matching export_lora_onnx_colab.py (no torch/transformers)."""
+
+    def __init__(self, onnx_path: Path, max_len: int = 512) -> None:
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        if not onnx_path.is_file():
+            raise FileNotFoundError(f"ONNX embedding model not found: {onnx_path}")
+        tokenizer_path = onnx_path.parent / "tokenizer.json"
+        if not tokenizer_path.is_file():
+            raise FileNotFoundError(
+                f"tokenizer.json not found next to {onnx_path}; copy tokenizer.json from the ONNX export folder"
+            )
+        self.tokenizer = Tokenizer.from_file(str(tokenizer_path))
+        self.tokenizer.enable_truncation(max_length=max_len)
+        pad_id = self.tokenizer.token_to_id("<|endoftext|>")
+        if pad_id is None:
+            pad_id = self.tokenizer.token_to_id("[PAD]") or 0
+        self.tokenizer.enable_padding(direction="left", pad_id=int(pad_id))
+        self.session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+        self.input_names = {inp.name for inp in self.session.get_inputs()}
+
+    def embed(self, texts: list[str], batch_size: int = 8) -> list[np.ndarray]:
+        """Encode texts into L2-normalized float32 embeddings."""
+        results: list[np.ndarray] = []
+        for start in range(0, len(texts), batch_size):
+            batch = texts[start : start + batch_size]
+            encodings = self.tokenizer.encode_batch(batch)
+            input_ids = np.asarray([enc.ids for enc in encodings], dtype=np.int64)
+            attention_mask = np.asarray([enc.attention_mask for enc in encodings], dtype=np.int64)
+            feed: dict[str, np.ndarray] = {}
+            if "input_ids" in self.input_names:
+                feed["input_ids"] = input_ids
+            if "attention_mask" in self.input_names:
+                feed["attention_mask"] = attention_mask
+            if "token_type_ids" in self.input_names:
+                feed["token_type_ids"] = np.zeros_like(input_ids, dtype=np.int64)
+            if "position_ids" in self.input_names:
+                feed["position_ids"] = np.maximum(np.cumsum(attention_mask, axis=1) - 1, 0)
+            hidden = self.session.run(None, feed)[0]
+            pooled = _last_token_pool(np.asarray(hidden, dtype=np.float32), attention_mask)
+            norms = np.maximum(np.linalg.norm(pooled, axis=1, keepdims=True), 1e-8)
+            normed = pooled / norms
+            results.extend(normed[idx].astype(np.float32) for idx in range(normed.shape[0]))
+        return results
 
 
 class VectorStoreManager:
@@ -22,13 +79,18 @@ class VectorStoreManager:
         collection_name: str | None = None,
         model_name: str | None = None,
         cache_dir: Path | str | None = None,
+        onnx_path: str | Path | None = None,
     ):
         self.db_path = db_path or settings.chroma_db_path
         self.collection_name = collection_name or settings.chroma_collection_name
         self.model_name = model_name or settings.embedding_model
+        raw_onnx = onnx_path if onnx_path is not None else settings.embedding_onnx_path.strip()
+        self.onnx_path: Path | None = Path(raw_onnx) if str(raw_onnx).strip() else None
         self.cache_dir = Path(cache_dir or settings.fastembed_cache_dir)
         self._uses_e5_prefix = "e5" in self.model_name.lower()
-        self._uses_qwen3_prefix = "qwen3-embedding" in self.model_name.lower()
+        self._uses_qwen3_prefix = "qwen3-embedding" in self.model_name.lower() or (
+            self.onnx_path is not None and "qwen3" in str(self.onnx_path).lower()
+        )
         self._lock = threading.Lock()
         self._version: int = 0
 
@@ -38,11 +100,15 @@ class VectorStoreManager:
         self.collection = self.client.get_or_create_collection(
             name=self.collection_name, metadata={"hnsw:space": "cosine"}
         )
-        self.embedder = TextEmbedding(
-            model_name=self.model_name,
-            cache_dir=str(self.cache_dir),
-            providers=["CPUExecutionProvider"],
-        )
+        self.embedder: Any
+        if self.onnx_path is not None:
+            self.embedder = _OnnxTextEmbedder(self.onnx_path, max_len=settings.embedding_onnx_max_len)
+        else:
+            self.embedder = TextEmbedding(
+                model_name=self.model_name,
+                cache_dir=str(self.cache_dir),
+                providers=["CPUExecutionProvider"],
+            )
 
     @property
     def version(self) -> int:

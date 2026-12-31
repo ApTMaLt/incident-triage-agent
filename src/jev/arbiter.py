@@ -61,6 +61,7 @@ class JevModelArtifact:
     min_dense_margin: float = 0.03
     uses_reranker: bool = False
     pair_mode: str | None = None
+    requires_onnx: bool = False
 
     @property
     def requires_reranker(self) -> bool:
@@ -148,6 +149,8 @@ class JevModelArtifact:
             payload["uses_reranker"] = True
         if self.pair_mode:
             payload["pair_mode"] = self.pair_mode
+        if self.requires_onnx:
+            payload["requires_onnx"] = True
         return payload
 
     @classmethod
@@ -185,6 +188,7 @@ class JevModelArtifact:
             min_dense_margin=float(payload.get("min_dense_margin", 0.03)),
             uses_reranker=bool(payload.get("uses_reranker", False)),
             pair_mode=str(payload["pair_mode"]).strip() if payload.get("pair_mode") else None,
+            requires_onnx=bool(payload.get("requires_onnx", False)),
         )
 
 
@@ -374,7 +378,7 @@ class SREJevArbiter:
         if model is None:
             return RouteDecision(route="SLOW_PATH", confidence=0.0, reason="model_not_loaded", agreement_passed=False)
 
-        # Fail safe if a vector-backed artifact was trained on a different embedding model.
+        # Fail safe if a vector-backed artifact was trained on a different embedding model or requires local ONNX.
         _scalar_dims = {
             SCALAR_FEATURE_COUNT,
             V3_SCALAR_FEATURE_COUNT,
@@ -382,15 +386,23 @@ class SREJevArbiter:
             V4_SCALAR_FEATURE_COUNT,
             V4_RERANK_FEATURE_COUNT,
         }
-        if (
-            model.feature_dim not in _scalar_dims
-            and model.embedding_model
-            and model.embedding_model != settings.embedding_model
-        ):
+        if model.feature_dim not in _scalar_dims and model.embedding_model:
+            if model.embedding_model != settings.embedding_model:
+                logger.warning(
+                    "SRE-Jev embedding_model mismatch (%s != %s); failing safe to SLOW_PATH",
+                    model.embedding_model,
+                    settings.embedding_model,
+                )
+                return RouteDecision(
+                    route="SLOW_PATH",
+                    confidence=0.0,
+                    reason="embedding_model_mismatch",
+                    agreement_passed=False,
+                )
+        if model.requires_onnx and not settings.embedding_onnx_path.strip():
             logger.warning(
-                "SRE-Jev embedding_model mismatch (%s != %s); failing safe to SLOW_PATH",
-                model.embedding_model,
-                settings.embedding_model,
+                "SRE-Jev artifact %s requires EMBEDDING_ONNX_PATH; failing safe to SLOW_PATH",
+                model.version,
             )
             return RouteDecision(
                 route="SLOW_PATH",
