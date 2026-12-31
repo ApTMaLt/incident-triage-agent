@@ -1,0 +1,27 @@
+{
+  "total_raw_candidates": 637,
+  "max_creation_date": "2019-07-21",
+  "date_cap": "2019-07-31",
+  "quota_remaining": 69,
+  "errors": [],
+  "by_service": {
+    "nginx": 174,
+    "mongodb": 118,
+    "docker": 67,
+    "postgresql": 63,
+    "git": 61,
+    "elasticsearch": 55,
+    "jvm": 48,
+    "rabbitmq": 18,
+    "redis": 11,
+    "kafka": 11,
+    "ssh": 9,
+    "zookeeper": 2
+  },
+  "by_site": {
+    "serverfault": 91,
+    "stackoverflow": 529,
+    "dba": 8,
+    "unix": 9
+  }
+}

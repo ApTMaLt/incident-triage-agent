@@ -136,17 +136,24 @@ def _judge_one(rec: dict[str, Any], client: Any, model_name: str, limiter: _Rate
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path, default=PREPARED_IN)
+    parser.add_argument("--output", type=Path, default=JUDGED_OUT)
+    parser.add_argument("--summary-out", type=Path, default=SUMMARY_OUT)
+    parser.add_argument("--blind-out", type=Path, default=BLIND_AUDIT_OUT)
     parser.add_argument("--limit", type=int, default=0, help="0 = judge all remaining rows")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--max-rpm", type=int, default=38)
     parser.add_argument("--model", type=str, default=None)
     args = parser.parse_args()
 
+    out_path: Path = args.output
+    summary_path: Path = args.summary_out
+    blind_path: Path = args.blind_out
+
     rows = [json.loads(ln) for ln in args.input.read_text(encoding="utf-8").splitlines() if ln.strip()]
     done_ids: set[str] = set()
     judged_rows: list[dict[str, Any]] = []
-    if JUDGED_OUT.exists():
-        for ln in JUDGED_OUT.read_text(encoding="utf-8").splitlines():
+    if out_path.exists():
+        for ln in out_path.read_text(encoding="utf-8").splitlines():
             if ln.strip():
                 r = json.loads(ln)
                 done_ids.add(str(r["id"]))
@@ -164,8 +171,8 @@ def main() -> None:
     totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     t0 = time.perf_counter()
 
-    JUDGED_OUT.parent.mkdir(parents=True, exist_ok=True)
-    with JUDGED_OUT.open("a", encoding="utf-8") as fout, ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("a", encoding="utf-8") as fout, ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futs = [pool.submit(_judge_one, rec, client, model_name, limiter) for rec in pending]
         for done_n, fut in enumerate(as_completed(futs), 1):
             out_rec, u = fut.result()
@@ -193,7 +200,8 @@ def main() -> None:
         }
         for r in sample
     ]
-    BLIND_AUDIT_OUT.write_text("\n".join(json.dumps(b, ensure_ascii=False) for b in blind) + "\n", encoding="utf-8")
+    blind_path.parent.mkdir(parents=True, exist_ok=True)
+    blind_path.write_text("\n".join(json.dumps(b, ensure_ascii=False) for b in blind) + ("\n" if blind else ""), encoding="utf-8")
 
     summary = {
         "total_judged": len(judged_rows),
@@ -203,17 +211,17 @@ def main() -> None:
         "verdicts_all": dict(Counter(r.get("verdict") for r in judged_rows)),
         "verdicts_by_split": {
             sp: dict(Counter(r.get("verdict") for r in judged_rows if r.get("split") == sp))
-            for sp in ("train", "cal", "test")
+            for sp in sorted({str(r.get("split") or "") for r in judged_rows})
         },
         "test_slice_b_strict_miss_verdicts": dict(
             Counter(r.get("verdict") for r in judged_rows if r.get("split") == "test" and not r.get("strict_rule_hit"))
         ),
-        "blind_audit_50_path": str(BLIND_AUDIT_OUT),
+        "blind_audit_50_path": str(blind_path),
     }
-    SUMMARY_OUT.parent.mkdir(parents=True, exist_ok=True)
-    SUMMARY_OUT.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2, ensure_ascii=False))
-    print(f"Wrote {JUDGED_OUT}, {BLIND_AUDIT_OUT}, {SUMMARY_OUT}")
+    print(f"Wrote {out_path}, {blind_path}, {summary_path}")
 
 
 if __name__ == "__main__":

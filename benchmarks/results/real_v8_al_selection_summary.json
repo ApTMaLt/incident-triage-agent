@@ -1,0 +1,30 @@
+{
+  "total_raw_scored": 637,
+  "in_uncertainty_band_025_096": 235,
+  "selected_for_judge": 300,
+  "elapsed_s": 1377.4,
+  "p_v71_histogram_all": {
+    "<0.25": 370,
+    "0.25-0.50": 65,
+    "0.50-0.75": 80,
+    "0.75-0.93": 78,
+    "0.93-0.96": 12,
+    ">0.96": 32
+  },
+  "selected_by_service": {
+    "mongodb": 45,
+    "git": 45,
+    "nginx": 45,
+    "elasticsearch": 43,
+    "docker": 39,
+    "postgresql": 37,
+    "jvm": 15,
+    "redis": 10,
+    "kafka": 8,
+    "ssh": 7,
+    "rabbitmq": 6
+  },
+  "selected_p_min": 0.0446,
+  "selected_p_max": 0.9939,
+  "selected_p_median": 0.5808
+}
