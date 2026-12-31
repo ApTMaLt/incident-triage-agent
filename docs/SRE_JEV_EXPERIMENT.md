@@ -538,3 +538,17 @@ Instead of compressing `1,024` Qwen3 dimensions into `13` blind scalars, `v7` fe
 | `Real240` (`n=240`) | `cold` | `3/18` | **`1/222`** | **`0.75`** | `0/11` | `0 / 4` |
 | `Real240` (`n=240`) | **`+kNN pos_only`** | **`5/18`** | **`2/222`** | `0.71` | `2/11` | `5 / 2` |
 | `Real240` (`n=240`) | **`+kNN pos+neg`** | `3/18` | **`0/222`** | **`1.00`** | `0/11` | `1 / 2` |
+
+## Stage 15 — `SRE-Jev v7.1`: SVD Compression vs Collapsed 2-Logit Meta-LR (`107.2 KB`, `0 ms` `MiniLM`)
+
+Testing SVD/PCA compression (`64d`/`128d` fit strictly on `train`) and a 2-logit `meta-LR` (`logit(s12_lr) + logit(full_q_no_rr_lr)` fit strictly on `cal`) (`scripts/eval_jev_v7_1_svd_ensemble.py` → `benchmarks/results/jev_v7_1_svd_ensemble_eval.json`, `18.6 s`, zero holdout peeking):
+
+| Model | `tau` | `R6 TP/70` | `R6 FP` | `SlB` | `R6 PR` | `Real240` (`PR`) | `SO_625` (`PR`) | `E2E69` (`PR`) | `Adv PR` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `v7` *(prev `mlp32`, `1.75 MB`)* | `0.91` | `17/70` | `1` | `8` | `0.783` | `3/18, 1F` (`0.630`) | `6/625` (`0.31`) | `20/44` (`0.971`) | `0.992` |
+| `svd64_no_rr_lr@0.000` | `0.96` | `5/70` | `0` | `2` | `0.783` | `0/18, 0F` (`0.595`) | `0/625` (`0.35`) | `10/44` (`0.977`) | `0.987` |
+| `svd128_no_rr_lr@0.000` | `0.92` | `15/70` | `2` | `7` | `0.808` | `2/18, 0F` (`0.616`) | `4/625` (`0.30`) | `22/44` (`0.973`) | `0.987` |
+| **`v7.1_meta_s12_fq_no_rr@0.000` (PROMOTED)** | **`0.93`** | **`15/70`** | **`1`** | **`7`** | **`0.800`** | **`4/18, 0F` (`0.682`)** | **`3/625` (`0.32`)** | **`17/44` (`0.973`)** | **`0.996`** |
+
+- **Exact algebraic collapse:** since both `s12_lr` and `full_q_no_rr_lr` are linear, the 2-logit `meta-LR` collapsed into **one single `3,084`-weight linear JSON artifact (`107.2 KB`, `16.3×` smaller than `v7` MLP, `max_diff = 1.02e-05`)** with **zero code changes** in `src/`.
+- **Improvements over `v7`:** `SO_625` cut in half (`6/625 → 3/625`), `Real240` improved on all three metrics (`3/18, 1F, PR=0.630 → 4/18, 0F, PR=0.682`), `R6 PR` lifted (`0.783 → 0.800`), `Adv PR` lifted (`0.992 → 0.996`).
