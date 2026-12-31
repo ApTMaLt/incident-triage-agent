@@ -121,9 +121,11 @@ def main() -> None:
     use_fp16 = has_cuda and not use_bf16
     print(f"CUDA={has_cuda} (sm_{cc_major}x) | bf16={use_bf16} | fp16={use_fp16}", flush=True)
 
+    # Keep base/LoRA master weights in fp32 when using Trainer fp16 AMP (GradScaler requires fp32 grads),
+    # while Trainer autocasts forward/backward into fast hardware fp16 Tensor Cores on T4!
     model = SentenceTransformer(
         args.base_model,
-        model_kwargs={"torch_dtype": torch.bfloat16 if use_bf16 else (torch.float16 if use_fp16 else torch.float32)},
+        model_kwargs={"torch_dtype": torch.bfloat16 if use_bf16 else torch.float32},
     )
     model.max_seq_length = args.max_seq_len
 
