@@ -113,9 +113,13 @@ def main() -> None:
     rb_texts = [rb_corpus[k] for k in rb_names]
     print(f"Loaded {len(triplets)} triplets | {len(cal_queries)} cal queries | {len(rb_names)} runbooks", flush=True)
 
-    use_bf16 = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
-    use_fp16 = torch.cuda.is_available() and not use_bf16
-    print(f"CUDA={torch.cuda.is_available()} | bf16={use_bf16} | fp16={use_fp16}", flush=True)
+    # T4 (sm_75) reports bf16_supported=True via slow emulation in newer PyTorch!
+    # Only use bf16 on Ampere+ (compute capability >= 8.0); use fast hardware fp16 on T4/Pascal.
+    has_cuda = torch.cuda.is_available()
+    cc_major = torch.cuda.get_device_capability(0)[0] if has_cuda else 0
+    use_bf16 = has_cuda and cc_major >= 8
+    use_fp16 = has_cuda and not use_bf16
+    print(f"CUDA={has_cuda} (sm_{cc_major}x) | bf16={use_bf16} | fp16={use_fp16}", flush=True)
 
     model = SentenceTransformer(
         args.base_model,
@@ -166,7 +170,7 @@ def main() -> None:
         save_strategy="no",
         seed=args.seed,
         report_to="none",
-        gradient_checkpointing=True,
+        gradient_checkpointing=args.batch_size <= 4,
     )
     trainer = SentenceTransformerTrainer(
         model=model,
