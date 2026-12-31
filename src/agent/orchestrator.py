@@ -4,24 +4,21 @@ import json
 import logging
 import threading
 import time
-import uuid
 from typing import Any
-
-import numpy as np
 
 from src.agent.context_builder import (
     ensure_missing_context,
     format_socket_badge,
-    format_tool_step,
     prepare_initial_messages,
     truncate_runbook_context,
 )
+from src.agent.fast_path import run_fast_path
 from src.agent.prompts import (
     get_report_prompt,
     get_single_turn_system_prompt,
     get_system_prompt,
-    get_tool_definitions,
 )
+from src.agent.react_loop import run_tool_calling_loop
 from src.agent.readonly_probes import ProbeResult, format_probe_context
 from src.agent.report_builder import finalize_report
 from src.agent.service_detector import detect_target_service
@@ -29,7 +26,6 @@ from src.agent.telemetry_localizer import (
     format_telemetry_context,
     localize_from_telemetry,
 )
-from src.agent.tool_parser import extract_tool_calls, normalize_tool_arguments
 from src.agent.tools import (
     check_service_health,
     discover_process_trace,
@@ -49,14 +45,6 @@ from src.core.observability import log_stage_duration
 from src.core.ollama_client import get_llm_client
 from src.core.sanitizer import sanitize_log
 from src.jev.arbiter import SREJevArbiter, jev_arbiter
-from src.jev.features import (
-    SCALAR_FEATURE_COUNT,
-    V3_SCALAR_FEATURE_COUNT,
-    V4_NO_EXEMPLAR_FEATURE_COUNT,
-    V4_RERANK_FEATURE_COUNT,
-    V4_SCALAR_FEATURE_COUNT,
-    extract_retrieval_signals,
-)
 from src.rag.reranker import runbook_reranker
 from src.rag.runbook_service import runbook_service
 from src.schemas.incident import ExecutionRoute, IncidentReport
@@ -131,95 +119,21 @@ class AgentOrchestrator:
         initial_service_match: bool = False,
         usage_accumulator: dict[str, int] | None = None,
     ) -> tuple[str | None, str | None, str | None]:
-        """Execute iterative ReAct tool calling turns with Ollama."""
-        matched_runbook: str | None = initial_matched_runbook
-        service_health: str | None = None
-        process_trace: str | None = None
-        tool_cache: dict[tuple[str, str], dict[str, Any]] = {}
-
-        for turn in range(1, max_turns + 1):
-            response = self.ollama_client.chat(
-                model=self.model_name,
-                messages=messages,
-                tools=get_tool_definitions(),
-            )
-            if usage_accumulator is not None:
-                self._accumulate_usage(usage_accumulator, response)
-            assistant_msg = response["message"]
-            messages.append(assistant_msg)
-
-            tool_calls = extract_tool_calls(assistant_msg)
-            if not tool_calls:
-                break
-
-            # Strict OpenAI-compatible endpoints require every tool result to carry
-            # the matching tool_call_id and every assistant tool call to have an id.
-            native_tool_calls = assistant_msg.get("tool_calls")
-            if not native_tool_calls:
-                native_tool_calls = []
-                assistant_msg["tool_calls"] = native_tool_calls
-            for tool_call in tool_calls:
-                if not tool_call.get("id"):
-                    tool_call["id"] = f"call_{uuid.uuid4().hex[:24]}"
-                if tool_call not in native_tool_calls:
-                    native_tool_calls.append(
-                        {
-                            "id": tool_call["id"],
-                            "type": "function",
-                            "function": tool_call.get("function", {}),
-                        }
-                    )
-
-            for tool_call in tool_calls:
-                func_name = tool_call["function"]["name"]
-                args = normalize_tool_arguments(tool_call["function"].get("arguments", {}))
-                cache_key = (func_name, json.dumps(args, sort_keys=True, ensure_ascii=False))
-                if cache_key in tool_cache:
-                    tool_result = tool_cache[cache_key]
-                    logger.info("ReAct turn %d: reusing cached result for '%s'", turn, func_name)
-                else:
-                    logger.info("ReAct turn %d: invoking tool '%s' with args=%s", turn, func_name, args)
-                    tool_result = self._execute_tool(func_name, args)
-                    tool_cache[cache_key] = tool_result
-                agent_steps.append(format_tool_step(turn, func_name, args, tool_result))
-
-                if func_name == "search_knowledge_base" and tool_result.get("matches"):
-                    top = tool_result["matches"][0]
-                    match_source = str(top.get("source_file") or "runbook.md")
-                    candidate_source = str(
-                        top.get("formatted_source")
-                        or runbook_service.format_source(match_source, top.get("runbook_content", ""))
-                    )
-                    if initial_service_match and initial_matched_runbook and not self._matches_service(top, service):
-                        agent_steps.append(
-                            f"Guardrail: kept initial service-matched runbook '{initial_matched_runbook}' "
-                            f"over unrelated query match '{match_source}'"
-                        )
-                    else:
-                        matched_runbook = candidate_source
-                    for match_item in tool_result["matches"]:
-                        match_item["runbook_content"] = truncate_runbook_context(
-                            str(match_item.get("runbook_content", "")),
-                            remediation_content=str(match_item.get("remediation_content", "")),
-                        )
-                elif func_name == "check_service_health" and "status" in tool_result:
-                    service_health = format_socket_badge(tool_result)
-                elif func_name == "discover_process_trace" and tool_result.get("summary"):
-                    process_trace = str(tool_result["summary"])
-
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": tool_call["id"],
-                        "name": func_name,
-                        "content": json.dumps(tool_result, ensure_ascii=False),
-                    }
-                )
-
-            if (matched_runbook or process_trace) and service_health:
-                break
-
-        return matched_runbook, service_health, process_trace
+        """Delegate iterative ReAct tool calling loop to src.agent.react_loop."""
+        return run_tool_calling_loop(
+            llm_client=self.ollama_client,
+            model_name=self.model_name,
+            execute_tool=self._execute_tool,
+            matches_service=self._matches_service,
+            accumulate_usage=self._accumulate_usage,
+            messages=messages,
+            max_turns=max_turns,
+            agent_steps=agent_steps,
+            service=service,
+            initial_matched_runbook=initial_matched_runbook,
+            initial_service_match=initial_service_match,
+            usage_accumulator=usage_accumulator,
+        )
 
     def _request_structured_report(
         self,
@@ -247,113 +161,20 @@ class AgentOrchestrator:
         env_context: dict[str, Any] | None = None,
         probe_facts: ProbeResult | dict[str, Any] | None = None,
     ) -> tuple[IncidentReport | None, float, list[dict[str, Any]], str]:
-        """Attempt System-1 SRE-Jev FAST_PATH routing before acquiring GPU semaphore."""
-        has_exemplars = (
-            settings.jev_exemplar_enabled
-            and self.arbiter.exemplar_memory is not None
-            and len(self.arbiter.exemplar_memory) > 0
+        """Delegate System-1 SRE-Jev FAST_PATH routing to src.agent.fast_path."""
+        return run_fast_path(
+            self.arbiter,
+            sanitized_log,
+            service,
+            started_at,
+            search_fn=search_knowledge_base,
+            health_fn=check_service_health,
+            reranker=runbook_reranker,
+            settings_obj=settings,
+            telemetry_grounded=telemetry_grounded,
+            env_context=env_context,
+            probe_facts=probe_facts,
         )
-        active_model = self.arbiter.active_model
-        if not settings.jev_enabled or (active_model is None and not has_exemplars):
-            return None, 0.0, [], "SLOW_PATH"
-        try:
-            retrieval_query = strip_transport_wrappers(extract_high_signal_query(sanitized_log))
-            is_v4_model = active_model is not None and active_model.feature_dim >= V4_NO_EXEMPLAR_FEATURE_COUNT
-            search_res = search_knowledge_base(
-                query=retrieval_query,
-                n_results=5 if is_v4_model else 2,
-                preferred_service=service,
-            )
-            matches = list(search_res.get("matches") or [])
-            if not matches:
-                return None, 0.0, [], "SLOW_PATH"
-            # Strictly decouple 1-shot ExemplarMemory kNN from the parametric MLP:
-            # always feed cold (0, 0, 0) exemplar features into the MLP to prevent
-            # train/serve skew (e.g. ex_pos=0.50, ex_neg=0.0 -> p=0.942 on OOD posts).
-            need_pair_emb = active_model is not None and bool(active_model.pair_mode)
-            need_embedding = has_exemplars or need_pair_emb or (
-                active_model is not None
-                and active_model.feature_dim not in {
-                    SCALAR_FEATURE_COUNT,
-                    V3_SCALAR_FEATURE_COUNT,
-                    V4_NO_EXEMPLAR_FEATURE_COUNT,
-                    V4_SCALAR_FEATURE_COUNT,
-                    V4_RERANK_FEATURE_COUNT,
-                }
-            )
-            store = None
-            if need_embedding:
-                from src.agent.tools import get_vector_store
-
-                store = get_vector_store()
-                embedding = store.generate_embeddings([retrieval_query], is_query=True)[0]
-            else:
-                embedding = np.zeros(0, dtype=np.float32)
-            top_source = str(matches[0].get("source_file") or "")
-            doc_embedding: np.ndarray | None = None
-            if need_pair_emb and store is not None and top_source and len(embedding) > 0:
-                try:
-                    doc_embedding = store.get_best_embedding_for_source(top_source, embedding)
-                except (RuntimeError, ValueError, OSError, KeyError, AttributeError) as doc_exc:
-                    logger.debug("Skipping live top-1 doc embedding lookup: %s", doc_exc)
-            rerank_score = 0.0
-            if active_model is not None and active_model.requires_reranker:
-                top_doc = (
-                    f"{matches[0].get('title') or ''} "
-                    f"{matches[0].get('matched_content') or matches[0].get('runbook_content') or ''}"
-                ).strip()[:400]
-                if top_doc:
-                    try:
-                        scores = runbook_reranker._get_scores(retrieval_query, [top_doc])
-                        if scores:
-                            rerank_score = float(scores[0])
-                    except (ImportError, OSError, RuntimeError, ValueError) as rr_exc:
-                        logger.debug("Skipping live rerank_score feature: %s", rr_exc)
-            signals = extract_retrieval_signals(
-                retrieval_query,
-                matches,
-                detected_service=service,
-                telemetry_grounded=telemetry_grounded,
-                exemplar_pos_sim=0.0,
-                exemplar_neg_sim=0.0,
-                rerank_score=rerank_score,
-            )
-            route_kwargs: dict[str, Any] = {
-                "top_source": top_source,
-                "detected_service": service,
-            }
-            if doc_embedding is not None:
-                route_kwargs["doc_embedding"] = doc_embedding
-            decision = self.arbiter.route(
-                embedding,
-                signals,
-                **route_kwargs,
-            )
-            if decision.route != "FAST_PATH":
-                return None, decision.confidence, matches, decision.route
-            target_service = service or str(matches[0].get("source_file", "unknown")).split("_")[0]
-            health_badge = None
-            if not telemetry_grounded:
-                try:
-                    health_badge = format_socket_badge(check_service_health(target_service))
-                except (RuntimeError, ValueError, OSError):
-                    health_badge = None
-            elapsed = time.perf_counter() - started_at
-            report = self.arbiter.build_fast_path_report(
-                service_name=target_service,
-                error_signature=sanitized_log.splitlines()[0],
-                top_match=matches[0],
-                confidence=decision.confidence,
-                processing_time_sec=elapsed,
-                service_health=health_badge,
-                raw_log=sanitized_log[:2000],
-                env_context=env_context,
-                probe_facts=probe_facts,
-            )
-            return report, decision.confidence, matches, "FAST_PATH"
-        except (RuntimeError, ValueError, KeyError, OSError) as exc:
-            logger.debug("SRE-Jev fast path skipped: %s", exc)
-            return None, 0.0, [], "SLOW_PATH"
 
     def _attach_slow_path_context(
         self,

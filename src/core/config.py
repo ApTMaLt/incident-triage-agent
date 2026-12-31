@@ -16,7 +16,7 @@ class Settings(BaseSettings):
 
     # Application Metadata
     app_name: str = "AIOps Incident Triage Agent"
-    app_version: str = "4.2.0"
+    app_version: str = "4.3.0"
     debug: bool = False
     log_level: str = "INFO"
 
@@ -84,12 +84,17 @@ class Settings(BaseSettings):
     prometheus_token: str = Field(default="", repr=False)
     loki_url: str = ""
     loki_token: str = Field(default="", repr=False)
+    jaeger_url: str = ""
+    jaeger_token: str = Field(default="", repr=False)
     k8s_api_url: str = ""
     k8s_bearer_token: str = Field(default="", repr=False)
     k8s_ca_cert: str = ""
     connector_timeout_seconds: float = 5.0
     # Opt-in live Loki log-anomaly fusion (honors Wave 5 opt-in verdict).
     multimodal_live_logs_enabled: bool = False
+    # Opt-in HA backend (PostgreSQL + pgvector). Leave empty for default single-replica SQLite + ChromaDB.
+    postgres_dsn: str = Field(default="", repr=False)
+    pgvector_table: str = "runbook_embeddings"
 
     # Security, Webhooks, Persistence & Upload Limits (secrets masked in logs)
     api_key: str = Field(default="", repr=False)

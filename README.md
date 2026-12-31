@@ -1,4 +1,4 @@
-# Hybrid Cost-Cascade SRE Triage (`v4.2.0`)
+# Hybrid Cost-Cascade SRE Triage (`v4.3.0`)
 
 Локальный (on-premise) **telemetry-first** ИИ-агент для триажа инцидентов и безопасного подбора команд восстановления. Главная идея — **не гонять дорогую LLM на каждом алерте**: детерминированные проверки и калиброванный локальный роутер **`SRE-Jev`** закрывают известные классы сбоев за **`<0.1 s` и `$0.00`**, а удалённая **Teacher LLM** вызывается только на новых/спорных инцидентах под контролем человека (**HITL**).
 
@@ -104,7 +104,8 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `JEV_MODEL_PATH` | JSON-артефакт роутера (`router_model.json` или `router_model_v9_lora.json`) | `./data/jev_models/router_model.json` |
 | `JEV_EXEMPLAR_PATH` / `JEV_EXEMPLAR_SIM_THRESHOLD` | `ExemplarMemory` (SQLite WAL `.db`) и порог 1-shot | `exemplar_memory.db` / `0.80` |
 | `API_KEY` / `ALLOW_UNAUTHENTICATED` | Защита API через `X-API-Key` (**ставьте `false` в проде!**) | *(пусто)* / `true` |
-| `PROMETHEUS_URL` / `LOKI_URL` / `K8S_API_URL` | Опциональные read-only коннекторы (`not_configured` если пусто) | *(пусто)* |
+| `PROMETHEUS_URL` / `LOKI_URL` / `JAEGER_URL` / `K8S_API_URL` | Опциональные read-only коннекторы (`not_configured` если пусто) | *(пусто)* |
+| `POSTGRES_DSN` / `PGVECTOR_TABLE` | Opt-in HA-бэкенд (см. [docker-compose.ha.yml](docker-compose.ha.yml); пусто → SQLite + ChromaDB) | *(пусто)* |
 | `MULTIMODAL_LIVE_LOGS_ENABLED` | Opt-in сбор лог-аномалий Loki (`poisson_wald`) | `false` |
 
 Полный список — в [.env.example](.env.example).
@@ -122,10 +123,9 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 
 ## Честные ограничения
 
-1. **Single-replica on-prem архитектура:** SQLite, ChromaDB, семафор GPU и воркер `alert_queue` живут внутри одного процесса `api` (`--workers 1`); для горизонтального масштабирования нужен вынос очереди/состояния/векторов в PostgreSQL + `pgvector`.
+1. **Single-replica по умолчанию:** SQLite, ChromaDB, семафор GPU и воркер `alert_queue` живут внутри одного процесса `api` (`--workers 1`). Для HA / нескольких реплик добавлен opt-in слой PostgreSQL + `pgvector` (`src/core/postgres_store.py`, `src/rag/pgvector_store.py`, [docker-compose.ha.yml](docker-compose.ha.yml), требует `psycopg[binary]`).
 2. **Скромный холодный recall:** при жёстком `FPR <= 1%` даже на покрытых ранбуками реальных тикетах 60–78% запросов на холодном старте идут в `SLOW_PATH` к LLM (в бою это закрывают `ExemplarMemory` и дообучение на своих логах).
-3. **Нет живого trace-коннектора (Jaeger/Tempo):** сильный `trace_localizer` (`82.5%` на `RCAEval`) пока работает через бенчмарк-адаптер и ручной payload.
-4. **Безопасность дефолтов:** `ALLOW_UNAUTHENTICATED=true` оставлен для быстрого локального старта — при любом внешнем деплое ставьте `false` и задавайте `API_KEY`.
+3. **Безопасность дефолтов:** `ALLOW_UNAUTHENTICATED=true` оставлен для быстрого локального старта — при любом внешнем деплое ставьте `false` и задавайте `API_KEY`.
 
 ---
 
