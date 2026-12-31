@@ -110,6 +110,9 @@ class Settings(BaseSettings):
     jev_enabled: bool = True
     jev_model_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "router_model.json")
     jev_feedback_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "feedback_dataset.jsonl")
+    # Shadow mode: evaluate and log every SRE-Jev / ExemplarMemory decision, but always route to SLOW_PATH.
+    jev_shadow_mode: bool = False
+    jev_shadow_log_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "shadow_decisions.jsonl")
     jev_timeout_seconds: float = 2.0
     jev_confidence_threshold: float = 0.90
     # 0.0 => derive theoretical single-rank RRF gap 1/(rrf_k+1) - 1/(rrf_k+2) dynamically.

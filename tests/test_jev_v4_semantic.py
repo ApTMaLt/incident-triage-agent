@@ -418,3 +418,63 @@ def test_last_token_pool_left_and_right_padding() -> None:
     right_mask = np.asarray([[1, 1, 0, 0], [1, 1, 1, 0]], dtype=np.int64)
     expected = np.stack([hidden[0, 1], hidden[1, 2]], axis=0)
     np.testing.assert_array_equal(_last_token_pool(hidden, right_mask), expected)
+
+
+def test_fast_path_shadow_mode_logs_and_forces_slow_path(tmp_path) -> None:
+    """When jev_shadow_mode=True, run_fast_path logs sanitized decision but never skips LLM."""
+    import json
+    from types import SimpleNamespace
+
+    from src.agent.fast_path import run_fast_path
+
+    shadow_file = tmp_path / "shadow.jsonl"
+    arb = SREJevArbiter(model_path=tmp_path / "m.json", exemplar_memory=None)
+    arb.swap_model(
+        JevModelArtifact(
+            version="shadow-test-v1",
+            coef=[0.0] * V4_SCALAR_FEATURE_COUNT,
+            intercept=5.0,
+            feature_dim=V4_SCALAR_FEATURE_COUNT,
+            tau_hi=0.50,
+            tau_lo=0.10,
+            min_dense_margin=0.03,
+        )
+    )
+    fake_settings = SimpleNamespace(
+        jev_enabled=True,
+        jev_exemplar_enabled=False,
+        jev_shadow_mode=True,
+        jev_shadow_log_path=str(shadow_file),
+    )
+    report, conf, matches, route = run_fast_path(
+        arb,
+        "FATAL: nginx upstream timeout Authorization: Bearer secret_tok_1234567890",
+        "nginx",
+        0.0,
+        search_fn=lambda **kw: {
+            "matches": [
+                {
+                    "source_file": "nginx_504_gateway_timeout.md",
+                    "title": "Nginx 504",
+                    "matched_content": "upstream timed out",
+                    "rrf_score": 0.03,
+                    "relevance_distance": 0.15,
+                    "bm25_rank": 1,
+                }
+            ]
+        },
+        health_fn=lambda svc: {"status": "unknown"},
+        reranker=SimpleNamespace(_get_scores=lambda q, docs: [0.0]),
+        settings_obj=fake_settings,
+    )
+    assert report is None
+    assert route == "SLOW_PATH"
+    assert conf >= 0.50
+    assert len(matches) == 1
+    lines = shadow_file.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    rec = json.loads(lines[0])
+    assert rec["would_route"] == "FAST_PATH"
+    assert rec["model_version"] == "shadow-test-v1"
+    assert rec["top_source"] == "nginx_504_gateway_timeout.md"
+    assert "secret_tok_1234567890" not in rec["query_excerpt"]

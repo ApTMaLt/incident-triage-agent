@@ -102,6 +102,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `EMBEDDING_MODEL` | Модель FastEmbed ONNX на CPU (или имя LoRA-профиля) | `Qwen/Qwen3-Embedding-0.6B-Q` |
 | `EMBEDDING_ONNX_PATH` / `EMBEDDING_WHOLE_RUNBOOK` | Opt-in локальный `model_fp16.onnx` + 1 документ на ранбук | *(пусто)* / `false` |
 | `JEV_MODEL_PATH` | JSON-артефакт роутера (`router_model.json` или `router_model_v9_lora.json`) | `./data/jev_models/router_model.json` |
+| `JEV_SHADOW_MODE` | Тихий сбор решений в `shadow_decisions.jsonl` (всегда `SLOW_PATH`, `0%` риска) | `false` |
 | `JEV_EXEMPLAR_PATH` / `JEV_EXEMPLAR_SIM_THRESHOLD` | `ExemplarMemory` (SQLite WAL `.db`) и порог 1-shot | `exemplar_memory.db` / `0.80` |
 | `API_KEY` / `ALLOW_UNAUTHENTICATED` | Защита API через `X-API-Key` (**ставьте `false` в проде!**) | *(пусто)* / `true` |
 | `PROMETHEUS_URL` / `LOKI_URL` / `JAEGER_URL` / `K8S_API_URL` | Опциональные read-only коннекторы (`not_configured` если пусто) | *(пусто)* |

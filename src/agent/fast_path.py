@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import threading
 import time
 from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from src.agent.context_builder import format_socket_badge
 from src.agent.tools.log_parser import extract_high_signal_query, strip_transport_wrappers
+from src.core.sanitizer import sanitize_log
 from src.jev.arbiter import SREJevArbiter
 from src.jev.features import (
     SCALAR_FEATURE_COUNT,
@@ -33,6 +39,43 @@ _SCALAR_DIMS = frozenset(
         V4_RERANK_FEATURE_COUNT,
     }
 )
+_SHADOW_LOG_LOCK = threading.Lock()
+
+
+def _record_shadow_decision(
+    settings_obj: Any,
+    *,
+    sanitized_log: str,
+    service: str | None,
+    top_source: str,
+    decision: Any,
+    model_version: str | None,
+) -> None:
+    """Append a secret-sanitized SRE-Jev shadow decision record (best-effort, never breaks triage)."""
+    try:
+        log_path = Path(str(getattr(settings_obj, "jev_shadow_log_path", "")).strip())
+        if not str(log_path):
+            return
+        safe_excerpt = sanitize_log(sanitized_log)[:400]
+        record = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "service": service or "",
+            "top_source": top_source,
+            "would_route": str(decision.route),
+            "confidence": float(decision.confidence),
+            "agreement_passed": bool(decision.agreement_passed),
+            "reason": str(decision.reason),
+            "model_version": model_version or "",
+            "exemplar_hit": str(decision.reason) in {"exemplar_memory_match", "negative_exemplar_blocked"},
+            "query_sha256": hashlib.sha256(safe_excerpt.encode("utf-8", errors="ignore")).hexdigest()[:16],
+            "query_excerpt": safe_excerpt,
+        }
+        with _SHADOW_LOG_LOCK:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except (OSError, ValueError, TypeError) as exc:
+        logger.debug("Shadow decision logging skipped: %s", exc)
 
 
 def run_fast_path(
@@ -119,6 +162,16 @@ def run_fast_path(
         if doc_embedding is not None:
             route_kwargs["doc_embedding"] = doc_embedding
         decision = arbiter.route(embedding, signals, **route_kwargs)
+        if bool(getattr(settings_obj, "jev_shadow_mode", False)):
+            _record_shadow_decision(
+                settings_obj,
+                sanitized_log=sanitized_log,
+                service=service,
+                top_source=top_source,
+                decision=decision,
+                model_version=active_model.version if active_model is not None else None,
+            )
+            return None, decision.confidence, matches, "SLOW_PATH"
         if decision.route != "FAST_PATH":
             return None, decision.confidence, matches, decision.route
         target_service = service or str(matches[0].get("source_file", "unknown")).split("_")[0]
