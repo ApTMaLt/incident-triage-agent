@@ -1,5 +1,7 @@
 # Backlog: SRE-Jev & SLOW_PATH Improvements
 
+> **Актуальный статус `SRE-Jev` (v4.0.0):** ниже — исторический бэклог Stage 5–6; актуальная архитектура и результаты `v3 → v4.2 → v5.1 → v7.1_prod (default) → v9 + LoRA (opt-in v4.0.0)` зафиксированы в [docs/SRE_JEV_EXPERIMENT.md](SRE_JEV_EXPERIMENT.md).
+
 ## 1. [DONE — Stage 5 & Stage 6] `service-dropout`, `service_mismatch` split & 3-zone `SAFE_ABSTAIN`
 
 **Статус:** Закрыто (`v2.1-scaled-8-dropout` в `data/jev_models/router_model.json`, архитектура `v3` в `src/jev/{features,arbiter,trainer}.py` и `docs/SRE_JEV_EXPERIMENT.md`).

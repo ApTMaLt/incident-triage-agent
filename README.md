@@ -7,15 +7,22 @@
 ![AIOps Incident Triage Agent Demo](docs/aiops_triage_demo.gif)
 
 ### Коротко (за 30 секунд)
-- **Зачем (2 цели проекта):**
-  1. **Отдавать ИИ только нужное:** локализация (`metrics + traces + opt-in logs`), `config_drift`, проверка команд и typed-slot/rollback шаблоны работают **детерминированно до LLM** (`RCAEval`: `77.0%` T1 на метриках, `82.5%` T1 с трейсами; `single_turn` даёт то же качество, что `ReAct`, за **`0.5×` токенов**).
-  2. **Двухступенчатый локальный классификатор вместо повторных вызовов платной LLM:** глобальный **`SRE-Jev LR`** отлично держит `SAFE_ABSTAIN` (`0` ложных), но страдает от dilution на 1–2 новых кейсах (`0/8` `FAST_PATH` на `unseen_v3` при `tau_hi=0.99`). Поэтому перед ним стоит калиброванный непараметрический **`ExemplarMemory` (kNN по эмбеддингам, SQLite WAL)** с негативными эталонами (`986` кейсов, `0` FP), закрывающий повторы с 1-го примера за `<1 ms` и `$0.00`.
-- **Структура репозитория:** `src/` (чистый runtime-код), `data/` (каталог `100` ранбуков и веса моделей), `benchmarks/results/` (`84` замороженных json/jsonl артефакта и [оглавление](benchmarks/README.md)).
-- **Статус:** **`310` pytest-тестов**, **`42/42` строгих OpenSpec-спек**, `ruff` чистый, **`Qwen/Qwen3-Embedding-0.6B-Q` (`1024d`, FastEmbed ONNX без Ollama)**, дефолт в git **`SRE-Jev v7.1_prod` (`107.2 KB`)** + опциональный **`LoRA + v9` (`Real240 PR-AUC: 0.682 → 0.885`, `R6: 23/70, 1 FP`, `ONNX FP16 parity 0.999994`)**.
-- **С чего начать чтение:** [PROJECT_SUMMARY.md](docs/PROJECT_SUMMARY.md) (1-страничная сводка) · [ARCHITECTURE.md](docs/ARCHITECTURE.md) (схема модулей) · [RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) (`RE1–RE3`) · [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) (Docker chaos + L4) · [BACKLOG.md](docs/BACKLOG.md).
+- **Главная идея — `SRE-Jev` (локальный System-1 роутер вместо лишних вызовов платной LLM):**
+  - Детерминированные правила (`strict_rule`) ошибаются в **71% срабатываний** на новых реальных инцидентах (`6 TP / 15 FP` на `Real240`, 2019–2026) и молчат на перефразах (`0/44` на `E2E69`). Платная LLM решает лучше, но тратит деньги и секунды на каждом алерте.
+  - **`SRE-Jev`** решает обе проблемы: работает как калиброванный **локальный «фейсконтроль»** между детерминированным ядром и дорогой LLM (`Teacher`). Он принимает **3-зонное решение**:
+    1. **`FAST_PATH` (`$0.00`, `<0.1 s`):** кандидат проверен (`p >= tau_hi`), ретривер согласен (`BM25` / `RRF-margin` / `dense-margin`), нет конфликта сервисов → отдаём проверенный ранбук **без вызова LLM**.
+    2. **`SAFE_ABSTAIN`:** конфликт сервисов (`service_mismatch == 1`) или `p <= tau_lo` → кандидат **жёстко блокируется** (не идёт ни в `FAST_PATH`, ни как ложная подсказка в LLM).
+    3. **`SLOW_PATH`:** новые / пограничные инциденты уходят в LLM (локальную или удалённую Teacher), а подтверждённые человеком (HITL) решения возвращаются в память и дообучение.
+- **Как `SRE-Jev` устроен внутри (после postmortem `v2.3.0`):**
+  1. **Слой 1 — `ExemplarMemory` (непараметрический 1-shot kNN, SQLite WAL, `<1 ms`):** запоминает подтверждённый инцидент с 1-го раза и ловит его повторы / переводы (строго с проверкой `embedding_model`, `best_pos_source == top_source` и блокировкой негативами).
+  2. **Слой 2 — параметрический `SRE-Jev` (строго «холодный» вход `(0,0,0)` для `exemplar_*`, ноль `train/serve skew`):** линейная модель поверх **полного семантического взаимодействия пары (запрос × ранбук)** — `[q, q * d, |q - d|, x12]` (`3,084` признака, алгебраически свёрнутый JSON **`107–114 KB`**, `0 ms` `MiniLM`) с Platt- и конформной калибровкой `tau_hi/tau_lo` на хронологическом `cal`.
+  3. **Усиление (opt-in `v4.0.0`) — контрастивный `LoRA` (`18 MB`) на `Qwen3-Embedding-0.6B` + цельные ранбуки (`1,600` символов):** `Real240 PR-AUC: 0.682 → 0.885` (**топ-10 из 240 = `10/10, 0 FP`**), **`R6: 15/70 → 23/70` при `1 FP` (`95.8%` Precision)**, `V109 RU: 21/21` (`0 ms` реранкер).
+- **Структура репозитория:** `src/` (чистый runtime-код), `data/` (каталог `100` ранбуков и веса моделей), `benchmarks/results/` (замороженные json/jsonl артефакты и [оглавление](benchmarks/README.md)).
+- **Статус:** **`310` pytest-тестов (`42` файла)**, `ruff` чистый, **`Qwen/Qwen3-Embedding-0.6B-Q` (`1024d`, FastEmbed ONNX без Ollama)**, дефолт в git **`SRE-Jev v7.1_prod` (`107.2 KB`)** + opt-in **`v9 + LoRA` (`113.6 KB`, двойной замок `embedding_model` + `requires_onnx`, `ONNX FP16 parity 0.999994`)**.
+- **С чего начать чтение:** [PROJECT_SUMMARY.md](docs/PROJECT_SUMMARY.md) (1-страничная сводка) · [ARCHITECTURE.md](docs/ARCHITECTURE.md) (схема модулей и `SRE-Jev`) · [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) (вся история `v1 → v9`) · [RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) (`RE1–RE3`) · [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) (Docker chaos + L4) · [BACKLOG.md](docs/BACKLOG.md).
 
-### Почему нужны оба слоя: реальный замер `signature_matcher` vs `ExemplarMemory` (EN ↔ RU)
-Эталон (1-й раз, ушёл в Teacher LLM → подтверждён → сохранён 1-shot): `FATAL: canceling statement due to lock timeout on relation orders` (`paraphrase-multilingual-MiniLM-L12-v2`, `sim_threshold=0.80`):
+### Почему нужны оба слоя: исторический замер `signature_matcher` vs `ExemplarMemory` (EN ↔ RU)
+*(Исторический пример на раннем энкодере `paraphrase-multilingual-MiniLM-L12-v2`, `sim_threshold=0.80`; текущий стек работает на `Qwen/Qwen3-Embedding-0.6B-Q` + opt-in `LoRA`.)* Эталон (1-й раз, ушёл в Teacher LLM → подтверждён → сохранён 1-shot): `FATAL: canceling statement due to lock timeout on relation orders`:
 
 | Входящий повтор | `cos` | `signature_matcher` (regex) | **`ExemplarMemory` (kNN)** | Задержка |
 |---|---:|---|---|---:|
@@ -58,7 +65,7 @@
 ## Стек технологий
 
 - **LLM Инференс:** локальный Ollama (`qwen2.5-coder:7b` или кастомный профиль `qwen2.5-devops:7b` из `Modelfile`) **или** любой OpenAI-совместимый endpoint (`LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY`) как опциональный удалённый Teacher LLM; режимы `AGENT_MODE=single_turn|react`
-- **Эмбеддинги (CPU):** FastEmbed (`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` через ONNX Runtime с постоянным кэшем в `./data/fastembed_cache`)
+- **Эмбеддинги (CPU):** FastEmbed (`Qwen/Qwen3-Embedding-0.6B-Q`, `1024d`, ONNX Runtime с постоянным кэшем в `./data/fastembed_cache`) **или** opt-in локальный `ONNX FP16` (`LoRA`, `EMBEDDING_ONNX_PATH`, `onnxruntime` + `tokenizers`, без `torch`/`transformers`)
 - **Векторная БД:** ChromaDB (`PersistentClient` в `./data/chroma_db`, единый переиспользуемый клиент)
 - **Бэкенд:** FastAPI + Uvicorn (REST API, Swagger `/docs`, `X-Request-ID`, опциональный `X-API-Key`)
 - **Интерфейс оператора:** Telegram-бот на `aiogram 3.x` (неблокирующее выполнение I/O через executor, allowlist чатов, лимит размера файлов)
@@ -107,7 +114,7 @@ LLM_MODEL=qwen2.5-coder-7b-instruct-q4_k_m
 ```bash
 python scripts/index_runbooks.py --clean
 ```
-*После перехода с `BAAI/bge-small-en-v1.5` на мультиязычную `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` старые векторы несовместимы — флаг `--clean` полностью пересоздаёт коллекцию `incident_runbooks` для всех **100** проверенных регламентов.*
+*После смены модели эмбеддингов (например, с `MiniLM-L12-v2` на `Qwen/Qwen3-Embedding-0.6B-Q` или на opt-in `LoRA` с `--whole`) старые векторы несовместимы — флаг `--clean` полностью пересоздаёт коллекцию `incident_runbooks` для всех **100** проверенных регламентов.*
 
 ### 4. Запуск интерфейсов
 ```bash
@@ -149,6 +156,8 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `OLLAMA_TIMEOUT_SECONDS` | Таймаут запроса к LLM (сек.) | `120` |
 | `MAX_CONCURRENT_INFERENCES` | Лимит параллельных запросов к GPU | `1` |
 | `EMBEDDING_MODEL` | Модель эмбеддингов FastEmbed (единая ONNX-модель локально и в CI, без Ollama) | `Qwen/Qwen3-Embedding-0.6B-Q` |
+| `EMBEDDING_ONNX_PATH` | Opt-in путь к локальному `model_fp16.onnx` (LoRA) с соседним `tokenizer.json` | *(пусто)* |
+| `EMBEDDING_WHOLE_RUNBOOK` | Opt-in индексация 1 цельного документа на ранбук (`<= 1600` символов, профиль LoRA `v9`) | `false` |
 | `FASTEMBED_CACHE_DIR` | Постоянный каталог кэша модели | `./data/fastembed_cache` |
 | `COSINE_THRESHOLD` | Опциональный жёсткий порог отсечки дистанции (по умолчанию выключен — ранжирование через RRF + `SRE-Jev`) | *(пусто / `None`)* |
 | `RRF_K` | Параметр слияния рангов Reciprocal Rank Fusion | `60` |
@@ -166,9 +175,11 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `ALERT_DEDUP_TTL_SECONDS` | TTL-окно дедупликации повторяющихся алертов Alertmanager (сек.) | `300` |
 | `STATE_DB_PATH` | Путь к SQLite БД для дедупликации, истории инцидентов и аудита HITL | `./data/state.db` |
 | `EVENT_LOGS_PATH` | Путь к CSV-журналу событий для Process Mining (DFG) | `./data/event_logs/historical_traces.csv` |
-| `JEV_ENABLED` | Включить CPU-роутер `SRE-Jev` (`FAST_PATH` / `SLOW_PATH`) | `true` |
+| `JEV_ENABLED` | Включить CPU-роутер `SRE-Jev` (`FAST_PATH` / `SLOW_PATH` / `SAFE_ABSTAIN`) | `true` |
+| `JEV_MODEL_PATH` | Путь к JSON-артефакту роутера (`router_model.json` = `v7.1_prod`, `router_model_v9_lora.json` = opt-in `v9`) | `./data/jev_models/router_model.json` |
 | `JEV_EXEMPLAR_PATH` | Путь к общей памяти эталонов `ExemplarMemory` (`.db` включает SQLite WAL, `.json` — legacy JSON) | *(см. `.env.example`)* |
-| `JEV_CONFIDENCE_THRESHOLD` | Порог калиброванной вероятности для `FAST_PATH` | `0.90` |
+| `JEV_EXEMPLAR_SIM_THRESHOLD` | Порог косинусного сходства 1-shot `ExemplarMemory` (`0.80` для base, **`0.90`** для LoRA `v9`) | `0.80` |
+| `JEV_CONFIDENCE_THRESHOLD` | Fallback-порог вероятности для `FAST_PATH` (перекрывается `tau_hi` внутри JSON-артефакта) | `0.90` |
 | `TELEGRAM_BOT_TOKEN` | Токен Telegram-бота (маскируется в логах) | *(пусто)* |
 | `ALLOWED_TELEGRAM_CHAT_IDS` | Опциональный allowlist chat ID через запятую | *(пусто)* |
 | `MAX_UPLOAD_BYTES` | Максимальный размер файла в боте (байт) | `1048576` (1 МБ) |
@@ -204,8 +215,13 @@ docker compose --profile monitoring up --build -d
 ### Human-in-the-loop (HITL) и 3-уровневый Safety Net
 `CommandRiskGuardrail` классифицирует каждую команду на 3 уровня (`SAFE_READONLY` / `NEEDS_APPROVAL` / `DESTRUCTIVE_BLOCKED`; неизвестные команды по fail-safe попадают в `NEEDS_APPROVAL`). Для `NEEDS_APPROVAL` и `DESTRUCTIVE_BLOCKED` Telegram-бот показывает инлайн-кнопки **«✅ Подтвердить» / «❌ Отклонить»** и кнопку **`👍 Помогло`**. Решение оператора записывается в аудит-лог (`approval_audit` / `POST /api/v1/approvals`) — команды **никогда не выполняются автоматически**.
 
-### Каскадный роутер `SRE-Jev` (calibrated logistic router), Process Mining и самообучение
-- **`SRE-Jev` (`src/jev/`):** компактный **calibrated logistic router** (`StandardScaler` + `LogisticRegression` + out-of-fold Platt scaling, безопасные JSON-веса в `data/jev_models/router_model.json`, 0 MB VRAM). Активный артефакт **`v3-scaled-11-conformal`** обучен на `3,107` строках (включая `186` структурных sibling-негативов) и на held-out `data/jev_adversarial_eval.json` (`152` кейса) даёт `acc=0.947`, `bal_acc=0.947`, `pr_auc=0.984`, `brier=0.0364`, `ece=0.0202`, `neg_fpr=0.000`, `hard_neg_fpr=0.000`, `raw_mismatch_fast=0` (Clopper-Pearson 95% upper `0.0354`). На живом Docker chaos factory (`stage1_dev` + frozen `unseen_v2`, `n=22`): `SAFE_ABSTAIN 16/22`, `FAST_PATH 0/22` (conformal `tau_hi=0.99`), `0` false fast-paths; на `unseen_v3`: `FAST_PATH 0/8`, `SAFE_ABSTAIN 4/8`. Подробности и ограничения: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
+### Каскадный роутер `SRE-Jev`, Process Mining и самообучение
+- **`SRE-Jev` (`src/jev/`):** главный компонент проекта — калиброванный 3-зонный CPU-роутер (`FAST_PATH` / `SLOW_PATH` / `SAFE_ABSTAIN`, 0 MB VRAM, безопасные JSON-веса без `pickle`):
+  - **Жёсткий предохранитель:** при `service_mismatch == 1` кандидат сразу блокируется в `SAFE_ABSTAIN` (не попадает ни в `FAST_PATH`, ни как якорная подсказка в LLM).
+  - **Слой 1 — `ExemplarMemory` (1-shot kNN, SQLite WAL):** ловит подтверждённые повторы и переводы с 1-го примера за `<1 ms` (требует совпадения `embedding_model`, `best_pos_source == top_source` и победы над негативными эталонами).
+  - **Слой 2 — параметрический `SRE-Jev` (строго холодный `(0,0,0)` вход без `exemplar_*`):** свёрнутый линейный JSON поверх **`[q, q * d, |q - d|, x12]` (`3,084` веса, `0 ms MiniLM`)** с Platt- и конформной калибровкой `tau_hi/tau_lo`.
+  - **Дефолт в git:** `data/jev_models/router_model.json` = **`v7.1_meta_s12_fq_no_rr@0.000`** (`107.2 KB`, `tau=0.93`, `R6: 15/70, 1 FP`, `Real240: 4/18, 0 FP`, `SO_625: 3/625 = 0.48%`).
+  - **Opt-in `v4.0.0` (`LoRA` + цельные ранбуки):** `data/jev_models/router_model_v9_lora.json` (`113.6 KB`, `tau=0.74`, **`Real240 PR-AUC = 0.885`**, топ-10 = `10/10, 0 FP`, **`R6: 23/70, 1 FP`**, `SO_625: 4/625 = 0.64%`), защищён **двойным замком** (`embedding_model = "Qwen/Qwen3-Embedding-0.6B-LoRA-v1"` + `requires_onnx = true`). Подробная история `v1 → v9`: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
 - **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий, кэш по `st_mtime_ns`) на `networkx.DiGraph` (инструмент агента и MCP: `discover_process_trace`).
 - **Draft-first Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/runbooks/drafts`, `POST /api/v1/runbooks/drafts/{name}/promote`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и сохраняет черновики в `data/runbooks_drafts/` (`verified: false`) — в боевую ChromaDB они попадают только после явного `promote`. Переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback --save` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap**). Живой замкнутый цикл «cold Teacher → human approve → promote + feedback → SRE-Jev replay» на `unseen_v3`: [docs/LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md).
 
@@ -255,7 +271,7 @@ ruff check .
 pytest -v
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**300** проверок в **40** файлах), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
+GitHub Actions (`.github/workflows/ci.yml`) автоматически запускает `ruff check .`, индексацию ранбуков (`index_runbooks.py --clean`), `pytest -v` (**310** проверок в **42** файлах), `promtool check rules /monitoring/alerts.yml` и `docker-smoke` (`/live` и `/metrics`).
 
 ---
 

@@ -1,6 +1,6 @@
 # Architecture Overview
 
-**Hybrid Cost-Cascade SRE Triage** — локальный (on-premise) **telemetry-first** сервис анализа инцидентов: детерминированное телеметрическое ядро (метрики + опциональные трейсы и логи + config drift) закрывает известные классы сбоев за `<0.1 s` и `$0.00`, `ExemplarMemory` (SQLite WAL) и `SRE-Jev` (CPU LR + conformal gate) отсекают повторы, а опциональная удалённая **Teacher LLM** (`deepseek-v4.1-flash` или локальный Ollama/vLLM/llama.cpp) вызывается только на новых/непокрытых случаях с обязательным HITL-контролем.
+**Hybrid Cost-Cascade SRE Triage** — локальный (on-premise) **telemetry-first** сервис анализа инцидентов, в центре которого стоит каскадный роутер **`SRE-Jev`**: детерминированное телеметрическое ядро (метрики + опциональные трейсы и логи + config drift) даёт факты, **`ExemplarMemory` (1-shot kNN, SQLite WAL)** закрывает подтверждённые повторы, а параметрический **`SRE-Jev` (`3,084d` pair-interaction `[q, q*d, |q-d|, x12]`, Platt + conformal gate, cold `(0,0,0)` вход)** выступает калиброванным «фейсконтролем» перед опциональной удалённой **Teacher LLM** (`deepseek-v4.1-flash` или локальный Ollama/vLLM/llama.cpp) с обязательным HITL-контролем.
 
 Краткая сводка с цифрами всех волн: [docs/PROJECT_SUMMARY.md](PROJECT_SUMMARY.md).
 
@@ -19,7 +19,7 @@ flowchart TD
         Dedup --> LiveTel["collect_live_multimodal_telemetry()<br/>Prometheus query/query_range + opt-in Loki query_window"]
         LiveTel --> Loc["localize_from_telemetry()<br/>RED + cascade + sum(log1p(z)) + trace self-time + opt-in log poisson_wald"]
         Loc --> Ret["RunbookRetriever (Dense + BM25 + RRF k=60 + Remediation)"]
-        Ret --> Sig{"signature_matcher / ExemplarMemory (SQLite WAL) / SRE-Jev (v3-scaled-11)"}
+        Ret --> Sig{"service_mismatch? -> ExemplarMemory (1-shot kNN) -> SRE-Jev (cold 3084d pair-LR, v7.1 / opt-in v9+LoRA)"}
         Sig -- "FAST_PATH ($0.00, <0.1s)" --> Rep
         Sig -- "SAFE_ABSTAIN / SLOW_PATH" --> Orch["AgentOrchestrator (single_turn | react + GPU Semaphore)"]
         Orch <--> LLM["OpenAICompatibleLLMClient (usage + reasoning_tokens + cost)<br/>Ollama / llama.cpp / vLLM / remote Teacher"]
@@ -41,8 +41,8 @@ flowchart TD
 | `src/connectors/` | `BaseHttpConnector` + read-only `httpx` clients: `PrometheusClient` (`query`, bounded `query_range`), `LokiClient` (`query_range` <=50 lines for prompts, bounded `query_window` <=2000 lines with `sanitize_log()` for stats), `K8sReadOnlyClient` (`k8s_inspect_pod`). All return `not_configured` when unset. |
 | `src/core/` | `Settings` (`.env`, `DEMO_MODE=false`, `ALLOW_UNAUTHENTICATED`, `MULTIMODAL_LIVE_LOGS_ENABLED=false`, `JEV_EXEMPLAR_PATH`, `LLM_*_COST_PER_1M_USD`), `OpenAICompatibleLLMClient` (pooled `httpx.Client`, `usage` + `reasoning_tokens`/`text_tokens`, strict `tool_call_id`), `MetricsRegistry` (`/metrics`), `SQLiteStateStore` (WAL, `alert_queue`, history, approvals), `LogSanitizer`, `ServiceRegistry`. |
 | `src/agent/` | `telemetry_localizer.py` (RED/USE, `cascade_earliest_onset` with baseline ratio, `sum(log1p(z))` `3σ`, `collect_live_multimodal_telemetry`), `trace_localizer.py` (stdlib self-time + cycle-safe `caller_discount=0.5`), `log_localizer.py` (stdlib `normalize_log_template`, `summarize_log_entries`, `poisson_wald` / `unit_floor` / `legacy`, `confidence_gated`), `readonly_probes.py` (PG `pg_settings` / Redis `CONFIG GET *` baseline diff + secret redaction), `execution_templates.py` (typed-slot runbook templates + generic secret-safe `render_config_drift_remediations`), `signature_matcher.py`, `command_extractor.py`, `command_guardrail.py` (3-tier), `orchestrator.py`, `report_builder.py`. |
-| `src/jev/` | `ExemplarMemory` (SQLite WAL `<f4` BLOB or legacy JSON, `version` sync, `embedding_model`/`dim` lock, `migrate_json_to_sqlite`), `SREJevArbiter` (`v3-scaled-11-conformal`, 3-zone `FAST_PATH`/`SLOW_PATH`/`SAFE_ABSTAIN`), `features.py`, `SREJevTrainer` (Atomic Shadow Swap). |
-| `src/rag/` | `RunbookChunker`, `VectorStoreManager` (single persistent ChromaDB client, FastEmbed ONNX CPU cache), `BM25Scorer`, `RunbookRetriever` (RRF + remediation attachment, `bm25_rank == 1 or dense_rank == 1` parity), optional `RunbookReranker`, `RunbookService`. |
+| `src/jev/` | **`SRE-Jev` (ядро проекта):** `ExemplarMemory` (SQLite WAL `<f4` BLOB or legacy JSON, `version` sync, `embedding_model`/`dim` lock), `SREJevArbiter` (`v7.1_prod` default `107.2 KB` / opt-in `v9_lora` `113.6 KB` с двойным замком `embedding_model` + `requires_onnx`, cold `(0,0,0)` decoupled scoring, 3-zone `FAST_PATH`/`SLOW_PATH`/`SAFE_ABSTAIN`), `features.py` (`build_pair_feature_vector` `[q, q*d, |q-d|, x12]`), `SREJevTrainer` (Atomic Shadow Swap). |
+| `src/rag/` | `RunbookChunker`, `VectorStoreManager` (единый ChromaDB client; default FastEmbed `Qwen/Qwen3-Embedding-0.6B-Q` **или** opt-in `_OnnxTextEmbedder` для `model_fp16.onnx` + `_last_token_pool`), `BM25Scorer`, `RunbookRetriever` (RRF + remediation + non-ASCII dense fallback), optional `RunbookReranker`, `RunbookService`. |
 | `src/mining/` | `ProcessMiner` (*experimental/prototype*, `networkx.DiGraph`) and `RunbookSynthesizer` (draft-first writes to `data/runbooks_drafts/` with `verified: false`, `sanitize_log()`, `DESTRUCTIVE_BLOCKED` commenting). |
 | `src/api/` | FastAPI app (`lifespan` SQLite `alert_queue_worker`), `verify_api_key` (fail-closed `503`), `webhook_worker.py` (opt-in live multimodal telemetry collection), `telegram_notifier.py`, `/runbooks/drafts`, `/live`, `/ready`, `/health`, `/metrics`, zero-build `GET /ui`. |
 | `src/bot/` | `aiogram` Telegram bot (`API_BASE_URL` HTTP mode, HTML-safe formatter, 3-tier risk badges, HITL approve/reject & `👍 Помогло`). |
@@ -54,5 +54,5 @@ flowchart TD
 
 - **Single-Owner Topology:** Only the `api` container mounts `api_data:/app/data`; `bot` talks via HTTP (`API_BASE_URL=http://api:8000`).
 - **Deterministic Safety Net:** `LogSanitizer` masks credentials before storage, LLM calls, and log summarization; `CommandRiskGuardrail` enforces `SAFE_READONLY` / `NEEDS_APPROVAL` / `DESTRUCTIVE_BLOCKED` on both runbook templates and generic config-drift rollbacks.
-- **Verification & CI:** `ruff check .` clean, **`300` pytest checks across `40` files**, **`42/42` strict OpenSpec specs**, `promtool check rules`, and Docker smoke test.
+- **Verification & CI:** `ruff check .` clean, **`310` pytest checks across `42` files**, `promtool check rules`, and Docker smoke test.
 - **Detailed Reports:** [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) · [INCIDENT_FACTORY_REPORT.md](INCIDENT_FACTORY_REPORT.md) · [RCAEVAL_BENCHMARK.md](RCAEVAL_BENCHMARK.md) · [COST_CASCADE_REPORT.md](COST_CASCADE_REPORT.md) · [LIVE_DISTILLATION_REPORT.md](LIVE_DISTILLATION_REPORT.md) · [SRE_JEV_EXPERIMENT.md](SRE_JEV_EXPERIMENT.md).
