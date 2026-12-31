@@ -222,3 +222,30 @@ def build_feature_vector(
         vec = vec[:EMBEDDING_DIM]
     scalars = np.asarray(signals.as_list(), dtype=np.float32)
     return np.concatenate([vec, scalars])
+
+
+def build_pair_feature_vector(
+    query_embedding: list[float] | np.ndarray,
+    doc_embedding: list[float] | np.ndarray,
+    signals: RetrievalSignals,
+    pair_mode: str,
+) -> np.ndarray:
+    """Build v7 semantic pair-interaction vector from unit-normalized (q_emb, d_emb) + cold scalars."""
+    q = np.asarray(query_embedding, dtype=np.float32).reshape(-1)
+    d = np.asarray(doc_embedding, dtype=np.float32).reshape(-1)
+    if q.size == 0 or q.size != d.size:
+        raise ValueError(f"Pair embedding dim mismatch: query={q.size}, doc={d.size}")
+    qn = q / max(float(np.linalg.norm(q)), 1e-8)
+    dn = d / max(float(np.linalg.norm(d)), 1e-8)
+    prod = qn * dn
+    diff = np.abs(qn - dn)
+    if pair_mode == "pair_no_rr":
+        tail = np.asarray(signals.as_list_v4_no_exemplar(), dtype=np.float32)
+        return np.concatenate([prod, diff, tail]).astype(np.float32)
+    if pair_mode == "full_q_no_rr":
+        tail = np.asarray(signals.as_list_v4_no_exemplar(), dtype=np.float32)
+        return np.concatenate([qn, prod, diff, tail]).astype(np.float32)
+    if pair_mode == "full_q_rr":
+        tail = np.asarray([*signals.as_list_v4_no_exemplar(), float(signals.rerank_score)], dtype=np.float32)
+        return np.concatenate([qn, prod, diff, tail]).astype(np.float32)
+    raise ValueError(f"Unsupported pair_mode: {pair_mode}")

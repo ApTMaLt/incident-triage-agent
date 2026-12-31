@@ -26,6 +26,7 @@ from src.jev.features import (
     V4_SCALAR_FEATURE_COUNT,
     RetrievalSignals,
     build_feature_vector,
+    build_pair_feature_vector,
 )
 from src.schemas.incident import ExecutionRoute, IncidentReport
 
@@ -59,10 +60,13 @@ class JevModelArtifact:
     mlp_b2: float | None = None
     min_dense_margin: float = 0.03
     uses_reranker: bool = False
+    pair_mode: str | None = None
 
     @property
     def requires_reranker(self) -> bool:
         """Return True when the artifact expects a live cross-encoder rerank_score feature."""
+        if self.pair_mode in {"pair_no_rr", "full_q_no_rr"}:
+            return False
         return bool(
             self.uses_reranker
             or self.feature_dim == V4_RERANK_FEATURE_COUNT
@@ -142,6 +146,8 @@ class JevModelArtifact:
             payload["min_dense_margin"] = self.min_dense_margin
         if self.requires_reranker:
             payload["uses_reranker"] = True
+        if self.pair_mode:
+            payload["pair_mode"] = self.pair_mode
         return payload
 
     @classmethod
@@ -178,6 +184,7 @@ class JevModelArtifact:
             mlp_b2=float(payload["mlp_b2"]) if payload.get("mlp_b2") is not None else None,
             min_dense_margin=float(payload.get("min_dense_margin", 0.03)),
             uses_reranker=bool(payload.get("uses_reranker", False)),
+            pair_mode=str(payload["pair_mode"]).strip() if payload.get("pair_mode") else None,
         )
 
 
@@ -315,6 +322,7 @@ class SREJevArbiter:
         *,
         top_source: str | None = None,
         detected_service: str | None = None,
+        doc_embedding: list[float] | np.ndarray | None = None,
     ) -> RouteDecision:
         # Hard safety net: never auto-route a runbook whose service explicitly contradicts detected_service.
         if signals.service_mismatch >= 0.5:
@@ -322,19 +330,28 @@ class SREJevArbiter:
             with self._lock:
                 model = self._model
             if model is not None:
-                if model.feature_dim == V4_RERANK_FEATURE_COUNT:
+                if model.pair_mode:
+                    if doc_embedding is not None:
+                        feats = build_pair_feature_vector(embedding, doc_embedding, signals, model.pair_mode)
+                        confidence = model.predict_proba(feats)
+                elif model.feature_dim == V4_RERANK_FEATURE_COUNT:
                     feats = np.asarray(signals.as_list_v4_rerank(), dtype=np.float32)
+                    confidence = model.predict_proba(feats)
                 elif model.feature_dim == V4_SCALAR_FEATURE_COUNT:
                     feats = np.asarray(signals.as_list_v4(), dtype=np.float32)
+                    confidence = model.predict_proba(feats)
                 elif model.feature_dim == V4_NO_EXEMPLAR_FEATURE_COUNT:
                     feats = np.asarray(signals.as_list_v4_no_exemplar(), dtype=np.float32)
+                    confidence = model.predict_proba(feats)
                 elif model.feature_dim == V3_SCALAR_FEATURE_COUNT:
                     feats = np.asarray(signals.as_list_v3(), dtype=np.float32)
+                    confidence = model.predict_proba(feats)
                 elif model.feature_dim == SCALAR_FEATURE_COUNT:
                     feats = np.asarray(signals.as_list(), dtype=np.float32)
+                    confidence = model.predict_proba(feats)
                 else:
                     feats = build_feature_vector(embedding, signals)
-                confidence = model.predict_proba(feats)
+                    confidence = model.predict_proba(feats)
             return RouteDecision(
                 route="SAFE_ABSTAIN",
                 confidence=round(confidence, 4),
@@ -382,7 +399,16 @@ class SREJevArbiter:
                 agreement_passed=False,
             )
 
-        if model.feature_dim == V4_RERANK_FEATURE_COUNT:
+        if model.pair_mode:
+            if doc_embedding is None:
+                return RouteDecision(
+                    route="SLOW_PATH",
+                    confidence=0.0,
+                    reason="missing_doc_embedding",
+                    agreement_passed=False,
+                )
+            features = build_pair_feature_vector(embedding, doc_embedding, signals, model.pair_mode)
+        elif model.feature_dim == V4_RERANK_FEATURE_COUNT:
             features = np.asarray(signals.as_list_v4_rerank(), dtype=np.float32)
         elif model.feature_dim == V4_SCALAR_FEATURE_COUNT:
             features = np.asarray(signals.as_list_v4(), dtype=np.float32)
@@ -398,7 +424,7 @@ class SREJevArbiter:
 
         active_tau_hi = model.tau_hi if model.tau_hi is not None else settings.jev_confidence_threshold
         agreement_passed = (signals.bm25_hit >= 0.5) or (signals.rrf_margin >= settings.effective_min_rrf_margin)
-        if model.feature_dim >= V4_NO_EXEMPLAR_FEATURE_COUNT:
+        if model.pair_mode or model.feature_dim >= V4_NO_EXEMPLAR_FEATURE_COUNT:
             agreement_passed = agreement_passed or (signals.top1_top2_dense_margin >= model.min_dense_margin)
         if confidence >= active_tau_hi and agreement_passed:
             return RouteDecision(
@@ -430,6 +456,7 @@ class SREJevArbiter:
         *,
         top_source: str | None = None,
         detected_service: str | None = None,
+        doc_embedding: list[float] | np.ndarray | None = None,
     ) -> RouteDecision:
         """Evaluate routing decision under hard SLA timeout; fail safe to SLOW_PATH on error/timeout."""
         if not settings.jev_enabled:
@@ -437,8 +464,12 @@ class SREJevArbiter:
 
         model = self.active_model
         call_kwargs: dict[str, Any] = {}
-        if top_source is not None or detected_service is not None:
-            call_kwargs = {"top_source": top_source, "detected_service": detected_service}
+        if top_source is not None or detected_service is not None or doc_embedding is not None:
+            call_kwargs = {
+                "top_source": top_source,
+                "detected_service": detected_service,
+                "doc_embedding": doc_embedding,
+            }
         # Fast inline path for compact scalar scoring (8 or 11 dim) avoids thread-pool overhead.
         if (
             model is not None

@@ -270,7 +270,8 @@ class AgentOrchestrator:
             # Strictly decouple 1-shot ExemplarMemory kNN from the parametric MLP:
             # always feed cold (0, 0, 0) exemplar features into the MLP to prevent
             # train/serve skew (e.g. ex_pos=0.50, ex_neg=0.0 -> p=0.942 on OOD posts).
-            need_embedding = has_exemplars or (
+            need_pair_emb = active_model is not None and bool(active_model.pair_mode)
+            need_embedding = has_exemplars or need_pair_emb or (
                 active_model is not None
                 and active_model.feature_dim not in {
                     SCALAR_FEATURE_COUNT,
@@ -280,13 +281,28 @@ class AgentOrchestrator:
                     V4_RERANK_FEATURE_COUNT,
                 }
             )
+            store = None
             if need_embedding:
                 from src.agent.tools import get_vector_store
 
-                embedding = get_vector_store().generate_embeddings([retrieval_query], is_query=True)[0]
+                store = get_vector_store()
+                embedding = store.generate_embeddings([retrieval_query], is_query=True)[0]
             else:
                 embedding = np.zeros(0, dtype=np.float32)
             top_source = str(matches[0].get("source_file") or "")
+            doc_embedding: np.ndarray | None = None
+            if need_pair_emb and store is not None and top_source and len(embedding) > 0:
+                try:
+                    got = store.collection.get(where={"source_file": top_source}, include=["embeddings"])
+                    raw_embs = got.get("embeddings")
+                    if raw_embs is not None and len(raw_embs) > 0:
+                        chunk_mat = np.asarray(raw_embs, dtype=np.float32)
+                        chunk_mat = chunk_mat / np.maximum(np.linalg.norm(chunk_mat, axis=1, keepdims=True), 1e-8)
+                        q_arr = np.asarray(embedding, dtype=np.float32).reshape(-1)
+                        q_norm = q_arr / max(float(np.linalg.norm(q_arr)), 1e-8)
+                        doc_embedding = chunk_mat[int(np.argmax(chunk_mat @ q_norm))]
+                except (RuntimeError, ValueError, OSError, KeyError) as doc_exc:
+                    logger.debug("Skipping live top-1 doc embedding lookup: %s", doc_exc)
             rerank_score = 0.0
             if active_model is not None and active_model.requires_reranker:
                 top_doc = (
@@ -309,11 +325,16 @@ class AgentOrchestrator:
                 exemplar_neg_sim=0.0,
                 rerank_score=rerank_score,
             )
+            route_kwargs: dict[str, Any] = {
+                "top_source": top_source,
+                "detected_service": service,
+            }
+            if doc_embedding is not None:
+                route_kwargs["doc_embedding"] = doc_embedding
             decision = self.arbiter.route(
                 embedding,
                 signals,
-                top_source=top_source,
-                detected_service=service,
+                **route_kwargs,
             )
             if decision.route != "FAST_PATH":
                 return None, decision.confidence, matches, decision.route

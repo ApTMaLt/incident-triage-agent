@@ -305,7 +305,10 @@ def test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut(monkeypatch, tmp_path)
     monkeypatch.setattr(
         tools_mod,
         "get_vector_store",
-        lambda: SimpleNamespace(generate_embeddings=lambda xs, is_query=False: [q_weak]),
+        lambda: SimpleNamespace(
+            generate_embeddings=lambda xs, is_query=False: [q_weak],
+            collection=SimpleNamespace(get=lambda **kw: {"embeddings": [orth.tolist()]}),
+        ),
     )
     _, _, _, weak_route = orch._try_fast_path("unrelated nginx config question", "nginx", 0.0)
     assert weak_route != "FAST_PATH"
@@ -313,11 +316,40 @@ def test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut(monkeypatch, tmp_path)
     monkeypatch.setattr(
         tools_mod,
         "get_vector_store",
-        lambda: SimpleNamespace(generate_embeddings=lambda xs, is_query=False: [q_strong]),
+        lambda: SimpleNamespace(
+            generate_embeddings=lambda xs, is_query=False: [q_strong],
+            collection=SimpleNamespace(get=lambda **kw: {"embeddings": [base.tolist()]}),
+        ),
     )
     monkeypatch.setattr(orch_mod, "check_service_health", lambda svc: {"status": "unknown"})
     _, _, _, strong_route = orch._try_fast_path("upstream read timeout nginx", "nginx", 0.0)
     assert strong_route == "FAST_PATH"
+
+
+def test_v7_pair_feature_vector_and_no_reranker_contract() -> None:
+    """v7 pair_mode builds 3084d vector, disables MiniLM reranker, and fails safe if doc_embedding missing."""
+    import json
+    from pathlib import Path
+
+    from src.core.config import settings
+    from src.jev.arbiter import SREJevArbiter
+    from src.jev.features import build_pair_feature_vector
+
+    q = np.ones(1024, dtype=np.float32)
+    d = np.ones(1024, dtype=np.float32)
+    vec = build_pair_feature_vector(q, d, RetrievalSignals(), "full_q_no_rr")
+    assert vec.shape == (3084,)
+
+    model_path = Path(settings.jev_model_path)
+    if not model_path.exists():
+        return
+    art = JevModelArtifact.from_dict(json.loads(model_path.read_text(encoding="utf-8")))
+    assert art.pair_mode == "full_q_no_rr"
+    assert art.requires_reranker is False
+    arb = SREJevArbiter(model_path=model_path, exemplar_memory=None)
+    missing = arb.route(q, RetrievalSignals(bm25_hit=1.0), top_source="nginx_504_gateway_timeout.md", detected_service="nginx")
+    assert missing.route == "SLOW_PATH"
+    assert missing.reason == "missing_doc_embedding"
 
 
 def test_vector_store_applies_qwen3_instruction_prefix_to_queries_only() -> None:

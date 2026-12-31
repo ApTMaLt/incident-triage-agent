@@ -496,3 +496,45 @@ That audit caught a **severe `train/serve skew` bug** in feeding `exemplar_pos_s
 † Two formal hits on `sibling_negative` routed covered sibling errors to their **own** correct runbooks (`redis_wrongtype_operation.md`, `nginx_413_request_entity_too_large.md`).
 
 **Honest takeaway:** the earlier `25/30` on `logfmt + broken + ru` came from the exact same `ex_pos ∈ [0.58, 0.77], ex_neg = 0.0` shortcut zone where real `OOD`/`UNCOVERED` posts on `Real240` sit (median `ex_pos = 0.676`). After decoupling, `format-drift` honestly reports **`10/10` on `clean`**, **`9/10` on `json_wrapped` (vs `strict_rule 6/10`)**, and **`1/30` on hard drift** — trading inflated synthetic recall for safety on real `OOD` traffic (`52/222 → 3/222` FP).
+
+## Stage 14 — `real_inscope_v6` (`786` Real Posts, `70` Test Positives) & `SRE-Jev v7` (`1024d` Pair-Interaction, **NO `MiniLM`**)
+
+### Why a New Benchmark (`real_inscope_v6`)?
+
+Random StackExchange tag mining (`Real240`) only hit `18/240 (7.5%)` `EXACT_MATCH` (`±15%` noise per case). `scripts/mine_real_inscope_v6.py` mined **`786` unique real accepted-answer posts** across **`85/100` runbooks** (`503` SO, `128` ServerFault, `95` DBA, `60` Unix; `0` overlap with `1,643` prior IDs / `2,589` texts; strict chronological `train=471 [<=2018-07-09]`, `cal=157`, **`test=158 [2020-07-22..2026-04-26]`**), judged via `deepseek-v4.1-flash` (`ERROR=0, PARSE_ERROR=0, 0 secrets`):
+- **`test` (`n=158`):** **`70` `EXACT_MATCH` (`44.3%`)**, `19 PARTIAL`, `19 UNCOVERED`, `50 OOD` (`Slice B strict_rule MISS = 33 EXACT_MATCH`).
+- **`strict_rule` baseline on `real_inscope_v6_test`:** **`35/70 TP, 26/88 FP` (`Prec=0.57, FPR=29.5%`, `0/33 Slice B`)**.
+
+### Negative Results Logged Honestly
+1. **`rerank_margin` (`top1 - top2`):** hurt standalone (`Real240 PR-AUC`: `0.209 / 0.152` vs `0.570 / 0.567` for `top1`) and hurt multivariate models (`LR: -0.0090`, `HistGB: -0.0132`). Permanently dropped.
+2. **Reranker A/B shootout (`scripts/eval_rerankers_v6.py`):** `Xenova/ms-marco-MiniLM-L-6-v2` destroyed `RU T1` on `top-5` reorder (`19/21 → 9/21`); `jinaai/jina-reranker-v2-base-multilingual` lifted `RU T1` to **`21/21 (100%)`** and `Real240 Slice B T1` to **`8/11 (+2)`**, at `1.11 GB` / `2.6–4.7 s/q` CPU.
+3. **13-scalar ceiling (`scripts/train_eval_jev_v6.py`):** after removing `exemplar_*` features, `LR` (`0.716`), `MLP` (`0.721`), `HistGB` (`0.672`), and `v5.1_prod_cold` (`0.729`) all plateaued at **`PR-AUC ≈ 0.70–0.73`**. We also caught & fixed a `23 p.p.` `bm25_top1` extraction skew in `prepare_v6_candidates.py` by rebuilding `real_v6` `x12` through the exact production `RunbookRetriever._fuse_rankings`.
+
+### Breakthrough: `SRE-Jev v7` — Direct `1024d` Semantic Pair-Interaction (`0 ms` `MiniLM`, `0` `exemplar_*` Skew)
+
+Instead of compressing `1,024` Qwen3 dimensions into `13` blind scalars, `v7` feeds **`[q_emb, q_emb * d_emb, |q_emb - d_emb|, x12]` (`3,084d`)** directly into a pure-`numpy` JSON 1-layer ReLU-MLP (32 units). At inference this adds **`~0.2 ms` CPU and `0 MB` extra model weights** (reusing the existing query embedding and ChromaDB chunk vector) — and **drops `MiniLM` completely** (`requires_reranker = False`).
+
+### Strict Leak-Free `cal`-Split Shootout (`scripts/train_promote_jev_v7.py` → `benchmarks/results/jev_v7_cal_shootout.json`)
+
+| Model (`train=4,004`, `cal=1,099`, `0` peeking) | `tau` | `R6 TP/70` | `R6 FP/88` | `Prec` | `SlB` (`/33`) | `R6 PR` | `Real240` (`PR`) | `SO_625` (`PR`) | `E2E69 TP/44` (`PR`) | `Adv PR` | `MiniLM` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `strict_rule` | exact | `35/70` | **`26/88`** | `0.57` | `0/33` | — | `6/18, 15F` | — | `0/44` | — | — |
+| `v5.1_prod_cold` *(prev)* | `0.94` | `12/70` | `3/88` | `0.80` | `5/33` | `0.736` | `3/18, 2F` (`0.698`) | `2/625` (`0.37`) | `4/44` (`0.912`) | `0.995` | YES |
+| **`v7_full_q_no_rr_mlp32@0.000` (PROMOTED)** | **`0.91`** | **`17/70`** | **`1/88`** | **`0.94`** | **`8/33`** | **`0.783`** | **`3/18, 1F`** (`0.630`) | **`6/625`** (`0.31`) | **`20/44` (`0.971`)** | `0.992` | **NO (`0 ms`)** |
+| `v7_full_q_no_rr_lr@0.000` | `0.96` | `11/70` | **`1/88`** | `0.92` | `5/33` | **`0.817`** | `1/18, 0F` (`0.613`) | `3/625` (`0.30`) | **`24/44` (`0.978`)** | `0.989` | NO (`0 ms`) |
+| `v7_full_q_rr_mlp32@0.002` | `0.86` | `18/70` | `2/88` | `0.90` | `6/33` | `0.800` | `4/18, 1F` (`0.715`) | `6/625` (`0.35`) | `23/44` (`0.971`) | `0.994` | YES |
+
+**Why `v7_full_q_no_rr_mlp32@0.000` was promoted to `data/jev_models/router_model.json` (`1.75 MB` pure JSON):**
+- **Simultaneously improved TP AND FP** over `v5.1_prod_cold` on `real_inscope_v6_test` (`12/70, 3 FP → 17/70, 1 FP`, **`Prec 0.94`**, **`26×` fewer FP than `strict_rule`**), `Real240` (`3/18, 2 FP → 3/18, 1 FP`), and **`E2E69` (`4/44 → 20/44`, `5.0×`!!)** — strictly at `max_cal_fpr = 0.000` (`SO_625 = 6/625 = 0.96% <= 1%`), with **zero `MiniLM` latency** and **zero `exemplar_*` skew**.
+- **Honest trade-off noted:** `SO_625` rose from `2/625 (0.32%)` to `6/625 (0.96%)` and `Real240 PR-AUC` dipped `0.698 → 0.630` (generic `13` scalars still slightly edge out `1024d` embeddings on brand-new unseen services).
+
+### Live `v7` + Decoupled `ExemplarMemory` (`sim >= 0.80`) Verification
+
+| Dataset | Mode | `TP` | `FP` | `Precision` | `Slice B` | `kNN / MLP` |
+|---|---|---:|---:|---:|---:|---:|
+| `real_inscope_v6_test` (`n=158`) | `cold` | `16/70` | **`1/88`** | **`0.94`** | `7/33` | `0 / 17` |
+| `real_inscope_v6_test` (`n=158`) | **`+kNN pos_only`** | **`29/70`** | `9/88` | `0.76` | **`16/33` (`48.5%`)** | `29 / 9` |
+| `real_inscope_v6_test` (`n=158`) | `+kNN pos+neg` | `24/70` | `7/88` | `0.77` | `12/33` | `23 / 8` |
+| `Real240` (`n=240`) | `cold` | `3/18` | **`1/222`** | **`0.75`** | `0/11` | `0 / 4` |
+| `Real240` (`n=240`) | **`+kNN pos_only`** | **`5/18`** | **`2/222`** | `0.71` | `2/11` | `5 / 2` |
+| `Real240` (`n=240`) | **`+kNN pos+neg`** | `3/18` | **`0/222`** | **`1.00`** | `0/11` | `1 / 2` |
