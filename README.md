@@ -224,6 +224,10 @@ docker compose --profile monitoring up --build -d
   - **Opt-in `v4.0.0` (`LoRA` + цельные ранбуки):** `data/jev_models/router_model_v9_lora.json` (`113.6 KB`, `tau=0.74`, **`Real240 PR-AUC = 0.885`**, топ-10 = `10/10, 0 FP`, **`R6: 23/70, 1 FP`**, `SO_625: 4/625 = 0.64%`), защищён **двойным замком** (`embedding_model = "Qwen/Qwen3-Embedding-0.6B-LoRA-v1"` + `requires_onnx = true`). Подробная история `v1 → v9`: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
 
 #### Честная точность `SRE-Jev v9 + LoRA`: не по всем логам подряд, а по обученным ранбукам
+**Итог по всем `132` кейсам, на которые в базе был реальный ранбук (`Real240 + real_v6_test + E2E69`):**
+- **Правила (`strict_rule`):** поймали **`43/132` (`32.6%`)** — и **`38` раз ошиблись** (почти **каждый второй ответ — ложный**).
+- **`SRE-Jev v9 + LoRA`:** поймал **`49/132` (`37.1%`)** — и ошибся всего **`2` раза** (**в 19 раз меньше ошибок**, точность **`96%`**, **`0` чужих ранбуков**!).
+
 В `train` положительные примеры покрывают `91/100` ранбуков (`69` — с реальными SO-постами, остальные — перефразы `dev_exp`). На всех трёх наборах **`wrong_rb_fp = 0`** (ни одного неверного ранбука в `FAST_PATH`):
 
 | Набор (всего) | Есть реальный ранбук | Обучались (`seen` / `real SO`) | Потолок ретривера (`top-1`) | `strict_rule` (`TP`, `FP`, `Prec`) | **`v9 + LoRA`** (`все` / `seen` / `real SO`) | `v9` `FP` |
@@ -238,6 +242,13 @@ docker compose --profile monitoring up --build -d
 - **Жёсткий `strict_rule` как *самостоятельный роутер* больше не нужен** (`28.6–60%` Precision на реальных тикетах и `0/44` на перефразах). Его сигналы (`bm25_hit`, `service_match`, `has_fatal_keyword`, `has_exception_token`) работают **как признаки внутри `SRE-Jev`**.
 - **Safety- и telemetry-правила остаются навсегда:** `CommandRiskGuardrail`, `service_mismatch == 1 → SAFE_ABSTAIN`, `LogSanitizer`, `RED/USE` / `config_drift`.
 - **Вывод для прода:** технология рабочая — на `300–500` реальных инцидентах **одного** стека в HITL-цикле (`👍`/`👎` → `LoRA v2` + перекалибровка `cal`) recall и точность будут расти значительно быстрее, чем на разношёрстном StackOverflow.
+
+**Почему сейчас ловим `37%` (`49/132`), а не `80%` — точная разбивка всех `83` пропусков:**
+- **`44` (`33.3%`)** — главное бутылочное горлышко: **`p < 0.50`** (редкие ранбуки с 0–2 примерами в `train`, шумные/короткие формулировки без чёткого симптома, нет аугментаций `logfmt`/обрезанных трейсов в `LoRA`).
+- **`27` (`20.5%`)** — цена безопасности `SO_625 <= 1%`: `0.50 <= p < 0.74` (роутер их уже узнаёт; при `tau=0.60` recall сразу растёт до **`66/132 = 50%`** при `3` FP, но `SO_625` выходит на `1.92%`).
+- **`9` (`6.8%`)** — промах ретривера (не попали в `top-1` ещё до `SRE-Jev`).
+- **`3` (`2.3%`)** — сработала защита `service_mismatch` (напр. алиасы сервисов).
+- **`0` (`0.0%`)** — `agreement_gate` (`BM25/RRF/dense_margin`) не потерял ни одного кейса.
 - **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий, кэш по `st_mtime_ns`) на `networkx.DiGraph` (инструмент агента и MCP: `discover_process_trace`).
 - **Draft-first Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/runbooks/drafts`, `POST /api/v1/runbooks/drafts/{name}/promote`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и сохраняет черновики в `data/runbooks_drafts/` (`verified: false`) — в боевую ChromaDB они попадают только после явного `promote`. Переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback --save` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap**). Живой замкнутый цикл «cold Teacher → human approve → promote + feedback → SRE-Jev replay» на `unseen_v3`: [docs/LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md).
 
