@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from src.core.config import settings
+from src.schemas.incident import IncidentReport
 
 POSTGRES_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS alert_dedup (
@@ -124,7 +125,6 @@ class PostgresStateStore:
 
     def enqueue_alert(
         self,
-        *,
         fingerprint: str,
         alertname: str,
         raw_log: str,
@@ -144,7 +144,7 @@ class PostgresStateStore:
             conn.commit()
         return row_id
 
-    def claim_next_alert(self) -> dict[str, Any] | None:
+    def claim_next_pending_alert(self) -> dict[str, Any] | None:
         """Atomically claim the oldest pending alert across multiple replicas using SKIP LOCKED."""
         self._ensure_once()
         with self._connect() as conn:
@@ -178,15 +178,111 @@ class PostgresStateStore:
             "attempts": int(row[5]),
         }
 
+    def claim_next_alert(self) -> dict[str, Any] | None:
+        """Alias for claim_next_pending_alert() kept for backwards compatibility."""
+        return self.claim_next_pending_alert()
+
+    def clear_fingerprints(self) -> None:
+        """Remove all alert deduplication records (used in tests)."""
+        self._ensure_once()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM alert_dedup")
+            conn.commit()
+
+    def prune_old_records(self, max_rows: int = 5000) -> dict[str, int]:
+        """Trim incident_history, approval_audit, and finished alert_queue rows to bounded retention."""
+        self._ensure_once()
+        limit = max(1, int(max_rows))
+        deleted: dict[str, int] = {}
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                for table, where_clause in (
+                    ("incident_history", ""),
+                    ("approval_audit", ""),
+                    ("alert_queue", "WHERE status IN ('done', 'failed')"),
+                ):
+                    extra_and = f"AND {where_clause[6:]}" if where_clause else ""
+                    cur.execute(
+                        f"DELETE FROM {table} WHERE id NOT IN ("
+                        f"SELECT id FROM {table} {where_clause} ORDER BY id DESC LIMIT %s"
+                        f") {extra_and}",
+                        (limit,),
+                    )
+                    deleted[table] = int(cur.rowcount or 0)
+            conn.commit()
+        return deleted
+
+    def record_incident(self, report: IncidentReport, source: str = "api") -> int:
+        """Persist a completed IncidentReport summary and return its row ID."""
+        self._ensure_once()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO incident_history (
+                        source, service_name, severity, error_signature,
+                        runbook_source, runbook_relevant, dangerous_count, summary
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        source,
+                        report.service_name,
+                        report.severity.value,
+                        report.error_signature[:240],
+                        report.runbook_source[:240],
+                        bool(report.runbook_relevant),
+                        len(report.dangerous_commands),
+                        report.root_cause[:400],
+                    ),
+                )
+                row_id = int(cur.fetchone()[0])
+            conn.commit()
+        return row_id
+
+    def list_incidents(self, limit: int = 20) -> list[dict[str, Any]]:
+        """Return recent triaged incidents ordered newest first."""
+        self._ensure_once()
+        bounded_limit = max(1, min(limit, 200))
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, created_at, source, service_name, severity,
+                           error_signature, runbook_source, runbook_relevant,
+                           dangerous_count, summary
+                    FROM incident_history
+                    ORDER BY id DESC
+                    LIMIT %s
+                    """,
+                    (bounded_limit,),
+                )
+                rows = cur.fetchall()
+        return [
+            {
+                "id": int(r[0]),
+                "created_at": r[1].isoformat() if hasattr(r[1], "isoformat") else str(r[1]),
+                "source": str(r[2]),
+                "service_name": r[3],
+                "severity": str(r[4]),
+                "error_signature": str(r[5]),
+                "runbook_source": str(r[6]),
+                "runbook_relevant": bool(r[7]),
+                "dangerous_count": int(r[8]),
+                "summary": str(r[9]),
+            }
+            for r in rows
+        ]
+
     def record_approval(
         self,
-        *,
         operator_id: str,
         decision: str,
         incident_ref: str,
         commands: list[str],
     ) -> int:
-        """Append a HITL approval audit record."""
+        """Append a HITL approval audit record and return its row ID."""
         self._ensure_once()
         with self._connect() as conn:
             with conn.cursor() as cur:
@@ -198,3 +294,97 @@ class PostgresStateStore:
                 row_id = int(cur.fetchone()[0])
             conn.commit()
         return row_id
+
+    def list_approvals(self, limit: int = 20) -> list[dict[str, Any]]:
+        """Return recent approval audit records ordered newest first."""
+        self._ensure_once()
+        bounded_limit = max(1, min(limit, 200))
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, created_at, operator_id, decision, incident_ref, commands_json
+                    FROM approval_audit
+                    ORDER BY id DESC
+                    LIMIT %s
+                    """,
+                    (bounded_limit,),
+                )
+                rows = cur.fetchall()
+        return [
+            {
+                "id": int(r[0]),
+                "created_at": r[1].isoformat() if hasattr(r[1], "isoformat") else str(r[1]),
+                "operator_id": str(r[2]),
+                "decision": str(r[3]),
+                "incident_ref": str(r[4]),
+                "commands": json.loads(str(r[5])),
+            }
+            for r in rows
+        ]
+
+    def requeue_alert_for_retry(self, job_id: int, error_message: str, max_attempts: int = 3) -> str:
+        """Return a busy/transient job to pending if attempts < max_attempts, else mark failed."""
+        self._ensure_once()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT attempts FROM alert_queue WHERE id = %s", (job_id,))
+                row = cur.fetchone()
+                attempts = int(row[0] or 0) if row is not None else max_attempts
+                new_status = "pending" if attempts < max_attempts else "failed"
+                cur.execute(
+                    "UPDATE alert_queue SET status = %s, updated_at = NOW(), error_message = %s WHERE id = %s",
+                    (new_status, error_message[:300], job_id),
+                )
+            conn.commit()
+        return new_status
+
+    def mark_alert_done(self, job_id: int) -> None:
+        """Mark an alert_queue row as completed."""
+        self._ensure_once()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE alert_queue SET status = 'done', updated_at = NOW(), error_message = '' WHERE id = %s",
+                    (job_id,),
+                )
+            conn.commit()
+
+    def mark_alert_failed(self, job_id: int, error_message: str) -> None:
+        """Mark an alert_queue row as failed with a concise error description."""
+        self._ensure_once()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE alert_queue SET status = 'failed', updated_at = NOW(), error_message = %s WHERE id = %s",
+                    (error_message[:300], job_id),
+                )
+            conn.commit()
+
+    def reset_orphaned_alerts(self) -> int:
+        """Reset any interrupted 'processing' rows back to 'pending' on restart."""
+        self._ensure_once()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE alert_queue SET status = 'pending', updated_at = NOW() WHERE status = 'processing'")
+                count = int(cur.rowcount or 0)
+            conn.commit()
+        return count
+
+    def get_alert_queue_counts(self) -> dict[str, int]:
+        """Return alert_queue counts grouped by status."""
+        self._ensure_once()
+        counts = {"pending": 0, "processing": 0, "done": 0, "failed": 0}
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT status, COUNT(*) AS cnt FROM alert_queue GROUP BY status")
+                rows = cur.fetchall()
+        for row in rows:
+            key = str(row[0])
+            if key in counts:
+                counts[key] = int(row[1])
+        return counts
+
+    def close(self) -> None:
+        """No-op for per-operation pooled/short-lived PostgreSQL connections."""
+        return None

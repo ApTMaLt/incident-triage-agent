@@ -1,8 +1,8 @@
-"""Opt-in multi-replica pgvector store (HNSW cosine index) for runbook embeddings.
+"""Opt-in multi-replica pgvector store (HNSW cosine index) — **experimental / WIP**.
 
 Uses lazy ``import psycopg`` so local single-replica ChromaDB deployments require
-ZERO PostgreSQL dependencies. Mirrors the subset of VectorStoreManager used by
-``RunbookRetriever`` and ``AgentOrchestrator``.
+ZERO PostgreSQL dependencies. Not yet wired into ``get_shared_vector_store()`` or
+``RunbookRetriever`` (which still require ``VectorStoreManager`` / BM25 / embedder parity).
 """
 
 from __future__ import annotations

@@ -130,13 +130,13 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 - **REST API + Swagger:** `http://localhost:8000/docs` (`/analyze`, `/incidents`, `/approvals`, `/runbooks/drafts`, `/feedback`, `/webhooks/alertmanager`, `/live`, `/ready`, `/metrics`).
 - **Web Ops UI (без npm):** `http://localhost:8000/ui` — живой триаж, HITL-подтверждения, кнопки `👍`/`👎`, топология и поиск по ранбукам.
 - **Telegram-бот (`aiogram 3`):** allowlist чатов, 3-уровневые бейджи риска, инлайн-кнопки одобрения.
-- **MCP-сервер (`stdio`):** `python -m src.mcp_server` (инструменты поиска ранбуков, логов, Prometheus/Loki/K8s).
+- **MCP-сервер (`stdio`):** `python -m src.mcp_server` (инструменты поиска ранбуков, логов, Prometheus/Loki/Jaeger/K8s).
 
 ---
 
 ## Честные ограничения
 
-1. **Single-replica по умолчанию:** SQLite, ChromaDB, семафор GPU и воркер `alert_queue` живут внутри одного процесса `api` (`--workers 1`). Для HA / нескольких реплик добавлен opt-in слой PostgreSQL + `pgvector` (`src/core/postgres_store.py`, `src/rag/pgvector_store.py`, [docker-compose.ha.yml](docker-compose.ha.yml), требует `psycopg[binary]`).
+1. **Single-replica по умолчанию:** SQLite, ChromaDB, семафор GPU и воркер `alert_queue` живут внутри одного процесса `api` (`--workers 1`). При задании `POSTGRES_DSN` (требуется `psycopg[binary]`) **`PostgresStateStore` реально подключается** через `get_state_store()` (полный паритет API, `FOR UPDATE SKIP LOCKED`); **`PgVectorStore` (`src/rag/pgvector_store.py`) пока WIP** и не подключён к `get_shared_vector_store()` (ChromaDB остаётся локальной, см. пометку в [docker-compose.ha.yml](docker-compose.ha.yml)).
 2. **Скромный холодный recall:** при жёстком `FPR <= 1%` даже на покрытых ранбуками реальных тикетах 60–78% запросов на холодном старте идут в `SLOW_PATH` к LLM (в бою это закрывают `ExemplarMemory` и дообучение на своих логах).
 3. **Безопасность дефолтов:** `ALLOW_UNAUTHENTICATED=true` оставлен для быстрого локального старта — при любом внешнем деплое ставьте `false` и задавайте `API_KEY`.
 
@@ -159,7 +159,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 
 ```bash
 ruff check .
-pytest -q          # 310 passed (42 files)
+pytest -q          # 317 passed (43 files)
 ```
 
 Код (`src/`, `scripts/`, `tests/`) — [MIT License](LICENSE). Ранбуки в `data/runbooks/`, адаптированные из StackOverflow, — **CC BY-SA** со ссылками на источники.

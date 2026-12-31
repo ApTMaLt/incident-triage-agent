@@ -66,7 +66,7 @@
 
 ```bash
 ruff check .
-pytest -q                              # 310 passed (42 files)
+pytest -q                              # 317 passed (43 files)
 
 # Мультимодальный RCAEval (скачивает в gitignored data/external/rcaeval/)
 python scripts/eval_rcaeval.py --dataset RE2-OB --repetition 2 --with-traces --with-logs --log-mode novel

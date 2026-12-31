@@ -1,7 +1,11 @@
-# Opt-in HA deployment overlay (PostgreSQL + pgvector, multi-worker API).
+# Experimental opt-in HA overlay (PostgreSQL state store wired; pgvector adapter is still WIP).
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.ha.yml up --build -d
-# Note: install optional dependency `psycopg[binary]>=3.2` in the API image when enabling POSTGRES_DSN.
+# Notes:
+#   - Install optional dependency `psycopg[binary]>=3.2` in the API image when enabling POSTGRES_DSN.
+#   - `PostgresStateStore` IS wired via `get_state_store()` when `POSTGRES_DSN` is set (full API parity).
+#   - `PgVectorStore` is still a low-level WIP module: `get_shared_vector_store()` still uses local ChromaDB,
+#     so keep `--workers 1` in production until shared vector-store wiring lands.
 
 services:
   postgres:

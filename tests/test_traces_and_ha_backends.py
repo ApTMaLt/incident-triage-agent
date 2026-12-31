@@ -112,6 +112,7 @@ class _FakeCursor:
     def __init__(self, log: list[tuple[str, Any]], fetch_queue: list[Any]) -> None:
         self._log = log
         self._fetch_queue = fetch_queue
+        self.rowcount = 1
 
     def __enter__(self) -> _FakeCursor:
         return self
@@ -158,13 +159,114 @@ def test_postgres_state_store_ddl_and_skip_locked_queue() -> None:
     store = PostgresStateStore(conn_factory=lambda: _FakeConn(log, fetch_q))
 
     assert store.check_and_record_fingerprint("fp-1", 300.0) is False
-    row_id = store.enqueue_alert(fingerprint="fp-1", alertname="HighErr", raw_log="boom", service_hint="api")
+    row_id = store.enqueue_alert("fp-1", "HighErr", "boom", service_hint="api")
     assert row_id == 7
-    job = store.claim_next_alert()
+    job = store.claim_next_pending_alert()
     assert job is not None and job["id"] == 7 and job["attempts"] == 1
     assert store.record_approval(operator_id="op1", decision="approved", incident_ref="inc-7", commands=["echo ok"]) == 42
     assert any("FOR UPDATE SKIP LOCKED" in sql for sql, _ in log)
     assert "CREATE TABLE IF NOT EXISTS alert_queue" in POSTGRES_SCHEMA_SQL
+
+
+def test_postgres_state_store_api_parity_and_dependency_wiring(monkeypatch) -> None:
+    """PostgresStateStore matches SQLiteStateStore public methods and is selected by get_state_store()."""
+    from datetime import datetime, timezone
+
+    import src.api.dependencies as deps
+    import src.core.config as cfg_mod
+    from src.core.storage import SQLiteStateStore
+    from src.schemas.incident import IncidentReport, SeverityLevel
+
+    sqlite_methods = {name for name in dir(SQLiteStateStore) if not name.startswith("_") and name != "db_path"}
+    pg_methods = {name for name in dir(PostgresStateStore) if not name.startswith("_")}
+    missing = sqlite_methods - pg_methods
+    assert not missing, f"PostgresStateStore missing SQLiteStateStore methods: {sorted(missing)}"
+
+    now = datetime.now(timezone.utc)
+    log: list[tuple[str, Any]] = []
+    fetch_q: list[Any] = [
+        (9,),  # record_incident
+        [(9, now, "webhook", "api", "HIGH", "Boom", "api_err.md", True, 0, "Root cause")],  # list_incidents
+        [(3, now, "op1", "approved", "inc-9", '["echo ok"]')],  # list_approvals
+        (1,),  # requeue_alert_for_retry -> attempts=1 < 3 => pending
+        [("pending", 2), ("done", 5)],  # get_alert_queue_counts
+    ]
+    pg = PostgresStateStore(conn_factory=lambda: _FakeConn(log, fetch_q))
+    report = IncidentReport(
+        service_name="api",
+        severity=SeverityLevel.HIGH,
+        error_signature="Boom",
+        root_cause="Root cause",
+        runbook_source="api_err.md",
+        runbook_relevant=True,
+    )
+    assert pg.record_incident(report, source="webhook") == 9
+    incidents = pg.list_incidents(limit=10)
+    assert len(incidents) == 1 and incidents[0]["service_name"] == "api" and incidents[0]["runbook_relevant"] is True
+    approvals = pg.list_approvals(limit=10)
+    assert len(approvals) == 1 and approvals[0]["commands"] == ["echo ok"]
+    assert pg.requeue_alert_for_retry(7, "busy") == "pending"
+    pg.mark_alert_done(7)
+    pg.mark_alert_failed(8, "err")
+    assert pg.reset_orphaned_alerts() == 1
+    assert pg.get_alert_queue_counts() == {"pending": 2, "processing": 0, "done": 5, "failed": 0}
+    assert pg.prune_old_records(max_rows=100)["incident_history"] == 1
+    pg.clear_fingerprints()
+    pg.close()
+
+    # Dependency factory switches cleanly based on settings.postgres_dsn.
+    deps.reset_state_store_cache()
+    try:
+        monkeypatch.setattr(cfg_mod.settings, "postgres_dsn", "")
+        assert isinstance(deps.get_state_store(), SQLiteStateStore)
+        monkeypatch.setattr(cfg_mod.settings, "postgres_dsn", "postgresql://u:p@localhost:5432/db")
+        selected = deps.get_state_store()
+        assert isinstance(selected, PostgresStateStore)
+        assert deps.get_state_store() is selected
+    finally:
+        deps.reset_state_store_cache()
+
+
+def test_webhook_worker_wires_trace_client_when_jaeger_configured(monkeypatch) -> None:
+    """triage_alert_sync forwards trace_client and service_hint when settings.jaeger_url is set."""
+    from types import SimpleNamespace
+
+    import src.api.webhook_worker as worker
+    from src.schemas.incident import IncidentReport, SeverityLevel
+
+    captured: dict[str, Any] = {}
+
+    def _fake_collect(prom, loki, **kwargs):
+        captured["prom"] = prom
+        captured["loki"] = loki
+        captured.update(kwargs)
+        return {"trace_graph": {"api": ["db"]}}
+
+    fake_report = IncidentReport(
+        service_name="api",
+        severity=SeverityLevel.MEDIUM,
+        error_signature="Timeout",
+        root_cause="db slow",
+        runbook_source="none",
+        runbook_relevant=False,
+    )
+    fake_orch = SimpleNamespace(
+        analyze_incident=lambda **kw: (captured.setdefault("telemetry", kw.get("telemetry")), fake_report)[1]
+    )
+    fake_store = SimpleNamespace(record_incident=lambda report, source="webhook": 1)
+
+    monkeypatch.setattr(worker.settings, "prometheus_url", "")
+    monkeypatch.setattr(worker.settings, "loki_url", "")
+    monkeypatch.setattr(worker.settings, "multimodal_live_logs_enabled", False)
+    monkeypatch.setattr(worker.settings, "jaeger_url", "http://jaeger.local:16686")
+    monkeypatch.setattr(worker, "collect_live_multimodal_telemetry", _fake_collect)
+    monkeypatch.setattr(worker, "notify_telegram_alert", lambda *a, **kw: None)
+
+    outcome = worker.triage_alert_sync("fp-trace", "SlowApi", "timeout", "api", fake_orch, fake_store)
+    assert outcome.status == "analyzed"
+    assert captured["trace_client"] is worker.trace_client
+    assert captured["trace_services"] == ["api"]
+    assert captured["telemetry"] == {"trace_graph": {"api": ["db"]}}
 
 
 def test_pgvector_store_ddl_validation_and_search() -> None:
