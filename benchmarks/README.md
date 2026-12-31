@@ -1,7 +1,8 @@
 # Benchmark Results (`main`)
 
-В ветке `main` оставлены только **4** файла, нужные для тестов и итоговой сверки:
+В ветке `main` оставлены только **5** файлов, нужных для тестов и итоговой сверки:
 - `hard_paraphrase_dev.jsonl` и `hard_paraphrase_holdout.jsonl` — используются в `tests/test_hard_paraphrase_suite.py`;
+- `unseen_v3_episodes.jsonl` — замороженные эпизоды для `tests/test_live_distillation_smoke.py` и `scripts/eval_cost_cascade.py`;
 - `jev_v10_showdown.json` — итоговое сравнение `LoRA v1` vs `LoRA v2` и `SO_625_legacy` vs `SO_608_clean` (`v4.1.0`);
 - `judge_cross_model_audit_n100.json` — независимый слепой кросс-модельный аудит судьи (`Gemini` vs `deepseek-v4.1-flash`, `n=100`, binary `κ = 0.866`).
 
