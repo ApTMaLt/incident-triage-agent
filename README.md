@@ -138,6 +138,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 - [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) — Docker chaos-фабрика и L4-восстановление
 - [COST_CASCADE_DEEPSEEK_V2_REPORT.md](docs/COST_CASCADE_DEEPSEEK_V2_REPORT.md) · [LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md) — экономика токенов и замкнутый цикл
 - [BACKLOG.md](docs/BACKLOG.md) — бэклог и история ранних этапов
+- [Ветка `research/archive`](https://github.com/ApTMaLt/incident-triage-agent/tree/research/archive) — полный R&D-архив (58 скриптов, Colab-ноутбук `LoRA`, 124 JSON-артефакта всех волн)
 
 ---
 
