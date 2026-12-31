@@ -380,7 +380,8 @@ def test_v9_lora_artifact_embedding_and_onnx_safety_lock(monkeypatch) -> None:
     assert art.requires_onnx is True
     assert art.requires_reranker is False
     assert art.pair_mode == "full_q_no_rr"
-    assert art.tau_hi == 0.74
+    assert art.version.startswith("v10_lora_v1_clean_cal")
+    assert art.tau_hi == 0.69
 
     q = np.ones(1024, dtype=np.float32)
     sig = RetrievalSignals(bm25_hit=1.0, service_match=1.0, top1_top2_dense_margin=0.2)

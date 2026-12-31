@@ -1,0 +1,37 @@
+{
+  "total_judged": 858,
+  "judge_model": "deepseek-v4.1-flash",
+  "elapsed_s": 1352.5,
+  "tokens": {
+    "prompt_tokens": 841484,
+    "completion_tokens": 144994,
+    "total_tokens": 986478
+  },
+  "verdicts_all": {
+    "OOD": 489,
+    "UNCOVERED": 254,
+    "EXACT_MATCH": 52,
+    "PARTIAL": 63
+  },
+  "verdicts_by_split": {
+    "cal": {
+      "OOD": 138,
+      "UNCOVERED": 49,
+      "EXACT_MATCH": 16,
+      "PARTIAL": 11
+    },
+    "test": {
+      "UNCOVERED": 205,
+      "PARTIAL": 52,
+      "OOD": 351,
+      "EXACT_MATCH": 36
+    }
+  },
+  "test_slice_b_strict_miss_verdicts": {
+    "UNCOVERED": 205,
+    "PARTIAL": 52,
+    "OOD": 351,
+    "EXACT_MATCH": 36
+  },
+  "blind_audit_50_path": "data/external/so_clean/blind_audit_50_so.jsonl"
+}
