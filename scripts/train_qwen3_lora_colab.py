@@ -127,7 +127,7 @@ def main() -> None:
     before = evaluate_retrieval(model, cal_queries, rb_names, rb_texts, batch_size=max(4, args.batch_size))
     print(json.dumps(before, indent=2), flush=True)
 
-    # Apply LoRA strictly to attention + MLP projection layers (keeps base weights frozen -> low VRAM & low overfitting!).
+    # Apply LoRA cleanly across sentence-transformers v3-v5 (official add_adapter API when present).
     peft_cfg = LoraConfig(
         task_type=TaskType.FEATURE_EXTRACTION,
         r=args.lora_r,
@@ -135,8 +135,14 @@ def main() -> None:
         lora_dropout=0.10,
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
     )
-    model[0].auto_model = get_peft_model(model[0].auto_model, peft_cfg)
-    model[0].auto_model.print_trainable_parameters()
+    if hasattr(model, "add_adapter"):
+        model.add_adapter(peft_cfg)
+    else:
+        peft_model = get_peft_model(model[0].auto_model, peft_cfg)
+        model[0].auto_model = peft_model
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    total = sum(p.numel() for p in model.parameters())
+    print(f"LoRA trainable params: {trainable:,} / {total:,} ({100.0 * trainable / max(total, 1):.2f}%)", flush=True)
 
     train_ds = Dataset.from_dict({
         "anchor": [t["anchor"] for t in triplets],
@@ -172,7 +178,18 @@ def main() -> None:
     trainer.train()
 
     # Merge LoRA adapter back into base model weights for clean standalone inference / ONNX export.
-    model[0].auto_model = model[0].auto_model.merge_and_unload()
+    inner = model[0].auto_model
+    if hasattr(inner, "merge_and_unload"):
+        model[0].auto_model = inner.merge_and_unload()
+        print("Merged LoRA weights via inner.merge_and_unload().", flush=True)
+    elif hasattr(model, "merge_and_unload"):
+        model.merge_and_unload()
+        print("Merged LoRA weights via model.merge_and_unload().", flush=True)
+    elif hasattr(inner, "merge_adapter"):
+        inner.merge_adapter()
+        print("Merged LoRA weights via inner.merge_adapter().", flush=True)
+    else:
+        print("Note: saving model with adapter attached (no merge_and_unload method found).", flush=True)
 
     print("\n[AFTER LoRA] Evaluating fine-tuned Qwen3-Embedding-0.6B on cal split...", flush=True)
     after = evaluate_retrieval(model, cal_queries, rb_names, rb_texts, batch_size=max(4, args.batch_size))
