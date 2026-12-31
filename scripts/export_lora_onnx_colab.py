@@ -116,7 +116,8 @@ def main() -> None:
     print("1/4 Loading & merging LoRA adapter into base Qwen3-Embedding-0.6B (fp32 for clean ONNX export)...", flush=True)
     tokenizer = AutoTokenizer.from_pretrained(str(args.base_model), padding_side="left")
     tokenizer.save_pretrained(str(args.out_dir))
-    base = AutoModel.from_pretrained(str(args.base_model), torch_dtype=torch.float32)
+    # Use eager attention for clean dynamic-shape ONNX export (avoids SDPA TracerWarnings).
+    base = AutoModel.from_pretrained(str(args.base_model), dtype=torch.float32, attn_implementation="eager")
     merged = PeftModel.from_pretrained(base, str(args.adapter_dir)).merge_and_unload()
     merged.eval()
 
@@ -166,7 +167,9 @@ def main() -> None:
     quantize_dynamic(
         model_input=str(onnx_fp32),
         model_output=str(onnx_int8),
+        op_types_to_quantize=["MatMul"],
         weight_type=QuantType.QInt8,
+        per_channel=False,
     )
     fp32_mb = onnx_fp32.stat().st_size / 1024 / 1024
     int8_mb = onnx_int8.stat().st_size / 1024 / 1024
