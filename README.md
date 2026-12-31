@@ -2,7 +2,7 @@
 
 Локальный (on-premise) **telemetry-first** ИИ-агент для триажа инцидентов и безопасного подбора команд восстановления. Главная идея — **не гонять дорогую LLM на каждом алерте**: детерминированные проверки и калиброванный локальный роутер **`SRE-Jev`** закрывают известные классы сбоев за **`<0.1 s` и `$0.00`**, а удалённая **Teacher LLM** вызывается только на новых/спорных инцидентах под контролем человека (**HITL**).
 
-![AIOps Incident Triage Agent Demo](docs/aiops_triage_demo.gif)
+![Hybrid Cost-Cascade SRE Triage v4.3.0 Overview](docs/images/01_hero_v430.png)
 
 ---
 
@@ -10,22 +10,7 @@
 
 Жёсткие текстовые правила (`strict_rule`) на реальных новых инцидентах ошибаются почти в **половине срабатываний** и полностью слепы к перефразам. **`SRE-Jev`** работает как калиброванный **локальный «фейсконтроль» (System-1)** между поиском по ранбукам и дорогой LLM:
 
-```text
-Алерт / лог + телеметрия
-   │
-   ├─► LogSanitizer + детерминированные факты (RED/USE, трейсы, config drift)
-   ├─► Гибридный поиск (Qwen3-Embedding-0.6B + BM25 + RRF, 100 ранбуков)
-   │
-   ▼
-SRE-Jev (0 MB VRAM, <1 ms сам роутер)
-   ├─ conflict сервисa или p <= tau_lo ──► SAFE_ABSTAIN (жёсткий блок кандидата)
-   ├─ повтор подтверждённого кейса ───────► ExemplarMemory (1-shot kNN, SQLite WAL) → FAST_PATH ($0.00)
-   ├─ p >= tau_hi + согласие ретривера ──► FAST_PATH (проверенный ранбук, $0.00)
-   └─ пограничный / новый инцидент ──────► SLOW_PATH (локальная или Teacher LLM + HITL)
-                                                │
-                                                ▼
-                                   CommandRiskGuardrail (3 уровня риска)
-```
+![How SRE-Jev Works — System-1 Architecture](docs/images/02_sre_jev_architecture.png)
 
 - **Слой 1 — `ExemplarMemory` (SQLite WAL):** запоминает подтверждённый инцидент с 1-го раза и ловит его повторы/переводы за `~0.08 ms` (с замком `embedding_model`, проверкой `source_file` и блокировкой негативами).
 - **Слой 2 — параметрический `SRE-Jev` (строго холодный вход без `exemplar_*`):** компактная линейная модель в JSON (`107–114 KB`, без `pickle`) поверх полного семантического взаимодействия пары `[запрос, запрос × ранбук, |запрос − ранбук|, 12 сигналов ретривера]` с Platt- и конформной калибровкой.
@@ -43,9 +28,13 @@ SRE-Jev (0 MB VRAM, <1 ms сам роутер)
 
 > **Почему сначала не копить вечно данные в `SRE-Jev`:** добавление `+300` трудных реальных кейсов (`al_v8`) в `SRE-Jev` на **замороженном** энкодере упёрлось в плато (`Real240 PR-AUC: 0.682 → 0.698`, `R6 PR-AUC: 0.800 → 0.798`), а дообучение **`18 MB LoRA v1`** подняло тот же `SRE-Jev` до **`Real240 PR: 0.876 (+0.194)`**, **`R6: 15/70 → 26/70 (1 FP)`**, **`RU top-1: 19/21 → 21/21`** и обрушило сходство sibling-ранбуков того же сервиса с `0.384` до `0.054`.
 
+![What and When to Train: ExemplarMemory -> SRE-Jev -> LoRA](docs/images/04_training_loop.png)
+
 ---
 
 ## Итоговые результаты (честные замороженные тесты)
+
+![SRE-Jev vs Rigid Rules on 132 Covered Cases](docs/images/03_jev_vs_rules.png)
 
 | Задача | Результат | Подробнее |
 |---|---|---|
@@ -131,6 +120,12 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 - **Web Ops UI (без npm):** `http://localhost:8000/ui` — живой триаж, HITL-подтверждения, кнопки `👍`/`👎`, топология и поиск по ранбукам.
 - **Telegram-бот (`aiogram 3`):** allowlist чатов, 3-уровневые бейджи риска, инлайн-кнопки одобрения.
 - **MCP-сервер (`stdio`):** `python -m src.mcp_server` (инструменты поиска ранбуков, логов, Prometheus/Loki/Jaeger/K8s).
+
+![Multimodal RCA and Telegram HITL Experience](docs/images/06_multimodal_hitl.png)
+
+### Безопасность (`CommandRiskGuardrail` и `LogSanitizer`)
+
+![3-Tier CommandRiskGuardrail and Live LogSanitizer](docs/images/05_safety_net.png)
 
 ---
 
