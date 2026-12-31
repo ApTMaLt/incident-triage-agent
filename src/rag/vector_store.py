@@ -204,6 +204,23 @@ class VectorStoreManager:
         items.sort(key=lambda entry: int(entry["metadata"].get("chunk_index", 0)))
         return items
 
+    def get_best_embedding_for_source(
+        self,
+        source_file: str,
+        query_embedding: np.ndarray | list[float],
+    ) -> np.ndarray | None:
+        """Return the normalized stored chunk embedding for source_file closest to query_embedding."""
+        with self._lock:
+            results = self.collection.get(where={"source_file": source_file}, include=["embeddings"])
+        raw_embs = results.get("embeddings")
+        if raw_embs is None or len(raw_embs) == 0:
+            return None
+        chunk_mat = np.asarray(raw_embs, dtype=np.float32)
+        chunk_mat = chunk_mat / np.maximum(np.linalg.norm(chunk_mat, axis=1, keepdims=True), 1e-8)
+        q_arr = np.asarray(query_embedding, dtype=np.float32).reshape(-1)
+        q_norm = q_arr / max(float(np.linalg.norm(q_arr)), 1e-8)
+        return chunk_mat[int(np.argmax(chunk_mat @ q_norm))]
+
     def get_all_chunks(self) -> list[dict[str, Any]]:
         """Return all stored chunks with metadata for lexical BM25 ranking."""
         with self._lock:

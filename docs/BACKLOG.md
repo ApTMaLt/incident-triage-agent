@@ -1,6 +1,6 @@
 # Backlog: SRE-Jev & SLOW_PATH Improvements
 
-> **Актуальный статус `SRE-Jev` (v4.0.0):** ниже — исторический бэклог Stage 5–6; актуальная архитектура и результаты `v3 → v4.2 → v5.1 → v7.1_prod (default) → v9 + LoRA (opt-in v4.0.0)` зафиксированы в [docs/SRE_JEV_EXPERIMENT.md](SRE_JEV_EXPERIMENT.md).
+> **Актуальный статус (v4.2.0):** ниже — исторический бэклог Stage 5–6; актуальная архитектура и полная история `SRE-Jev` зафиксированы в [docs/SRE_JEV_EXPERIMENT.md](SRE_JEV_EXPERIMENT.md).
 
 ## 1. [DONE — Stage 5 & Stage 6] `service-dropout`, `service_mismatch` split & 3-zone `SAFE_ABSTAIN`
 

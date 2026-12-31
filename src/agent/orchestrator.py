@@ -293,15 +293,8 @@ class AgentOrchestrator:
             doc_embedding: np.ndarray | None = None
             if need_pair_emb and store is not None and top_source and len(embedding) > 0:
                 try:
-                    got = store.collection.get(where={"source_file": top_source}, include=["embeddings"])
-                    raw_embs = got.get("embeddings")
-                    if raw_embs is not None and len(raw_embs) > 0:
-                        chunk_mat = np.asarray(raw_embs, dtype=np.float32)
-                        chunk_mat = chunk_mat / np.maximum(np.linalg.norm(chunk_mat, axis=1, keepdims=True), 1e-8)
-                        q_arr = np.asarray(embedding, dtype=np.float32).reshape(-1)
-                        q_norm = q_arr / max(float(np.linalg.norm(q_arr)), 1e-8)
-                        doc_embedding = chunk_mat[int(np.argmax(chunk_mat @ q_norm))]
-                except (RuntimeError, ValueError, OSError, KeyError) as doc_exc:
+                    doc_embedding = store.get_best_embedding_for_source(top_source, embedding)
+                except (RuntimeError, ValueError, OSError, KeyError, AttributeError) as doc_exc:
                     logger.debug("Skipping live top-1 doc embedding lookup: %s", doc_exc)
             rerank_score = 0.0
             if active_model is not None and active_model.requires_reranker:

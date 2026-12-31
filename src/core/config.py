@@ -16,7 +16,7 @@ class Settings(BaseSettings):
 
     # Application Metadata
     app_name: str = "AIOps Incident Triage Agent"
-    app_version: str = "1.3.0"
+    app_version: str = "4.2.0"
     debug: bool = False
     log_level: str = "INFO"
 

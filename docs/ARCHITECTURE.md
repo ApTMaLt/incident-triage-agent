@@ -52,6 +52,7 @@ flowchart TD
 
 ## Reliability, Security & Verified Status
 
+- **Deployment Model (`single-replica on-prem appliance`):** в текущей версии `SQLite`, `ChromaDB PersistentClient`, in-memory `MetricsRegistry`, семафор GPU и фоновый воркер `alert_queue` работают внутри **одного** процесса `api` (`--workers 1`). Горизонтальное масштабирование требует выноса очереди, состояния и векторов в PostgreSQL + `pgvector`. Для любого нелокального запуска обязательно выставлять `ALLOW_UNAUTHENTICATED=false` и `API_KEY`.
 - **Single-Owner Topology:** Only the `api` container mounts `api_data:/app/data`; `bot` talks via HTTP (`API_BASE_URL=http://api:8000`).
 - **Deterministic Safety Net:** `LogSanitizer` masks credentials before storage, LLM calls, and log summarization; `CommandRiskGuardrail` enforces `SAFE_READONLY` / `NEEDS_APPROVAL` / `DESTRUCTIVE_BLOCKED` on both runbook templates and generic config-drift rollbacks.
 - **Verification & CI:** `ruff check .` clean, **`310` pytest checks across `42` files**, `promtool check rules`, and Docker smoke test.

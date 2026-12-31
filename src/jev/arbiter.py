@@ -482,10 +482,14 @@ class SREJevArbiter:
                 "detected_service": detected_service,
                 "doc_embedding": doc_embedding,
             }
-        # Fast inline path for compact scalar scoring (8 or 11 dim) avoids thread-pool overhead.
+        # Fast inline path for compact scalar (8/11d) and linear pair_mode (3084d dot product, <0.2ms)
+        # avoids ThreadPoolExecutor overhead and prevents hung-thread pool exhaustion.
         if (
             model is not None
-            and model.feature_dim in {SCALAR_FEATURE_COUNT, V3_SCALAR_FEATURE_COUNT}
+            and (
+                model.feature_dim in {SCALAR_FEATURE_COUNT, V3_SCALAR_FEATURE_COUNT}
+                or (model.pair_mode is not None and model.model_type == "linear")
+            )
             and timeout_seconds is None
         ):
             try:

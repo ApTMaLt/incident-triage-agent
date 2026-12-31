@@ -307,7 +307,7 @@ def test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut(monkeypatch, tmp_path)
         "get_vector_store",
         lambda: SimpleNamespace(
             generate_embeddings=lambda xs, is_query=False: [q_weak],
-            collection=SimpleNamespace(get=lambda **kw: {"embeddings": [orth.tolist()]}),
+            get_best_embedding_for_source=lambda src, q: orth,
         ),
     )
     _, _, _, weak_route = orch._try_fast_path("unrelated nginx config question", "nginx", 0.0)
@@ -318,7 +318,7 @@ def test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut(monkeypatch, tmp_path)
         "get_vector_store",
         lambda: SimpleNamespace(
             generate_embeddings=lambda xs, is_query=False: [q_strong],
-            collection=SimpleNamespace(get=lambda **kw: {"embeddings": [base.tolist()]}),
+            get_best_embedding_for_source=lambda src, q: base,
         ),
     )
     monkeypatch.setattr(orch_mod, "check_service_health", lambda svc: {"status": "unknown"})
