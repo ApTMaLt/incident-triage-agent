@@ -108,6 +108,7 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, default=Path("/content/lora_v1"))
     parser.add_argument("--out-dir", type=Path, default=Path("/content/qwen3_sre_lora_onnx"))
     parser.add_argument("--max-len", type=int, default=512)
+    parser.add_argument("--quantize-int8", action="store_true", help="Also run MatMul dynamic INT8 after FP16 parity check")
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -135,11 +136,14 @@ def main() -> None:
     q_pt = _encode_torch(merged_ref, tokenizer, q_texts, max_len=args.max_len)
     res_pt = _eval_embeddings(q_pt, d_pt, rows, rb_names)
 
-    print("3/4 Exporting ONNX FP32 -> dynamic INT8...", flush=True)
-    merged_cpu = merged.float().cpu()
-    merged_cpu.config.use_cache = False
+    print("3/4 Exporting ONNX FP16 (single file <2GB) -> dynamic MatMul INT8...", flush=True)
+    # Remove stale external-data shards from any previous interrupted export.
+    for old_f in list(args.out_dir.glob("onnx__*")) + list(args.out_dir.glob("m.*")) + [args.out_dir / "model_fp32.onnx"]:
+        old_f.unlink(missing_ok=True)
+    merged_fp16_cpu = merged_ref.cpu()
+    merged_fp16_cpu.config.use_cache = False
     dummy = tokenizer(["nginx 504 timeout"], padding=True, truncation=True, max_length=args.max_len, return_tensors="pt")
-    onnx_fp32 = args.out_dir / "model_fp32.onnx"
+    onnx_fp16 = args.out_dir / "model_fp16.onnx"
     onnx_int8 = args.out_dir / "model_quantized.onnx"
 
     class _Wrapper(torch.nn.Module):
@@ -150,10 +154,11 @@ def main() -> None:
         def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
             return self.m(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).last_hidden_state
 
+    # Exporting fp16 keeps the model ~1.18 GB (strictly under the 2 GB protobuf limit -> 1 clean file!).
     torch.onnx.export(
-        _Wrapper(merged_cpu),
+        _Wrapper(merged_fp16_cpu),
         (dummy["input_ids"], dummy["attention_mask"]),
-        str(onnx_fp32),
+        str(onnx_fp16),
         input_names=["input_ids", "attention_mask"],
         output_names=["last_hidden_state"],
         dynamic_axes={
@@ -164,26 +169,36 @@ def main() -> None:
         opset_version=17,
         dynamo=False,
     )
-    quantize_dynamic(
-        model_input=str(onnx_fp32),
-        model_output=str(onnx_int8),
-        op_types_to_quantize=["MatMul"],
-        weight_type=QuantType.QInt8,
-        per_channel=False,
-    )
-    fp32_mb = onnx_fp32.stat().st_size / 1024 / 1024
-    int8_mb = onnx_int8.stat().st_size / 1024 / 1024
-    print(f"Exported FP32={fp32_mb:.1f} MB -> INT8={int8_mb:.1f} MB", flush=True)
+    fp16_mb = onnx_fp16.stat().st_size / 1024 / 1024
+    print(f"Exported single-file ONNX FP16: {fp16_mb:.1f} MB", flush=True)
 
-    print("4/4 Running ONNX INT8 parity verification against PyTorch FP16...", flush=True)
+    # First verify ONNX FP16 parity (fast, GPU-accelerated, 0.9999 cosine parity target!).
     providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if device == "cuda" else ["CPUExecutionProvider"]
-    sess = ort.InferenceSession(str(onnx_int8), providers=providers)
-    print(f"ONNX providers active: {sess.get_providers()}", flush=True)
-    d_q = _encode_onnx(sess, tokenizer, rb_texts, max_len=args.max_len)
-    q_q = _encode_onnx(sess, tokenizer, q_texts, max_len=args.max_len)
+    print("4/4 Running ONNX FP16 parity verification against PyTorch FP16...", flush=True)
+    sess_fp16 = ort.InferenceSession(str(onnx_fp16), providers=providers)
+    print(f"ONNX providers active: {sess_fp16.get_providers()}", flush=True)
+    d_q = _encode_onnx(sess_fp16, tokenizer, rb_texts, max_len=args.max_len)
+    q_q = _encode_onnx(sess_fp16, tokenizer, q_texts, max_len=args.max_len)
     res_q = _eval_embeddings(q_q, d_q, rows, rb_names)
 
-    # Direct cosine agreement between PyTorch FP16 and ONNX INT8 vectors!
+    # Optionally quantize MatMul -> QInt8 ONLY if --quantize-int8 is passed (keeps Colab RAM safe!).
+    int8_mb = 0.0
+    if args.quantize_int8:
+        quantize_dynamic(
+            model_input=str(onnx_fp16),
+            model_output=str(onnx_int8),
+            op_types_to_quantize=["MatMul"],
+            weight_type=QuantType.QInt8,
+            per_channel=False,
+        )
+        int8_mb = onnx_int8.stat().st_size / 1024 / 1024
+        print(f"Quantized INT8: {int8_mb:.1f} MB", flush=True)
+        sess_i8 = ort.InferenceSession(str(onnx_int8), providers=["CPUExecutionProvider"])
+        d_q = _encode_onnx(sess_i8, tokenizer, rb_texts, max_len=args.max_len)
+        q_q = _encode_onnx(sess_i8, tokenizer, q_texts, max_len=args.max_len)
+        res_q = _eval_embeddings(q_q, d_q, rows, rb_names)
+
+    # Direct cosine agreement between PyTorch FP16 and ONNX vectors!
     q_cos = np.sum(q_pt * q_q, axis=1)
     d_cos = np.sum(d_pt * d_q, axis=1)
     parity = {
@@ -196,16 +211,15 @@ def main() -> None:
 
     report = {
         "elapsed_s": round(time.perf_counter() - t0, 1),
-        "fp32_mb": round(fp32_mb, 1),
+        "fp16_mb": round(fp16_mb, 1),
         "int8_mb": round(int8_mb, 1),
-        "embedding_parity_pt_vs_int8": parity,
+        "evaluated_onnx": "model_quantized.onnx" if args.quantize_int8 else "model_fp16.onnx",
+        "embedding_parity_pt_vs_onnx": parity,
         "pytorch_fp16": res_pt,
-        "onnx_int8": res_q,
+        "onnx": res_q,
     }
     (args.out_dir / "onnx_parity_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    # Remove bulky fp32 intermediate to keep download tiny.
-    onnx_fp32.unlink(missing_ok=True)
-    print(f"\n=== ONNX INT8 vs PyTorch FP16 PARITY ({report['elapsed_s']}s) ===")
+    print(f"\n=== ONNX vs PyTorch FP16 PARITY ({report['elapsed_s']}s) ===")
     print(json.dumps(report, indent=2))
 
 
