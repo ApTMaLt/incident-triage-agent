@@ -626,3 +626,32 @@ Strict unedited labels across `cal` (`n=533` neg) and `SO_625` (`n=625` neg) con
 - **`data/jev_models/router_model.json`** remains **`v7.1_prod` (`107.2 KB`, base FastEmbed `Qwen/Qwen3-Embedding-0.6B-Q`)** so fresh git clones, CI, and Docker work out of the box without a `1.19 GB` ONNX binary.
 - **`data/jev_models/router_model_v9_lora.json`** (`~107 KB`, collapsed `3,084`-weight linear JSON, `v9_lora_meta_s12_fq_no_rr@0.010`, `tau_hi=0.74`) ships alongside it with a **dual fail-safe lock**: `embedding_model = "Qwen/Qwen3-Embedding-0.6B-LoRA-v1"` **and** `requires_onnx = true`. `SREJevArbiter` refuses to score `v9` on base `Qwen3` or whenever `EMBEDDING_ONNX_PATH` is unset (`reason="embedding_model_mismatch"`).
 - Enable locally via `.env`: `EMBEDDING_MODEL=Qwen/Qwen3-Embedding-0.6B-LoRA-v1`, `EMBEDDING_ONNX_PATH=./data/external/lora_v1/model_fp16.onnx` (with sibling `tokenizer.json`), `EMBEDDING_WHOLE_RUNBOOK=true`, `JEV_MODEL_PATH=./data/jev_models/router_model_v9_lora.json`, `JEV_EXEMPLAR_SIM_THRESHOLD=0.90`, then `python scripts/index_runbooks.py --clean --whole`.
+
+## Stage 19 — Архитектурный вывод о правилах и честная таблица «по обученным ранбукам»
+
+### Какие правила оставлять, а какие — нет
+
+1. **Жёсткие текстовые правила выбора ранбука (`strict_rule` по regex/token) как *самостоятельный роутер* больше не нужны.** На реальных будущих постах они уступают `SRE-Jev` по надёжности (`Real240`: `28.6%` vs **`100%` Precision**; `R6`: `60.0–60.7%` vs **`95.8%` Precision**) и слепы к перефразам (`0/44` на `E2E69`). Их место — **быть входными признаками внутри `SRE-Jev`** (`bm25_hit`, `bm25_is_top1`, `service_match`, `has_fatal_keyword`, `has_exception_token`), чтобы калиброванный роутер сам взвешивал совпадение ключевых слов и семантику пары `[q, q*d, |q-d|, x12]`.
+2. **Детерминированные *safety-* и *telemetry-*правила остаются навсегда** (здесь нужна гарантия, а не вероятность):
+   - **`CommandRiskGuardrail`** (`SAFE_READONLY` / `NEEDS_APPROVAL` / `DESTRUCTIVE_BLOCKED`);
+   - **`service_mismatch == 1 → SAFE_ABSTAIN`** (ранбук одного сервиса никогда не уйдёт в `FAST_PATH` для другого);
+   - **`LogSanitizer`** (маскировка токенов/паролей/JWT до хранения и LLM);
+   - **Телеметрия и `config_drift`** (`RED/USE`, `cascade_earliest_onset`, `pg_settings` diff — чтение фактов, не классификация текста).
+3. **Внедрение в реальную эксплуатацию:** начинать с HITL-цикла (`FAST_PATH` только при `p >= tau_hi` + `FPR <= 1%`, остальное → LLM → кнопки `👍`/`👎`). Первые `300–500` реальных инцидентов одного стека и формата логов дают несравнимо больший прирост recall для `LoRA v2`, чем разношёрстный открытый StackOverflow.
+
+### Честная таблица: «из всех трейсов» vs «только по обученным с реальным ранбуком» (`SRE-Jev v9 + LoRA @ 0.010`, `tau=0.74`, `wrong_rb_fp = 0` везде)
+
+В `train` (`r5_train + r6_train + al_v8 + dev_exp` / `train_triplets.jsonl`) положительные примеры покрывают **`91` из `100` ранбуков** (`69` из них — с реальными SO-постами, остальные — только синтетические перефразы `dev_exp`).
+
+| Набор (всего трейсов) | Есть реальный ранбук (`all_exact`) | Обучались на этом ранбуке (`seen_in_train`) | Из них реальные SO-примеры (`seen_real`) | Потолок ретривера (`top-1 ok`) | `strict_rule` (`TP`, `FP`, `Prec`) | **`v9 + LoRA`** (`по всем` / `по обученным` / `по seen_real`) | `v9` `FP` (`wrong_rb`) |
+|---|---:|---:|---:|---:|---|---|---|
+| **`Real240`** (`n=240`, `2019–2026`) | `18/240` (`7.5%`) | `17/18` (`1` zero-shot!) | `7/18` *(5 — по 1–2 шт.!)* | `16/18` (`15/17` seen, `6/7` real) | `7/18`, **`14` FP** (`33.3%`)* | **`5/18` (`27.8%`)** / `4/17` (`23.5%`) / `0/7` *(+`1/1` zero-shot!)* | **`0` (`0`)** |
+| **`real_v6_test`** (`n=158`, `2020–2026`) | `70/158` (`44.3%`) | **`70/70`** (`100%`) | `48/70` | **`65/70`** (`92.9%`) | `36/70`, **`24` FP** (`60.0%`) | **`23/70` (`35.4%` от `top-1`)** / `23/70` (`32.9%`) / **`16/48` (`33.3%`)** | **`1` (`0`)** (`95.8%` Prec) |
+| **`E2E69`** (`n=69`, EN+RU перефразы) | `44/69` (`63.8%`) | **`44/44`** (`100%`) | `34/44` | **`42/44`** (`95.5%`, **`RU 21/21`**) | **`0/44`**, `0` FP (`0%`) | **`21/44` (`50.0%` от `top-1`)** / `21/44` (`47.7%`) / **`17/34` (`50.0%`)** | `1`† (**`0`**) |
+
+*\*Примечание к `Real240 strict_rule`: на `top-1` от `LoRA + whole-runbook` вышло `7 TP / 14 FP` (`33.3%` Prec); на собственном чанкованном `top-1` из Stage 12 (`jev_v5_real_eval.json`) было `6 TP / 15 FP` (`28.6%` Prec).*
+*†Примечание к `E2E69`: единственный «FP» (`p=0.940`) — неразмеченный пост из `SO_holdout` (`"How to reset Postgres' primary key sequence..."` → `postgresql_sequence_out_of_sync.md`), замороженные метки не тронуты; ошибок выбора чужого ранбука **`wrong_rb_fp = 0`** на всех трёх наборах.*
+
+**Честный вывод из разбивки:**
+1. На `Real240` **`92.5%` постов (`222/240`) вообще не имели ранбука в базе**, а из `18` покрытых только **`7`** имели реальные SO-примеры в `train` (5 из них — по 1–2 примера!). Поэтому судить о recall по «`5/240`» некорректно, а честные цифры на по-настоящему обученных ранбуках — **`33–35%` recall при `95.8%` Precision на реальных постах `real_v6_test`** и **`50%` recall (`0` wrong-runbook FP) на жёстких EN+RU перефразах `E2E69`**, где правила дают **`0%`**.
+2. В `0/7` на `seen_real` внутри `Real240` честно видно, что при 1–2 реальных примерах на редкий ранбук (плюс `k3s localhost:8080` `p=0.503` и `systemd unit not found` `p=0.495` ниже `tau=0.74`) роутер осторожничает и отправляет кейс в `SLOW_PATH` к LLM. Именно это и закрывается потоком реальных тикетов компании.
