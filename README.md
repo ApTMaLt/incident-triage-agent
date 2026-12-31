@@ -26,7 +26,7 @@
 | **`SRE-Jev`** (JSON-роутер) | Раз в неделю или каждые **`+50–100`** `👍`/`👎` | `~20 s` на CPU (без GPU) | Перекалибрует пороги `tau_hi/tau_lo` и уточняет границу под свой стек |
 | **`LoRA`** (энкодер `Qwen3-0.6B`) | Когда **`SRE-Jev` упёрся в потолок** (`+300–500` реальных инцидентов) | `~12 min` на GPU | Реально раздвигает классы в векторном пространстве |
 
-> **Почему сначала не копить вечно данные в `SRE-Jev`:** добавление `+300` трудных реальных кейсов (`al_v8`) в `SRE-Jev` на **замороженном** энкодере упёрлось в плато (`Real240 PR-AUC: 0.682 → 0.698`, `R6 PR-AUC: 0.800 → 0.798`), а дообучение **`18 MB LoRA v1`** подняло тот же `SRE-Jev` до **`Real240 PR: 0.876 (+0.194)`**, **`R6: 15/70 → 26/70 (1 FP)`**, **`RU top-1: 19/21 → 21/21`** и обрушило сходство sibling-ранбуков того же сервиса с `0.384` до `0.054`.
+> **Почему сначала не копить вечно данные в `SRE-Jev`:** добавление `+300` трудных реальных кейсов (`al_v8`) в `SRE-Jev` на **замороженном** энкодере упёрлось в плато (`Real240 PR-AUC: 0.682 → 0.698`, `R6 PR-AUC: 0.800 → 0.798`), а дообучение **`18 MB LoRA v1`** подняло тот же `SRE-Jev` (`v10.1`, гибридный `sum_rrf`) до **`Real240 PR: 0.833 (+0.151)`**, **`R6: 15/70 → 22/70 (1 FP)`**, **`RU top-1: 19/21 → 21/21`** и обрушило сходство sibling-ранбуков того же сервиса с `0.384` до `0.054`.
 
 ![What and When to Train: ExemplarMemory -> SRE-Jev -> LoRA](docs/images/04_training_loop.png)
 
@@ -38,9 +38,10 @@
 
 | Задача | Результат | Подробнее |
 |---|---|---|
-| **Надёжность `SRE-Jev` vs правила** (`132` реальных и перефразированных кейса с ранбуком в базе) | Правила: **`43/132` (`32.6%`) и `38` ошибок** (47% ложных). Opt-in `SRE-Jev + LoRA`: **`60/132` (`45.5%`) и всего `2` ошибки** (`0` чужих ранбуков, **`0.33%`** FP на `608` чистых SO-негативах) | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
-| **Реальные тикеты из будущего** (обучение ≤2018, тест 2019–2026) | Default в git (`v7.1`, FastEmbed): **`22%` / `21%` recall**, **`0–1` FP** (`100%` / `94%` Prec). Opt-in `v10 + LoRA v1`: **`28%` / `37%` recall**, **`0–1` FP** (`100%` / `96.3%` Prec) | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
-| **Жёсткие перефразы EN + RU** (`44` кейса, где правила = `0/44`) | Default `v7.1`: **`17/44` (`0` FP)**. Opt-in `v10 + LoRA v1`: **`29/44` (`65.9%`)**; потолок ретривера с LoRA **`42/44` (`RU 21/21`)** | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
+| **Надёжность `SRE-Jev` vs правила** (`132` реальных и перефразированных кейса с ранбуком в базе) | Правила: **`43/132` (`32.6%`) и `38` ошибок** (47% ложных). Opt-in `v10.1 + LoRA v1` (`hybrid sum_rrf`): **`50/132` (`37.9%`) и всего `2` ошибки** (`0` чужих ранбуков, **`0.33%`** FP на `608` чистых SO-негативах, **`0.96%`** на legacy `625`) | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
+| **Реальные тикеты из будущего** (обучение ≤2018, тест 2019–2026) | Default в git (`v7.1`, FastEmbed): **`22%` / `21%` recall**, **`0–1` FP** (`100%` / `94%` Prec). Opt-in `v10.1 + LoRA v1`: **`28%` / `31%` recall**, **`0–1` FP** (`100%` / `95.7%` Prec) | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
+| **Жёсткие перефразы EN + RU** (`44` кейса, где правила = `0/44`) | Default `v7.1`: **`17/44` (`0` FP)**. Opt-in `v10.1 + LoRA v1`: **`23/44` (`52.3%`, `1` FP, `0` wrb)**; потолок ретривера с LoRA **`42/44` (`RU 21/21`)** | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
+| **Живой in-stack Docker-стек** (`in_stack_v1`, `336/336`, `TEST n=144` со сдвигом `/orders → /billing` и форматов) | Правила: `47/102` (`46.1%`). `v10.1_cold`: `39/102` (`100%` Prec, `42/42` OOD). **`v10.1 + 1-shot (>= 0.85)`:** **`74/102` (`72.5%`, `100%` Prec, `0` FP, `42/42` OOD)** | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
 | **Аудит разметчика** (`Gemini` vs `deepseek-v4.1-flash`, слепой кросс-модельный, `n=100`*) | 4-class **`κ = 0.750`** (`82%`), binary **`κ = 0.866`** (`94%`), совпадение ID ранбука **`31/31` (`100%`)** | [judge_cross_model_audit_n100.json](benchmarks/results/judge_cross_model_audit_n100.json) |
 | **Внешний `RCAEval RE1–RE3`** (локализация корневой причины) | Метрики: **`127/165` (`77.0%` T1)**. + Трейсы: **`99/120` (`82.5%` T1)**. + Логи (opt-in `poisson_wald`): **`80/114` (`70.2%` T1)** | [RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) |
 | **Docker Chaos & Live L4** (`unseen_v2/v3/v4`, `incident_factory`) | RED L1 **`6/6`**, **`7/8`**, **`6/6`**; `config_drift` **`4/4`**; безопасное восстановление Track A/B/C через `CommandRiskGuardrail` | [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) |
@@ -154,7 +155,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 
 ```bash
 ruff check .
-pytest -q          # 317 passed (43 files)
+pytest -q          # 318 passed (43 files)
 ```
 
 Код (`src/`, `scripts/`, `tests/`) — [MIT License](LICENSE). Ранбуки в `data/runbooks/`, адаптированные из StackOverflow, — **CC BY-SA** со ссылками на источники.
