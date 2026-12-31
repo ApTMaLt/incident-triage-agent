@@ -19,7 +19,7 @@
   3. **Усиление (opt-in `v4.1.0`) — контрастивный `LoRA v1` (`18 MB`) на `Qwen3-Embedding-0.6B` + цельные ранбуки (`1,600` символов) + чистый `so_cal`:** **`60/132` (`45.5%`) против правил `43/132` (`32.6%`, `38` ошибок!)**, **`Real240 PR-AUC: 0.682 → 0.876` (`5/18, 0 FP`)**, **`R6: 26/70, 1 FP` (`96.3%` Prec)**, **`E2E69: 29/44` (`65.9%`)**, **`SO_608_clean: 2/608 (0.33%, TP=15, wrb=0)`** *(legacy: `11/625`)*.
 - **Структура репозитория:** `src/` (чистый runtime-код), `data/` (каталог `100` ранбуков и веса моделей), `benchmarks/results/` (замороженные json/jsonl артефакты и [оглавление](benchmarks/README.md)).
 - **Статус:** **`310` pytest-тестов (`42` файла)**, `ruff` чистый, **`Qwen/Qwen3-Embedding-0.6B-Q` (`1024d`, FastEmbed ONNX без Ollama)**, дефолт в git **`SRE-Jev v7.1_prod` (`107.2 KB`)** + opt-in **`v10 + LoRA v1` (`router_model_v9_lora.json`, двойной замок `embedding_model` + `requires_onnx`, `ONNX FP16 parity 0.999994`)**.
-- **С чего начать чтение:** [PROJECT_SUMMARY.md](docs/PROJECT_SUMMARY.md) (1-страничная сводка) · [ARCHITECTURE.md](docs/ARCHITECTURE.md) (схема модулей и `SRE-Jev`) · [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) (вся история `v1 → v9`) · [RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) (`RE1–RE3`) · [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) (Docker chaos + L4) · [BACKLOG.md](docs/BACKLOG.md).
+- **С чего начать чтение:** [PROJECT_SUMMARY.md](docs/PROJECT_SUMMARY.md) (1-страничная сводка) · [ARCHITECTURE.md](docs/ARCHITECTURE.md) (схема модулей и `SRE-Jev`) · [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) (вся история `v1 → v10`) · [RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) (`RE1–RE3`) · [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) (Docker chaos + L4) · [BACKLOG.md](docs/BACKLOG.md).
 
 ### Почему нужны оба слоя: исторический замер `signature_matcher` vs `ExemplarMemory` (EN ↔ RU)
 *(Исторический пример на раннем энкодере `paraphrase-multilingual-MiniLM-L12-v2`, `sim_threshold=0.80`; текущий стек работает на `Qwen/Qwen3-Embedding-0.6B-Q` + opt-in `LoRA`.)* Эталон (1-й раз, ушёл в Teacher LLM → подтверждён → сохранён 1-shot): `FATAL: canceling statement due to lock timeout on relation orders`:
@@ -157,7 +157,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `MAX_CONCURRENT_INFERENCES` | Лимит параллельных запросов к GPU | `1` |
 | `EMBEDDING_MODEL` | Модель эмбеддингов FastEmbed (единая ONNX-модель локально и в CI, без Ollama) | `Qwen/Qwen3-Embedding-0.6B-Q` |
 | `EMBEDDING_ONNX_PATH` | Opt-in путь к локальному `model_fp16.onnx` (LoRA) с соседним `tokenizer.json` | *(пусто)* |
-| `EMBEDDING_WHOLE_RUNBOOK` | Opt-in индексация 1 цельного документа на ранбук (`<= 1600` символов, профиль LoRA `v9`) | `false` |
+| `EMBEDDING_WHOLE_RUNBOOK` | Opt-in индексация 1 цельного документа на ранбук (`<= 1600` символов, профиль `LoRA v1 / v10`) | `false` |
 | `FASTEMBED_CACHE_DIR` | Постоянный каталог кэша модели | `./data/fastembed_cache` |
 | `COSINE_THRESHOLD` | Опциональный жёсткий порог отсечки дистанции (по умолчанию выключен — ранжирование через RRF + `SRE-Jev`) | *(пусто / `None`)* |
 | `RRF_K` | Параметр слияния рангов Reciprocal Rank Fusion | `60` |
@@ -176,9 +176,9 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `STATE_DB_PATH` | Путь к SQLite БД для дедупликации, истории инцидентов и аудита HITL | `./data/state.db` |
 | `EVENT_LOGS_PATH` | Путь к CSV-журналу событий для Process Mining (DFG) | `./data/event_logs/historical_traces.csv` |
 | `JEV_ENABLED` | Включить CPU-роутер `SRE-Jev` (`FAST_PATH` / `SLOW_PATH` / `SAFE_ABSTAIN`) | `true` |
-| `JEV_MODEL_PATH` | Путь к JSON-артефакту роутера (`router_model.json` = `v7.1_prod`, `router_model_v9_lora.json` = opt-in `v9`) | `./data/jev_models/router_model.json` |
+| `JEV_MODEL_PATH` | Путь к JSON-артефакту роутера (`router_model.json` = `v7.1_prod`, `router_model_v9_lora.json` = opt-in `v10 + LoRA v1`) | `./data/jev_models/router_model.json` |
 | `JEV_EXEMPLAR_PATH` | Путь к общей памяти эталонов `ExemplarMemory` (`.db` включает SQLite WAL, `.json` — legacy JSON) | *(см. `.env.example`)* |
-| `JEV_EXEMPLAR_SIM_THRESHOLD` | Порог косинусного сходства 1-shot `ExemplarMemory` (`0.80` для base, **`0.90`** для LoRA `v9`) | `0.80` |
+| `JEV_EXEMPLAR_SIM_THRESHOLD` | Порог косинусного сходства 1-shot `ExemplarMemory` (`0.80` для base, **`0.90`** для `LoRA v1 / v10`) | `0.80` |
 | `JEV_CONFIDENCE_THRESHOLD` | Fallback-порог вероятности для `FAST_PATH` (перекрывается `tau_hi` внутри JSON-артефакта) | `0.90` |
 | `TELEGRAM_BOT_TOKEN` | Токен Telegram-бота (маскируется в логах) | *(пусто)* |
 | `ALLOWED_TELEGRAM_CHAT_IDS` | Опциональный allowlist chat ID через запятую | *(пусто)* |
@@ -221,34 +221,35 @@ docker compose --profile monitoring up --build -d
   - **Слой 1 — `ExemplarMemory` (1-shot kNN, SQLite WAL):** ловит подтверждённые повторы и переводы с 1-го примера за `<1 ms` (требует совпадения `embedding_model`, `best_pos_source == top_source` и победы над негативными эталонами).
   - **Слой 2 — параметрический `SRE-Jev` (строго холодный `(0,0,0)` вход без `exemplar_*`):** свёрнутый линейный JSON поверх **`[q, q * d, |q - d|, x12]` (`3,084` веса, `0 ms MiniLM`)** с Platt- и конформной калибровкой `tau_hi/tau_lo`.
   - **Дефолт в git:** `data/jev_models/router_model.json` = **`v7.1_meta_s12_fq_no_rr@0.000`** (`107.2 KB`, `tau=0.93`, `R6: 15/70, 1 FP`, `Real240: 4/18, 0 FP`, `SO_625: 3/625 = 0.48%`).
-  - **Opt-in `v4.1.0` (`LoRA v1` + цельные ранбуки + чистый `so_cal`):** `data/jev_models/router_model_v9_lora.json` (`v10_lora_v1_clean_cal@0.020`, `tau=0.69`, **`60/132` (`45.5%`)**, **`Real240 = 5/18, 0 FP (PR=0.876)`**, **`R6 = 26/70, 1 FP (96.3%)`**, **`E2E69 = 29/44`**, **`SO_608_clean = 2/608 (0.33%)`** / `SO_625_legacy = 11/625`), защищён **двойным замком** (`embedding_model = "Qwen/Qwen3-Embedding-0.6B-LoRA-v1"` + `requires_onnx = true`). Подробная история `v1 → v10` и дуэль `LoRA v1 vs v2`: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
+  - **Opt-in `v4.1.0` (`LoRA v1` + цельные ранбуки + чистый `so_cal`):** `data/jev_models/router_model_v9_lora.json` (`v10_lora_v1_clean_cal@0.020`, `tau=0.69`, **`60/132` (`45.5%`)**, **`Real240 = 5/18, 0 FP (PR=0.876)`**, **`R6 = 26/70, 1 FP (96.3%)`**, **`E2E69 = 29/44`**, **`SO_608_clean = 2/608 (0.33%)`** / `SO_625_legacy = 11/625`), защищён **двойным замком** (`embedding_model = "Qwen/Qwen3-Embedding-0.6B-LoRA-v1"` + `requires_onnx = true`). Веса `model_fp16.onnx` + `tokenizer.json` + `qwen3_sre_lora_merged.tar.gz` — в [GitHub Release `v4.0.0`](https://github.com/ApTMaLt/incident-triage-agent/releases/tag/v4.0.0) (одинаковые для `v4.0.0` и `v4.1.0`). Подробная история `v1 → v10`: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
 
-#### Честная точность `SRE-Jev v9 + LoRA`: не по всем логам подряд, а по обученным ранбукам
+#### Честная точность `SRE-Jev`: не по всем логам подряд, а по обученным ранбукам
 **Итог по всем `132` кейсам, на которые в базе был реальный ранбук (`Real240 + real_v6_test + E2E69`):**
 - **Правила (`strict_rule`):** поймали **`43/132` (`32.6%`)** — и **`38` раз ошиблись** (почти **каждый второй ответ — ложный**).
-- **`SRE-Jev v9 + LoRA`:** поймал **`49/132` (`37.1%`)** — и ошибся всего **`2` раза** (**в 19 раз меньше ошибок**, точность **`96%`**, **`0` чужих ранбуков**!).
+- **`SRE-Jev v9` (`LoRA v1`, до чистки `so_cal`, `tau=0.74`):** **`49/132` (`37.1%`)**, `2` ошибки (`SO_625_legacy = 4/625`, `SO_608_clean = 0/608`).
+- **`SRE-Jev v10` (`LoRA v1` + чистый `so_cal`, opt-in `v4.1.0`, `tau=0.69`):** **`60/132` (`45.5%`)**, `2` ошибки на `Real240/R6/E2E69` (`SO_608_clean = 2/608 = 0.33%`, `SO_625_legacy = 11/625 = 1.76%`, **`0` чужих ранбуков** на всех 4 наборах!).
 
-В `train` положительные примеры покрывают `91/100` ранбуков (`69` — с реальными SO-постами, остальные — перефразы `dev_exp`). На всех трёх наборах **`wrong_rb_fp = 0`** (ни одного неверного ранбука в `FAST_PATH`):
+В `train` положительные примеры покрывают `91/100` ранбуков (`69` — с реальными SO-постами, остальные — перефразы `dev_exp`). Разбивка по `seen` / `real SO` (измерено на `v9 @ 0.74`, `wrong_rb_fp = 0` везде):
 
-| Набор (всего) | Есть реальный ранбук | Обучались (`seen` / `real SO`) | Потолок ретривера (`top-1`) | `strict_rule` (`TP`, `FP`, `Prec`) | **`v9 + LoRA`** (`все` / `seen` / `real SO`) | `v9` `FP` |
+| Набор (всего) | Есть реальный ранбук | Обучались (`seen` / `real SO`) | Потолок ретривера (`top-1`) | `strict_rule` (`TP`, `FP`, `Prec`) | `v9 @ 0.74` (`все` / `seen` / `real SO`) | **`v10 @ 0.69`** (`TP`, `FP`) |
 |---|---:|---|---:|---|---|---|
-| **`Real240`** (`240`, 2019–2026) | `18` (`222` без ранбука!) | `17` / `7` *(5 — по 1–2 шт.)* | `16/18` | `7/18`, **`14` FP** (`33.3%`)* | **`5/18`** / `4/17` / `0/7` *(+`1/1` zero-shot)* | **`0`** (`0` wrb) |
-| **`real_v6_test`** (`158`, 2020–2026) | `70` | **`70`** / `48` | **`65/70`** (`92.9%`) | `36/70`, **`24` FP** (`60.0%`) | **`23/70` (`35.4%` от `top-1`)** / `23/70` / **`16/48`** | **`1`** (`0` wrb, `95.8%`) |
-| **`E2E69`** (`69`, EN+RU перефразы) | `44` | **`44`** / `34` | **`42/44`** (**`RU 21/21`**) | **`0/44`**, `0` FP (`0%`) | **`21/44` (`50.0%` от `top-1`)** / `21/44` / **`17/34`** | `1`† (`0` wrb) |
+| **`Real240`** (`240`, 2019–2026) | `18` (`222` без ранбука!) | `17` / `7` *(5 — по 1–2 шт.)* | `16/18` | `7/18`, **`14` FP** (`33.3%`)* | `5/18` / `4/17` / `0/7` *(+`1/1` zero-shot)* | **`5/18`, `0` FP** (`PR=0.876`) |
+| **`real_v6_test`** (`158`, 2020–2026) | `70` | **`70`** / `48` | **`65/70`** (`92.9%`) | `36/70`, **`24` FP** (`60.0%`) | `23/70` / `23/70` / `16/48` (`1` FP) | **`26/70`, `1` FP** (`96.3%` Prec) |
+| **`E2E69`** (`69`, EN+RU перефразы) | `44` | **`44`** / `34` | **`42/44`** (**`RU 21/21`**) | **`0/44`**, `0` FP (`0%`) | `21/44` / `21/44` / `17/34` (`0` wrb) | **`29/44` (`65.9%`)**, `0` wrb† |
 
-*\*На собственном чанкованном `top-1` в Stage 12 было `6/18, 15 FP` (`28.6%`). †Единственный «FP» в `E2E69` — неразмеченный `SO_holdout` матч `postgresql_sequence_out_of_sync.md` (`p=0.940`).*
+*\*На собственном чанкованном `top-1` в Stage 12 было `6/18, 15 FP` (`28.6%`). †Единственный формальный «FP» в `E2E69` — неразмеченный `SO_holdout` матч `postgresql_sequence_out_of_sync.md` (`p=0.940`).*
 
 **Какие правила нужны, а какие нет:**
 - **Жёсткий `strict_rule` как *самостоятельный роутер* больше не нужен** (`28.6–60%` Precision на реальных тикетах и `0/44` на перефразах). Его сигналы (`bm25_hit`, `service_match`, `has_fatal_keyword`, `has_exception_token`) работают **как признаки внутри `SRE-Jev`**.
 - **Safety- и telemetry-правила остаются навсегда:** `CommandRiskGuardrail`, `service_mismatch == 1 → SAFE_ABSTAIN`, `LogSanitizer`, `RED/USE` / `config_drift`.
-- **Вывод для прода:** технология рабочая — на `300–500` реальных инцидентах **одного** стека в HITL-цикле (`👍`/`👎` → `LoRA v2` + перекалибровка `cal`) recall и точность будут расти значительно быстрее, чем на разношёрстном StackOverflow.
+- **Вывод для прода:** технология рабочая — на `300–500` реальных инцидентах **одного** стека в HITL-цикле (`👍`/`👎` → `LoRA` + перекалибровка `cal`) recall и точность будут расти значительно быстрее, чем на разношёрстном StackOverflow.
 - **Проверка надёжности разметки (независимый слепой кросс-модельный аудит `Gemini` vs `deepseek-v4.1-flash`, `n=100`, НЕ ручная разметка человеком):** 4-классовое согласие **`82.0%` (`κ = 0.750`)**, бинарное (`EXACT` vs rest) **`94.0%` (`κ = 0.866`, Almost Perfect)**, `DeepSeek Prec/Rec = 0.939 / 0.886`, совпадение ID ранбука **`31/31` (`100%`)** ([judge_cross_model_audit_n100.json](benchmarks/results/judge_cross_model_audit_n100.json)).
 
-**Почему сейчас ловим `37%` (`49/132`), а не `80%` — точная разбивка всех `83` пропусков:**
-- **`44` (`33.3%`)** — главное бутылочное горлышко: **`p < 0.50`** (редкие ранбуки с 0–2 примерами в `train`, шумные/короткие формулировки без чёткого симптома, нет аугментаций `logfmt`/обрезанных трейсов в `LoRA`).
-- **`27` (`20.5%`)** — цена безопасности `SO_625 <= 1%`: `0.50 <= p < 0.74` (роутер их уже узнаёт; при `tau=0.60` recall сразу растёт до **`66/132 = 50%`** при `3` FP, но `SO_625` выходит на `1.92%`).
+**Анализ бутылочного горлышка (`83` пропуска из `132` на `v9 @ 0.74`, до чистки `so_cal`):**
+- **`44` (`33.3%`)** — главное бутылочное горлышко: **`p < 0.50`** (редкие ранбуки с 0–2 примерами в `train`, шумные/короткие формулировки без чёткого симптома).
+- **`27` (`20.5%`)** — цена грязных меток в старом `SO_625` (`0.50 <= p < 0.74`); после независимой переразметки `so_cal + so_holdout` (Stage 20) `v10 @ 0.69` забрал **`+11` из них (`49 → 60/132`)** при `SO_608_clean = 2/608 (0.33%)`.
 - **`9` (`6.8%`)** — промах ретривера (не попали в `top-1` ещё до `SRE-Jev`).
-- **`3` (`2.3%`)** — сработала защита `service_mismatch` (напр. алиасы сервисов).
+- **`3` (`2.3%`)** — кросс-слойный `service_mismatch` (`mongodb` / `linux open files` внутри `kubernetes`, `docker arm64` при запуске `redis`).
 - **`0` (`0.0%`)** — `agreement_gate` (`BM25/RRF/dense_margin`) не потерял ни одного кейса.
 - **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий, кэш по `st_mtime_ns`) на `networkx.DiGraph` (инструмент агента и MCP: `discover_process_trace`).
 - **Draft-first Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/runbooks/drafts`, `POST /api/v1/runbooks/drafts/{name}/promote`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и сохраняет черновики в `data/runbooks_drafts/` (`verified: false`) — в боевую ChromaDB они попадают только после явного `promote`. Переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback --save` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap**). Живой замкнутый цикл «cold Teacher → human approve → promote + feedback → SRE-Jev replay» на `unseen_v3`: [docs/LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md).

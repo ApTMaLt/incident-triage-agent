@@ -716,7 +716,7 @@ Strict unedited labels across `cal` (`n=533` neg) and `SO_625` (`n=625` neg) con
 
 - **Против правил (`strict_rule`):** **`60/132` (`45.5%`) против `43/132` (`32.6%`)** — на **`+17` пойманных кейсов больше**, при **`2` ошибках против `38`** (плюс `1` неразмеченный `SO_holdout` в `E2E69`, **`0` чужих ранбуков** на всех 4 наборах!).
 - **`ExemplarMemory` (`LoRA v1`, чистые метки):** `sim >= 0.85 → SO_608_clean = 6/608 (0.99%)`, **`sim >= 0.88 → 3/608 (0.49%)`**, **`sim >= 0.90 → 0/608 (0.00%, TP=5)`** (дефолт в `.env.example` оставлен `0.90`).
-- Дефолт в git **`data/jev_models/router_model.json` (`v7.1_prod`)** по-прежнему не тронут — чистый клон, CI и Docker работают без `1.19 GB` ONNX.
+- Дефолт в git **`data/jev_models/router_model.json` (`v7.1_prod`)** по-прежнему не тронут — чистый клон, CI и Docker работают без `1.19 GB` ONNX. Веса `LoRA v1` (`model_fp16.onnx`, `qwen3_sre_lora_merged.tar.gz`, `tokenizer.json`) размещены в [GitHub Release `v4.0.0`](https://github.com/ApTMaLt/incident-triage-agent/releases/tag/v4.0.0) (используются без изменений и в `v4.1.0`).
 
 ## Stage 21 — Независимый слепой кросс-модельный аудит судьи (`Gemini` vs `deepseek-v4.1-flash`, `n=100`)
 
@@ -733,3 +733,4 @@ Strict unedited labels across `cal` (`n=533` neg) and `SO_625` (`n=625` neg) con
 **6 бинарных расхождений на 100 кейсов (подходят для быстрой ручной проверки человеком):**
 - `real_v5`: `se_devops_14692` (`DeepSeek=EXACT`, `Gemini=OOD`), `se_stackoverflow_62629294` (`DeepSeek=EXACT`, `Gemini=PARTIAL`).
 - `real_v6`: `se_stackoverflow_63367988`, `se_stackoverflow_66098769`, `se_stackoverflow_67328942`, `se_stackoverflow_75758115` — везде `Gemini=EXACT`, а `DeepSeek` консервативнее (`PARTIAL`/`OOD`).
+  *(Разбор глазами: на **всех 4** расхождениях в `real_v6` именно `deepseek-v4.1-flash` оказался точнее — CNI plugin ≠ kubelet, Go client how-to ≠ ops incident, missing `synonyms.txt` ≠ shard rebalance, EBS CSI dynamic provisioner ≠ static PV binding; в `real_v5` `se_devops_14692` — концептуальный вопрос, где точнее `Gemini`, а `62629294` — пограничный.)*
