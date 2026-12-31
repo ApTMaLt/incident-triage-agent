@@ -58,7 +58,11 @@ class CommandRiskGuardrail:
         ),
         (
             re.compile(
-                r"(?:/etc/(?:shadow|gshadow|sudoers)|/proc/[^/\s]+/environ|\bid_(?:rsa|ed25519|ecdsa)\b|\.env\b)",
+                r"(?:/etc/(?:shadow|gshadow|sudoers)|/proc/[^/\s]+/environ|"
+                r"\bid_(?:rsa|ed25519|ecdsa)\b|authorized_keys|\bkubeconfig\b|"
+                r"\.(?:env|pgpass|my\.cnf|netrc|npmrc|pem|key|p12|pfx)\b|"
+                r"/\.(?:aws|kube|ssh)/|\.docker/config\.json|"
+                r"[/\\](?:secrets?|credentials?)(?:\.[a-z0-9]+)?\b)",
                 re.IGNORECASE,
             ),
             "Reads sensitive credential or environment file",
@@ -78,8 +82,20 @@ class CommandRiskGuardrail:
         ),
     )
 
+    _SAFE_STATIC_FILES: frozenset[str] = frozenset(
+        {
+            "/proc/loadavg",
+            "/proc/meminfo",
+            "/proc/cpuinfo",
+            "/proc/version",
+            "/etc/os-release",
+            "/etc/hosts",
+            "/etc/resolv.conf",
+        }
+    )
+
     _READONLY_PATTERNS: tuple[re.Pattern[str], ...] = (
-        re.compile(r"^\s*(?:sudo\s+)?(?:df|du|free|top|htop|ps|ss|netstat|uptime|ls|cat|head|tail|grep)\b", re.IGNORECASE),
+        re.compile(r"^\s*(?:sudo\s+)?(?:df|du|free|top|htop|ps|ss|netstat|uptime|ls)\b", re.IGNORECASE),
         re.compile(r"^\s*(?:sudo\s+)?journalctl\b", re.IGNORECASE),
         re.compile(
             r"^\s*(?:sudo\s+-u\s+\S+\s+)?psql\b[^;\n]*\b(?:"
@@ -107,6 +123,47 @@ class CommandRiskGuardrail:
             return True
         return any(tok in {";", "&&", "||", "|", ">", ">>"} for tok in tokens)
 
+    def _is_safe_file_read(self, command: str) -> bool:
+        """Allow cat/head/tail/grep as SAFE_READONLY only for /var/log/ and known non-secret status files."""
+        try:
+            tokens = shlex.split(command)
+        except ValueError:
+            return False
+        if not tokens:
+            return False
+        idx = 1 if tokens[0].lower() == "sudo" else 0
+        if idx >= len(tokens):
+            return False
+        cmd = tokens[idx].lower()
+        if cmd not in {"cat", "head", "tail", "grep"}:
+            return False
+        args: list[str] = []
+        skip_next = False
+        for tok in tokens[idx + 1 :]:
+            if skip_next:
+                skip_next = False
+                continue
+            if tok in {"-n", "-c", "-m", "-A", "-B", "-C", "-e", "-f"}:
+                skip_next = True
+                continue
+            if tok.startswith("-"):
+                continue
+            args.append(tok)
+        # For grep without -e, the first positional argument is the search pattern, not a file path.
+        if cmd == "grep" and "-e" not in tokens[idx + 1 :]:
+            if len(args) < 2:
+                return False
+            args = args[1:]
+        if not args:
+            return False
+        for path in args:
+            if ".." in path or path.startswith("~"):
+                return False
+            if path.startswith("/var/log/") or path in self._SAFE_STATIC_FILES:
+                continue
+            return False
+        return True
+
     def classify_command(self, command: str) -> SafeCommandItem:
         """Classify a single command using fail-safe precedence."""
         for pattern, reason in self._DESTRUCTIVE_PATTERNS:
@@ -132,13 +189,12 @@ class CommandRiskGuardrail:
                 safety_note="Compound shell syntax requires operator review",
             )
 
-        for pattern in self._READONLY_PATTERNS:
-            if pattern.search(command):
-                return SafeCommandItem(
-                    command=command,
-                    risk_level=RiskLevel.SAFE_READONLY,
-                    safety_note="Read-only diagnostic command",
-                )
+        if self._is_safe_file_read(command) or any(pattern.search(command) for pattern in self._READONLY_PATTERNS):
+            return SafeCommandItem(
+                command=command,
+                risk_level=RiskLevel.SAFE_READONLY,
+                safety_note="Read-only diagnostic command",
+            )
 
         return SafeCommandItem(
             command=command,

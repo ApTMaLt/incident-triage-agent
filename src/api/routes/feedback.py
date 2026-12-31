@@ -26,6 +26,7 @@ _HUMAN_SAMPLE_WEIGHT = 2.0
     "/api/v1/jev/status",
     response_model=JevStatusResponse,
     summary="Inspect SRE-Jev cascade router status and feedback count",
+    dependencies=[Depends(verify_api_key)],
 )
 def get_jev_status() -> JevStatusResponse:
     """Return active SRE-Jev model readiness and metadata."""

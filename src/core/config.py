@@ -119,7 +119,7 @@ class Settings(BaseSettings):
     jev_min_rrf_margin: float = 0.0
     # Non-parametric Exemplar Memory (cosine kNN over verified feedback embeddings).
     jev_exemplar_enabled: bool = True
-    jev_exemplar_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "exemplar_memory.json")
+    jev_exemplar_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "exemplar_memory.db")
     jev_exemplar_sim_threshold: float = 0.80
     jev_exemplar_margin: float = 0.05
 
