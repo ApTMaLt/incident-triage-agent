@@ -75,13 +75,15 @@ The request body exceeds Nginx's default `client_max_body_size` limit (`1m`).
 {
   "adapter": "docker_exec",
   "argv": [
-    "nginx",
-    "-T"
+    "tail",
+    "-n",
+    "50",
+    "/var/log/nginx/error.log"
   ],
   "confirm": {
     "op": "contains",
     "path": "stdout",
-    "value": "client_max_body_size"
+    "value": "client intended to send too large body"
   },
   "target": "nginx"
 }

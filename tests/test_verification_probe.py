@@ -232,6 +232,49 @@ def test_redaction_for_facts_summary_and_raw_redacted() -> None:
     assert "supersecret" not in serialized
 
 
+def test_probe_output_redacts_redis_config_and_pg_settings_secrets() -> None:
+    redis_output = (
+        "requirepass\nredis-secret-value\n"
+        "masterauth\nmaster-secret-value\n"
+        "maxmemory\n100mb"
+    )
+    redis = RedisAdapter(runner=lambda argv: (True, redis_output))
+    obs = redis.run(
+        {
+            "adapter": "redis",
+            "url": "redis://cache:6379",
+            "command": ["CONFIG", "GET", "*"],
+        }
+    )
+    assert obs.status == "ok"
+    assert obs.facts["requirepass"] == "<redacted:set>"
+    assert obs.facts["masterauth"] == "<redacted:set>"
+    assert obs.facts["maxmemory"] == "100mb"
+    serialized = json.dumps(obs.to_dict())
+    assert "redis-secret-value" not in serialized
+    assert "master-secret-value" not in serialized
+
+    pg_output = (
+        "ssl_passphrase_command|cat /run/secrets/pg-pass\n"
+        "primary_conninfo|host=db password=pg-secret-value\n"
+        "lock_timeout|50"
+    )
+    pg = PostgresqlAdapter(runner=lambda argv: (True, pg_output))
+    obs_pg = pg.run(
+        {
+            "adapter": "postgresql",
+            "dsn": "postgresql://app:secret@db/shop",
+            "query": "SELECT name, setting FROM pg_settings",
+        }
+    )
+    assert obs_pg.status == "ok"
+    assert obs_pg.facts["ssl_passphrase_command"] == "<redacted:set>"
+    assert obs_pg.facts["lock_timeout"] == "50"
+    serialized_pg = json.dumps(obs_pg.to_dict())
+    assert "pg-secret-value" not in serialized_pg
+    assert "pg-pass" not in serialized_pg
+
+
 def test_evaluate_condition_all_ops_and_missing_path() -> None:
     facts = {"a": {"b": 5}, "text": "hello world", "items": ["x", "y"], "flag": True}
     assert evaluate_condition({"path": "a.b", "op": "==", "value": 5}, facts)

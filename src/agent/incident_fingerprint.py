@@ -291,6 +291,14 @@ _ERROR_CLASS_KEYWORDS: tuple[tuple[re.Pattern[str], str], ...] = (
         "unbound_pvc",
     ),
     (
+        re.compile(
+            r"invalid parameter:\s*redirect_uri.{0,200}(?:logout|post_logout_redirect_uri)|"
+            r"(?:logout|post_logout_redirect_uri).{0,200}invalid parameter:\s*redirect_uri",
+            re.IGNORECASE | re.DOTALL,
+        ),
+        "invalid_redirect_uri_logout",
+    ),
+    (
         re.compile(r"invalid parameter:\s*redirect_uri", re.IGNORECASE),
         "invalid_redirect_uri",
     ),

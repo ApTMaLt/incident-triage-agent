@@ -79,7 +79,10 @@
   `data/runbooks_annotated/` проверяются тестом
   `test_all_annotated_probe_commands_are_safe_readonly`.
 - Секреты в `facts`, `summary` и `raw_redacted` редактируются до попадания в
-  отчёт и логи.
+  отчёт и логи. Маскирование учитывает не только `password=...`, но и
+  `key=value` / `key: value` / `key|value`, а также чередующиеся строки
+  ключ/значение (`redis-cli CONFIG GET *`, `requirepass`, `masterauth`) и
+  `pg_settings` (`ssl_passphrase_command`, `primary_conninfo` с паролем).
 - Таймаут адаптеров задаётся `JEV_PROBE_TIMEOUT_SECONDS`.
 
 ## Политики гейта

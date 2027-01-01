@@ -181,9 +181,11 @@ def _empty_metrics() -> dict[str, Any]:
         "false_fast_path_count": 0,
         "sibling_errors": 0,
         "lost_correct_answers": 0,
+        "lost_from_fast_path_count": 0,
         "precision": 0.0,
         "recall": 0.0,
         "recall_labeled": 0.0,
+        "fast_path_correct_share": 0.0,
         "recall_baseline_correct": 0.0,
         "probe_confirmed_fast_path_count": 0,
         "unconfirmed_fast_path_count": 0,
@@ -206,10 +208,12 @@ def _finalize_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
     baseline_correct = metrics["baseline_correct_count"]
     correct = metrics["correct_fast_path_count"]
     metrics["precision"] = round(correct / fast, 4) if fast else 0.0
-    metrics["recall_labeled"] = round(correct / labeled, 4) if labeled else 0.0
+    metrics["fast_path_correct_share"] = round(correct / labeled, 4) if labeled else 0.0
     metrics["recall_baseline_correct"] = round(correct / baseline_correct, 4) if baseline_correct else 0.0
-    # Backward-compatible alias: recall over all labeled rows.
-    metrics["recall"] = metrics["recall_labeled"]
+    # Backward-compatible aliases: recall over all labeled rows.
+    metrics["recall_labeled"] = metrics["fast_path_correct_share"]
+    metrics["recall"] = metrics["fast_path_correct_share"]
+    metrics["lost_from_fast_path_count"] = metrics["lost_correct_answers"]
     total = metrics["total"]
     probe_counts = metrics["probe_status_counts"]
     metrics["probe_not_declared_share"] = round(probe_counts.get("not_declared", 0) / total, 4) if total else 0.0
@@ -403,6 +407,30 @@ def evaluate_datasets(
             "fingerprint_policy": fingerprint_policy,
             "probe_policy": probe_policy,
             "probe_missing_policy": probe_missing_policy,
+        },
+        "metric_definitions": {
+            "precision": "correct_fast_path_count / fast_path_count",
+            "fast_path_correct_share": (
+                "correct_fast_path_count / labeled (all labeled rows, including OOD rows "
+                "without expected_runbook)"
+            ),
+            "recall_labeled": "deprecated alias of fast_path_correct_share",
+            "recall": "deprecated alias of fast_path_correct_share",
+            "recall_baseline_correct": "correct_fast_path_count / baseline_correct_count",
+            "lost_from_fast_path_count": (
+                "baseline-correct FAST_PATH episodes blocked by the gate; they degrade from "
+                "FAST_PATH to SLOW_PATH, not lost from the system"
+            ),
+            "lost_correct_answers": "deprecated alias of lost_from_fast_path_count",
+            "probe_confirmed_fast_path_count": "FAST_PATH episodes with probe status confirmed",
+            "unconfirmed_fast_path_count": (
+                "FAST_PATH episodes without probe confirmation (not_declared or allow_unavailable)"
+            ),
+            "probe_status_counts": "counts by probe status; populated only in fingerprint+probe mode",
+            "probe_not_declared_share": "probe not_declared count / total",
+            "probe_unavailable_share": "probe unavailable count / total",
+            "probe_timeout_share": "probe timeout count / total",
+            "probe_error_share": "probe error count / total",
         },
         "datasets": {},
     }

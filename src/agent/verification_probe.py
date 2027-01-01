@@ -137,8 +137,8 @@ class ProbeObservation:
         return {
             "status": self.status,
             "facts": redact_facts(dict(self.facts)),
-            "summary": _redact_text(self.summary),
-            "raw_redacted": _redact_text(self.raw_redacted),
+            "summary": _redact_probe_text(self.summary),
+            "raw_redacted": _redact_probe_text(self.raw_redacted),
         }
 
 
@@ -165,6 +165,62 @@ def _redact_text(text: str) -> str:
     return sanitize_log(str(text or ""))
 
 
+_SECRET_INLINE_RE = re.compile(
+    r"(?i)(\b[A-Za-z0-9_.-]*(?:pass|secret|token|auth|credential|private_key|api_key|dsn|url)"
+    r"[A-Za-z0-9_.-]*\s*[=:|]\s*)([^\s,;]+)"
+)
+
+
+def _redact_probe_text(text: str) -> str:
+    """Redact secrets in probe output, including bare key/value lines.
+
+    ``sanitize_log`` covers common ``password=...`` patterns, but probe output
+    can also contain bare secret-like keys (for example Redis ``CONFIG GET``
+    returns ``requirepass`` and its value on separate lines). This helper masks
+    values for keys matching ``_SECRET_KEY_RE`` in ``key=value``, ``key: value``
+    and ``key|value`` forms, and pairs alternating key/value lines.
+    """
+    sanitized = _redact_text(text)
+    line_redacted: list[str] = []
+    for line in sanitized.splitlines():
+        match = re.match(r"^(\s*)([A-Za-z0-9_.-]+)(\s*[=:|]\s*)(.*)$", line)
+        if match and _SECRET_KEY_RE.search(match.group(2)):
+            value = match.group(4).strip()
+            placeholder = "<redacted:set>" if value else "<redacted:empty>"
+            line_redacted.append(f"{match.group(1)}{match.group(2)}{match.group(3)}{placeholder}")
+        else:
+            line_redacted.append(line)
+    sanitized = _SECRET_INLINE_RE.sub(r"\1<redacted:set>", "\n".join(line_redacted))
+    lines = [line.strip() for line in sanitized.splitlines() if line.strip()]
+    if (
+        len(lines) >= 2
+        and len(lines) % 2 == 0
+        and all(re.fullmatch(r"[A-Za-z0-9_.-]+", lines[idx]) for idx in range(0, len(lines), 2))
+    ):
+        redacted_lines: list[str] = []
+        for idx in range(0, len(lines), 2):
+            key, value = lines[idx], lines[idx + 1]
+            redacted_lines.append(key)
+            if _SECRET_KEY_RE.search(key):
+                redacted_lines.append("<redacted:set>" if value else "<redacted:empty>")
+            else:
+                redacted_lines.append(value)
+        return "\n".join(redacted_lines)
+    return sanitized
+
+
+def _parse_redis_output(output: str) -> dict[str, Any]:
+    """Parse Redis output, pairing alternating key/value lines when present."""
+    lines = [line.strip() for line in str(output or "").splitlines() if line.strip()]
+    if (
+        lines
+        and len(lines) % 2 == 0
+        and all("=" not in line and "|" not in line and ":" not in line for line in lines)
+    ):
+        return {lines[idx]: lines[idx + 1] for idx in range(0, len(lines), 2)}
+    return _parse_key_value_output(output)
+
+
 def _redact_value(key: str, value: Any) -> Any:
     if isinstance(value, dict):
         return {str(k): _redact_value(str(k), v) for k, v in value.items()}
@@ -173,7 +229,7 @@ def _redact_value(key: str, value: Any) -> Any:
     if _SECRET_KEY_RE.search(key):
         return "<redacted:set>" if str(value).strip() else "<redacted:empty>"
     if isinstance(value, str):
-        return _redact_text(value)
+        return _redact_probe_text(value)
     return value
 
 
@@ -717,7 +773,7 @@ class DockerExecAdapter:
             return ProbeObservation("unavailable", {}, "docker_exec probe has no container target")
         argv = validate_readonly_argv(list(spec.get("argv") or []))
         ok, output = self._runner(["docker", "exec", container, *argv])
-        redacted = _redact_text(output)[:1200]
+        redacted = _redact_probe_text(output)[:1200]
         if not ok:
             return _runner_failure_observation("docker_exec", output, redacted)
         facts = redact_facts(_parse_key_value_output(output))
@@ -763,7 +819,7 @@ class PostgresqlAdapter:
                 *inner_argv,
             ]
         ok, output = self._runner(argv)
-        redacted = _redact_text(output)[:1200]
+        redacted = _redact_probe_text(output)[:1200]
         if not ok:
             return _runner_failure_observation("postgresql", output, redacted)
         facts = redact_facts(_parse_key_value_output(output))
@@ -799,10 +855,10 @@ class RedisAdapter:
             validate_readonly_argv(inner_argv)
             argv = ["docker", "exec", container, *inner_argv]
         ok, output = self._runner(argv)
-        redacted = _redact_text(output)[:1200]
+        redacted = _redact_probe_text(output)[:1200]
         if not ok:
             return _runner_failure_observation("redis", output, redacted)
-        facts = redact_facts(_parse_key_value_output(output))
+        facts = redact_facts(_parse_redis_output(output))
         return ProbeObservation("ok", facts, f"redis probe ok ({len(facts)} facts)", redacted)
 
 
@@ -829,7 +885,7 @@ class KubernetesExecAdapter:
             cmd.extend(["-c", container])
         cmd.extend(["--", *argv])
         ok, output = self._runner(cmd)
-        redacted = _redact_text(output)[:1200]
+        redacted = _redact_probe_text(output)[:1200]
         if not ok:
             return _runner_failure_observation("kubernetes_exec", output, redacted)
         facts = redact_facts(_parse_key_value_output(output))
@@ -864,14 +920,14 @@ class PrometheusAdapter:
             return ProbeObservation(
                 status_name,
                 {},
-                f"prometheus probe {status_name}: {_redact_text(str(exc))[:160]}",
+                f"prometheus probe {status_name}: {_redact_probe_text(str(exc))[:160]}",
             )
         if status_code != 200 or str(payload.get("status") or "").lower() != "success":
             return ProbeObservation(
                 "error",
                 {},
                 f"prometheus probe error: HTTP {status_code}",
-                _redact_text(json.dumps(payload, ensure_ascii=False))[:1200],
+                _redact_probe_text(json.dumps(payload, ensure_ascii=False))[:1200],
             )
         data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
         results = data.get("result") if isinstance(data.get("result"), list) else []
@@ -882,7 +938,7 @@ class PrometheusAdapter:
             if isinstance(value, list) and len(value) >= 2:
                 facts["value"] = value[1]
             facts["result"] = results[:5]
-        redacted = _redact_text(json.dumps(payload, ensure_ascii=False))[:1200]
+        redacted = _redact_probe_text(json.dumps(payload, ensure_ascii=False))[:1200]
         return ProbeObservation("ok", redact_facts(facts), f"prometheus probe ok ({len(results)} series)", redacted)
 
 
@@ -920,13 +976,13 @@ class VerificationProbeGate:
         metadata_errors: tuple[str, ...] | list[str] = (),
     ) -> ProbeGateResult:
         if metadata_errors and probe_declared:
-            return ProbeGateResult("invalid", _redact_text("; ".join(str(err) for err in metadata_errors)))
+            return ProbeGateResult("invalid", _redact_probe_text("; ".join(str(err) for err in metadata_errors)))
         if not probe_declared or spec is None:
             return ProbeGateResult("not_declared", "runbook does not declare a verification probe")
         try:
             normalized = validate_probe_spec(spec)
         except ProbeSpecError as exc:
-            return ProbeGateResult("invalid", _redact_text(str(exc)))
+            return ProbeGateResult("invalid", _redact_probe_text(str(exc)))
 
         supplied = _normalize_facts(facts)
         if supplied:
@@ -945,9 +1001,9 @@ class VerificationProbeGate:
         try:
             observation = adapter.run(normalized)
         except ProbeSpecError as exc:
-            return ProbeGateResult("invalid", _redact_text(str(exc)))
+            return ProbeGateResult("invalid", _redact_probe_text(str(exc)))
         except Exception as exc:  # pragma: no cover - defensive adapter failure path
-            return ProbeGateResult("error", f"probe adapter failed: {_redact_text(str(exc))[:160]}")
+            return ProbeGateResult("error", f"probe adapter failed: {_redact_probe_text(str(exc))[:160]}")
         if observation.status != "ok":
             status = observation.status if observation.status in {"unavailable", "timeout", "error"} else "unavailable"
             return ProbeGateResult(
@@ -960,7 +1016,7 @@ class VerificationProbeGate:
         if not (_condition_paths_present(confirm, observation.facts) and _condition_paths_present(contradict, observation.facts)):
             return ProbeGateResult("error", "probe output is missing a required condition path", observation)
         status, reason = evaluate_probe_conditions(normalized, observation.facts)
-        return ProbeGateResult(status, _redact_text(reason), observation)
+        return ProbeGateResult(status, _redact_probe_text(reason), observation)
 
 
 def apply_probe_policy(

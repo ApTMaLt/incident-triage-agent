@@ -42,11 +42,16 @@ python scripts/eval_verified_fast_path.py \
 - `false_fast_path_count` — ложные `FAST_PATH` (включая OOD-эпизоды без ожидаемого
   ранбука);
 - `sibling_errors` — ложные `FAST_PATH` на ранбук того же сервиса, но другой ошибки;
-- `lost_correct_answers` — верные `FAST_PATH` baseline, которые гейт заблокировал;
+- `lost_from_fast_path_count` — верные `FAST_PATH` baseline, которые гейт
+  заблокировал; это потеря из `FAST_PATH` (эпизод уходит в `SLOW_PATH`), а не
+  потеря из системы;
+- `lost_correct_answers` — устаревший алиас `lost_from_fast_path_count`;
 - `precision` — `correct_fast_path_count / fast_path_count`;
-- `recall_labeled` — `correct_fast_path_count / labeled`;
+- `fast_path_correct_share` — `correct_fast_path_count / labeled` (знаменатель —
+  все размеченные строки, включая OOD-строки без `expected_runbook`);
+- `recall_labeled` / `recall` — устаревшие алиасы `fast_path_correct_share`
+  (оставлены для совместимости);
 - `recall_baseline_correct` — `correct_fast_path_count / baseline_correct_count`;
-- `recall` — устаревший алиас `recall_labeled` (оставлен для совместимости);
 - `blocked_by_fingerprint_count` / `blocked_by_probe_count`;
 - `fingerprint_status_counts` (`match` / `mismatch` / `incomplete` / `invalid` /
   `off` / `not_evaluated`);
@@ -65,13 +70,17 @@ python scripts/eval_verified_fast_path.py \
 Важно: `correct_fast_path_count` означает совпадение с ожидаемым ранбуком, а не
 подтверждение пробой. Проходы без подтверждения не называются «correct» в смысле
 подтверждённой пробы: они видны в `unconfirmed_fast_path_count` и должны
-интерпретироваться отдельно.
+интерпретироваться отдельно. В JSON-отчёте есть блок `metric_definitions` с
+определениями знаменателей и семантикой `lost_from_fast_path_count`.
 
 ## Интерпретация
 
 - Рост `precision` при снижении `false_fast_path_count` и `sibling_errors` означает,
   что отпечаток отсекает чужие/соседние ранбуки.
-- `lost_correct_answers` — цена гейта: сколько верных ответов ушло в `SLOW_PATH`.
+- `lost_from_fast_path_count` — цена гейта: сколько верных ответов ушло из
+  `FAST_PATH` в `SLOW_PATH`. Это не потеря из системы: кандидат остаётся доступен
+  медленному пути (`Jev` / teacher), поэтому метрика измеряет цену precision, а не
+  регрессию recall.
 - **Дефолтная политика отпечатка — `strict`** (fail-closed): неполный отпечаток
   блокирует `FAST_PATH`. `lenient` — явный opt-in, который пропускает случай, когда
   неполны обе стороны; `off` выключает гейт.
@@ -91,6 +100,13 @@ python scripts/eval_verified_fast_path.py \
 
 ## Актуальные результаты (strict по умолчанию)
 
+> **Важно про таблицы ниже.** Таблицы `fingerprint_only` — это верхняя граница
+> слоя отпечатков, а **не** поведение дефолтного `fingerprint+probe`. В
+> замороженных наборах нет `probe_facts`, поэтому при дефолтном
+> `JEV_PROBE_POLICY=abstain` все объявленные пробы получают `unavailable` и
+> `FAST_PATH` равен **0** (на `real_v6` — 270 блокировок). Дефолтный
+> `fingerprint+probe` на этих данных — ожидаемый fail-closed, а не баг.
+
 ### Размеченная копия 100/100 (`data/runbooks_annotated/`)
 
 Все 100 ранбуков содержат валидные блоки `incident-fingerprint` и
@@ -100,12 +116,12 @@ python scripts/eval_verified_fast_path.py \
 Режим `fingerprint_only`, политики `strict` / `abstain` / `allow`
 (`benchmarks/results/verified_fast_path_eval_annotated_strict.json`):
 
-| Набор | FAST_PATH | Верных | Ложных | Sibling | Потеряно верных | Precision | Recall labeled | Recall baseline correct |
+| Набор | FAST_PATH | Верных | Ложных | Sibling | Потеряно из FAST_PATH → SLOW_PATH | Precision | `fast_path_correct_share` (верных / размеченных) | Recall baseline correct |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `real_v5` | 7 | 5 | 2 | 0 | 6 | 0.7143 | 0.0435 | 0.4545 |
-| `real_v6` | 110 | 108 | 2 | 2 | 121 | 0.9818 | 0.1374 | 0.4716 |
-| `real_v8_al` | 21 | 21 | 0 | 0 | 11 | 1.0000 | 0.0700 | 0.6562 |
-| `so_clean` | 28 | 28 | 0 | 0 | 19 | 1.0000 | 0.5385 | 0.5957 |
+| `real_v5` | 6 | 5 | 1 | 0 | 6 | 0.8333 | 0.0435 (5/115) | 0.4545 |
+| `real_v6` | 105 | 103 | 2 | 2 | 126 | 0.9810 | 0.1310 (103/786) | 0.4498 |
+| `real_v8_al` | 21 | 21 | 0 | 0 | 11 | 1.0000 | 0.0700 (21/300) | 0.6562 |
+| `so_clean` | 28 | 28 | 0 | 0 | 19 | 1.0000 | 0.5385 (28/52) | 0.5957 |
 
 `unseen_v3` в baseline не имеет `FAST_PATH`-эпизодов, поэтому все режимы дают 0.
 На размеченной копии `lenient` даёт те же цифры, что и `strict`: все 100 отпечатков
@@ -117,21 +133,23 @@ python scripts/eval_verified_fast_path.py \
 Оригинальный каталог не изменялся. Отчёт
 `benchmarks/results/verified_fast_path_eval.json` (strict / abstain / allow):
 
-| Набор | FAST_PATH | Верных | Ложных | Sibling | Потеряно верных | Precision | Recall labeled | Recall baseline correct |
+| Набор | FAST_PATH | Верных | Ложных | Sibling | Потеряно из FAST_PATH → SLOW_PATH | Precision | `fast_path_correct_share` (верных / размеченных) | Recall baseline correct |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `real_v5` | 7 | 5 | 2 | 0 | 6 | 0.7143 | 0.0435 | 0.4545 |
-| `real_v6` | 115 | 113 | 2 | 2 | 116 | 0.9826 | 0.1438 | 0.4934 |
-| `real_v8_al` | 21 | 21 | 0 | 0 | 11 | 1.0000 | 0.0700 | 0.6562 |
-| `so_clean` | 28 | 28 | 0 | 0 | 19 | 1.0000 | 0.5385 | 0.5957 |
+| `real_v5` | 6 | 5 | 1 | 0 | 6 | 0.8333 | 0.0435 (5/115) | 0.4545 |
+| `real_v6` | 110 | 108 | 2 | 2 | 121 | 0.9818 | 0.1374 (108/786) | 0.4716 |
+| `real_v8_al` | 21 | 21 | 0 | 0 | 11 | 1.0000 | 0.0700 (21/300) | 0.6562 |
+| `so_clean` | 28 | 28 | 0 | 0 | 19 | 1.0000 | 0.5385 (28/52) | 0.5957 |
 
-### Почему `fingerprint+probe` с `abstain` режет `FAST_PATH`
+### Дефолтный `fingerprint+probe` на замороженных данных
 
 В замороженных JSONL-наборах нет поля `probe_facts`, поэтому для размеченных
 ранбуков проба объявлена, но фактов для неё нет: гейт возвращает `unavailable`.
 При дефолтном `JEV_PROBE_POLICY=abstain` такие эпизоды блокируются
 (`blocked_by_probe_count`: `128` на `real_v5`, `270` на `real_v6`, `32` на
-`real_v8_al`, `52` на `so_clean`). Это ожидаемое поведение fail-closed: объявленная
-проба без фактов не должна пропускать `FAST_PATH`.
+`real_v8_al`, `52` на `so_clean`), и `FAST_PATH` равен 0 на всех четырёх наборах.
+Это ожидаемое поведение fail-closed: объявленная проба без фактов не должна
+пропускать `FAST_PATH`. Таблицы `fingerprint_only` выше показывают, что дал бы
+слой отпечатков, если бы проба была подтверждена или не объявлена.
 
 Если запустить с `--probe-policy allow_unavailable`, недоступные пробы проходят без
 подтверждения, и `fingerprint+probe` совпадает с `fingerprint_only` по числу
@@ -143,15 +161,33 @@ python scripts/eval_verified_fast_path.py \
 
 ### Анализ ложных срабатываний `real_v5`
 
-При `strict` на `real_v5` остаются 2 ложных `FAST_PATH`, оба — OOD-строки без
-`expected_runbook` (оценка считает такие строки ложными по определению):
+При `strict` на `real_v5` остаётся 1 ложный `FAST_PATH` в `fingerprint_only` —
+OOD-строка без `expected_runbook` (оценка считает такие строки ложными по
+определению):
 
 - `se_stackoverflow_28476643` — вопрос про дефолтный `client_max_body_size` в nginx;
   отпечаток совпал с `nginx_413_request_entity_too_large.md` по
-  `service=nginx`, `error_class=request_entity_too_large`, `http_code=413`;
-- `se_stackoverflow_45352880` — вопрос про `Invalid parameter: redirect_uri` в
-  Keycloak; отпечаток совпал с `keycloak_invalid_redirect_uri_logout.md` по
-  `service=keycloak`, `error_class=invalid_redirect_uri`.
+  `service=nginx`, `error_class=request_entity_too_large`, `http_code=413`.
+  Проба этого ранбука теперь проверяет error-log на
+  `client intended to send too large body` (а не только наличие
+  `client_max_body_size` в `nginx -T`), поэтому при доступных фактах вопрос без
+  активной ошибки даёт `contradicted`. В офлайн-таблице `fingerprint_only` (и в
+  `allow_unavailable` без фактов) кейс остаётся ложным, потому что `probe_facts` в
+  датасете нет; при доступных фактах проба его отсекает. Регрессия:
+  `test_ood_questions_are_blocked_by_probe_or_fingerprint`.
+
+Второй кейс, `se_stackoverflow_45352880` (вопрос про `Invalid parameter:
+redirect_uri` при логине в Keycloak), закрыт разметкой: ранбук
+`keycloak_invalid_redirect_uri_logout.md` теперь имеет
+`error_class=invalid_redirect_uri_logout`, а извлечение различает logout-контекст
+(`invalid_redirect_uri_logout`) и обычный login/redirect_uri
+(`invalid_redirect_uri`). Поэтому login-вопрос даёт `mismatch` по `error_class`.
+Побочный эффект: на `real_v6` 5 строк, размеченных через `search_runbook` как
+`keycloak_invalid_redirect_uri_logout.md`, но являющихся login/redirect_uri
+вопросами, теперь блокируются (`real_v6`: 108 → 103 верных в
+`fingerprint_only`). Это не регрессия порога, а следствие того, что ранбук
+logout-специфичен, а разметка `real_v6` для этих строк опирается на top-1
+retrieval, а не на человеческий вердикт.
 
 Размеченное расхождение `nginx_413_request_entity_too_large` против
 `nginx_upstream_too_big_header` при `strict` блокируется: у кандидата
@@ -163,8 +199,11 @@ python scripts/eval_verified_fast_path.py \
 ### Аудит порога `SIBLING_LOG_TEMPLATE_THRESHOLD`
 
 Порог `0.1` в `src/agent/incident_fingerprint.py` выбран как заведомо низкий
-априорный порог (любое нетривиальное пересечение токенов). Чтобы не опираться
-только на `real_v6`, выполнена проверка на отложенных сплитах через `--split`:
+априорный порог (любое нетривиальное пересечение токенов), а не подгонялся под
+обучающий сплит. Мотивирующим набором был `real_v6`, поэтому `real_v6 cal` —
+диагностический, а не полностью независимый; проверка выполнена на отложенных
+сплитах через `--split` (`real_v6` test/cal, `real_v5` test/cal, `so_clean`
+test/cal):
 
 | Набор / сплит | Порог 0.1: FAST / верных / ложных | Порог 0.2: FAST / верных / ложных |
 |---|---|---|
@@ -179,7 +218,9 @@ python scripts/eval_verified_fast_path.py \
 Повышение порога до `0.2` убирает одно sibling-ложное срабатывание на `real_v6 cal`,
 но теряет верные ответы на `real_v6 test` и `train` и на `so_clean test`. Порог
 `0.1` оставлен как компромисс; ограничение зафиксировано в комментарии к константе
-и в этом разделе.
+и в этом разделе. Замена порога на дискриминативную проверку характерной фразы
+(есть у кандидата, нет у sibling) — кандидат на следующий шаг, а не часть этого
+изменения.
 
 ### Синтетические `probe_facts` и сценарии адаптеров
 
@@ -250,5 +291,7 @@ opt-in для окружений без probe-инфраструктуры; на
 Тесты на все исходы и политики:
 `test_eval_script_annotated_probe_fixture_confirms_and_contradicts`,
 `test_eval_script_annotated_probe_fixture_policy_comparison`,
-`test_all_annotated_probe_commands_are_safe_readonly` и
-`test_sibling_pair_probes_distinguish_hypotheses`.
+`test_all_annotated_probe_commands_are_safe_readonly`,
+`test_sibling_pair_probes_distinguish_hypotheses`,
+`test_ood_questions_are_blocked_by_probe_or_fingerprint` и
+`test_probe_output_redacts_redis_config_and_pg_settings_secrets`.

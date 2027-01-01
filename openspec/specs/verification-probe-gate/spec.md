@@ -28,7 +28,7 @@ The system SHALL выполнять пробы через сменные ада�
 - **THEN** проба возвращает статус «недоступна» и не приводит к аварийному завершению
 
 #### Scenario: Секреты в выводе пробы
-- **WHEN** в выводе пробы присутствуют секреты
+- **WHEN** в выводе пробы присутствуют секреты, в том числе в `facts`, `summary`, `raw_redacted`, в выводе `redis-cli CONFIG GET *` (чередующиеся строки ключ/значение) или `pg_settings`
 - **THEN** они редактируются до попадания в отчёт или лог
 
 ### Requirement: Гейт перед FAST_PATH
@@ -152,8 +152,12 @@ The system SHALL оценивать политики `abstain` и `allow_unavail
 The system SHALL явно определять знаменатели recall и разделять проходы, подтверждённые пробой, и проходы без подтверждения.
 
 #### Scenario: Знаменатели recall
-- **WHEN** отчёт содержит recall
-- **THEN** `recall_labeled` определён как `correct_fast_path_count / labeled`, а `recall_baseline_correct` — как `correct_fast_path_count / baseline_correct_count`
+- **WHEN** отчёт содержит метрики recall
+- **THEN** `fast_path_correct_share` определён как `correct_fast_path_count / labeled` (включая OOD-строки без `expected_runbook`), `recall_labeled` и `recall` — устаревшие алиасы `fast_path_correct_share`, а `recall_baseline_correct` — как `correct_fast_path_count / baseline_correct_count`
+
+#### Scenario: Потеря из FAST_PATH
+- **WHEN** гейт блокирует верный `FAST_PATH` baseline
+- **THEN** это учитывается в `lost_from_fast_path_count` как переход `FAST_PATH → SLOW_PATH`, а не как потеря из системы; `lost_correct_answers` — устаревший алиас
 
 #### Scenario: Неподтверждённые проходы
 - **WHEN** `FAST_PATH` выдан без подтверждения пробой

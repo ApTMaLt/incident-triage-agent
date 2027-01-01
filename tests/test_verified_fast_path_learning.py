@@ -14,6 +14,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.agent.command_guardrail import command_guardrail
+from src.agent.incident_fingerprint import (
+    compare_fingerprints,
+    extract_incident_fingerprint,
+    fingerprint_from_runbook_metadata,
+)
 from src.agent.verification_probe import (
     VerificationProbeGate,
     parse_runbook_metadata,
@@ -303,8 +308,10 @@ def test_eval_script_fixture_modes_and_metrics(tmp_path: Path) -> None:
     assert baseline["precision"] == 0.6
     assert baseline["recall"] == 0.75
     assert baseline["recall_labeled"] == 0.75
+    assert baseline["fast_path_correct_share"] == 0.75
     assert baseline["recall_baseline_correct"] == 1.0
     assert baseline["baseline_correct_count"] == 3
+    assert baseline["lost_from_fast_path_count"] == 0
 
     fp_only = module.evaluate_rows(rows, runbooks_dir, mode="fingerprint_only")
     assert fp_only["fast_path_count"] < baseline["fast_path_count"]
@@ -323,6 +330,8 @@ def test_eval_script_fixture_modes_and_metrics(tmp_path: Path) -> None:
     report = module.evaluate_datasets({"fixture": rows}, runbooks_dir)
     assert set(report["datasets"]["fixture"]["modes"]) == {"baseline", "fingerprint_only", "fingerprint+probe"}
     assert report["policies"]["fingerprint_policy"] == "strict"
+    assert "fast_path_correct_share" in report["metric_definitions"]
+    assert "SLOW_PATH" in report["metric_definitions"]["lost_from_fast_path_count"]
 
 
 def test_eval_script_annotated_probe_fixture_confirms_and_contradicts() -> None:
@@ -344,6 +353,8 @@ def test_eval_script_annotated_probe_fixture_confirms_and_contradicts() -> None:
     gated = module.evaluate_rows(rows, runbooks_dir, mode="fingerprint+probe")
     assert gated["fast_path_count"] == 20
     assert gated["correct_fast_path_count"] == 20
+    assert gated["fast_path_correct_share"] == 0.2
+    assert gated["lost_from_fast_path_count"] == 80
     assert gated["probe_confirmed_fast_path_count"] == 20
     assert gated["unconfirmed_fast_path_count"] == 0
     assert gated["blocked_by_probe_count"] == 80
@@ -389,6 +400,8 @@ def test_eval_script_annotated_probe_fixture_policy_comparison() -> None:
     )
     assert allow["fast_path_count"] == 40
     assert allow["correct_fast_path_count"] == 40
+    assert allow["fast_path_correct_share"] == 0.4
+    assert allow["lost_from_fast_path_count"] == 60
     assert allow["probe_confirmed_fast_path_count"] == 20
     assert allow["unconfirmed_fast_path_count"] == 20
     assert allow["blocked_by_probe_count"] == 60
@@ -494,6 +507,73 @@ def test_sibling_pair_probes_distinguish_hypotheses() -> None:
     for name, facts, expected in cases:
         result = gate.evaluate(_probe(name), facts=facts, probe_declared=True)
         assert result.status == expected, (name, facts, result)
+
+
+def test_ood_questions_are_blocked_by_probe_or_fingerprint() -> None:
+    project_root = Path(__file__).resolve().parent.parent
+    annotated_dir = project_root / "data" / "runbooks_annotated"
+    if not annotated_dir.exists():
+        pytest.skip("data/runbooks_annotated is not present")
+
+    # nginx 413 how-to question: the structural fingerprint collides, but the
+    # error-log probe contradicts when no active 413 error is present.
+    nginx_log = (
+        "Default nginx client_max_body_size\n"
+        "I have been getting the nginx error: 413 Request Entity Too Large "
+        "I have been able to update my client_max_body_size in the server section "
+        "of my nginx.conf file to 20M and this has fixed the issue. "
+        "However, what is the default nginx client_max_body_size ?"
+    )
+    nginx_content = (annotated_dir / "nginx_413_request_entity_too_large.md").read_text(encoding="utf-8")
+    nginx_meta = parse_runbook_metadata(nginx_content)
+    nginx_fp = fingerprint_from_runbook_metadata(
+        nginx_meta.fingerprint,
+        nginx_content,
+        source_file="nginx_413_request_entity_too_large.md",
+    )
+    nginx_incident = extract_incident_fingerprint(nginx_log, service="nginx")
+    assert compare_fingerprints(nginx_incident, nginx_fp).status == "match"
+    gate = VerificationProbeGate(adapters={})
+    assert (
+        gate.evaluate(
+            nginx_meta.verification_probe,
+            facts={"stdout": "2026/01/01 [error] client intended to send too large body"},
+            probe_declared=True,
+        ).status
+        == "confirmed"
+    )
+    assert (
+        gate.evaluate(
+            nginx_meta.verification_probe,
+            facts={"stdout": "2026/01/01 [notice] signal process started"},
+            probe_declared=True,
+        ).status
+        == "contradicted"
+    )
+
+    # keycloak login question: the runbook is logout-specific, so the
+    # error_class discriminator blocks the login incident.
+    keycloak_log = (
+        "keycloak Invalid parameter: redirect_uri\n"
+        "I am trying to hit an endpoint from my API to authenticate a user from Keycloak, "
+        "but it's giving me error Invalid parameter: redirect_uri on the Keycloak page. "
+        "I have created my own realm apart from master. Keycloak is running on HTTP."
+    )
+    keycloak_content = (annotated_dir / "keycloak_invalid_redirect_uri_logout.md").read_text(encoding="utf-8")
+    keycloak_meta = parse_runbook_metadata(keycloak_content)
+    keycloak_fp = fingerprint_from_runbook_metadata(
+        keycloak_meta.fingerprint,
+        keycloak_content,
+        source_file="keycloak_invalid_redirect_uri_logout.md",
+    )
+    keycloak_incident = extract_incident_fingerprint(keycloak_log, service="keycloak")
+    comparison = compare_fingerprints(keycloak_incident, keycloak_fp)
+    assert comparison.status == "mismatch"
+    assert comparison.mismatched_field == "error_class"
+
+    logout_log = "Invalid parameter: redirect_uri when calling /realms/shop/protocol/openid-connect/logout"
+    logout_incident = extract_incident_fingerprint(logout_log, service="keycloak")
+    assert compare_fingerprints(logout_incident, keycloak_fp).status == "match"
 
 
 def test_eval_script_cli_writes_report_and_refuses_overwrite(tmp_path: Path) -> None:
