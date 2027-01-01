@@ -174,6 +174,8 @@ def _empty_metrics() -> dict[str, Any]:
     return {
         "total": 0,
         "labeled": 0,
+        "baseline_fast_path_count": 0,
+        "baseline_correct_count": 0,
         "fast_path_count": 0,
         "correct_fast_path_count": 0,
         "false_fast_path_count": 0,
@@ -181,6 +183,10 @@ def _empty_metrics() -> dict[str, Any]:
         "lost_correct_answers": 0,
         "precision": 0.0,
         "recall": 0.0,
+        "recall_labeled": 0.0,
+        "recall_baseline_correct": 0.0,
+        "probe_confirmed_fast_path_count": 0,
+        "unconfirmed_fast_path_count": 0,
         "blocked_by_fingerprint_count": 0,
         "blocked_by_probe_count": 0,
         "fingerprint_status_counts": {},
@@ -188,6 +194,8 @@ def _empty_metrics() -> dict[str, Any]:
         "probe_scenario_counts": {},
         "probe_not_declared_share": 0.0,
         "probe_unavailable_share": 0.0,
+        "probe_timeout_share": 0.0,
+        "probe_error_share": 0.0,
         "fingerprint_mismatch_fields": {},
     }
 
@@ -195,12 +203,19 @@ def _empty_metrics() -> dict[str, Any]:
 def _finalize_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
     fast = metrics["fast_path_count"]
     labeled = metrics["labeled"]
-    metrics["precision"] = round(metrics["correct_fast_path_count"] / fast, 4) if fast else 0.0
-    metrics["recall"] = round(metrics["correct_fast_path_count"] / labeled, 4) if labeled else 0.0
+    baseline_correct = metrics["baseline_correct_count"]
+    correct = metrics["correct_fast_path_count"]
+    metrics["precision"] = round(correct / fast, 4) if fast else 0.0
+    metrics["recall_labeled"] = round(correct / labeled, 4) if labeled else 0.0
+    metrics["recall_baseline_correct"] = round(correct / baseline_correct, 4) if baseline_correct else 0.0
+    # Backward-compatible alias: recall over all labeled rows.
+    metrics["recall"] = metrics["recall_labeled"]
     total = metrics["total"]
     probe_counts = metrics["probe_status_counts"]
     metrics["probe_not_declared_share"] = round(probe_counts.get("not_declared", 0) / total, 4) if total else 0.0
     metrics["probe_unavailable_share"] = round(probe_counts.get("unavailable", 0) / total, 4) if total else 0.0
+    metrics["probe_timeout_share"] = round(probe_counts.get("timeout", 0) / total, 4) if total else 0.0
+    metrics["probe_error_share"] = round(probe_counts.get("error", 0) / total, 4) if total else 0.0
     return metrics
 
 
@@ -209,7 +224,7 @@ def evaluate_rows(
     runbooks_dir: str | Path,
     *,
     mode: str,
-    fingerprint_policy: str = "lenient",
+    fingerprint_policy: str = "strict",
     probe_policy: str = "abstain",
     probe_missing_policy: str = "allow",
 ) -> dict[str, Any]:
@@ -232,14 +247,19 @@ def evaluate_rows(
             )
 
     baseline_correct_ids: set[str] = set()
+    baseline_fast_path_count = 0
     for idx, row in enumerate(rows):
         row_id = str(row.get("id") or row.get("episode_id") or idx)
         expected = resolve_expected_runbook(row)
         candidate = resolve_candidate_runbook(row)
-        if resolve_baseline_fast_path(row) and expected and candidate == expected:
-            baseline_correct_ids.add(row_id)
+        if resolve_baseline_fast_path(row):
+            baseline_fast_path_count += 1
+            if expected and candidate == expected:
+                baseline_correct_ids.add(row_id)
 
     metrics = _empty_metrics()
+    metrics["baseline_fast_path_count"] = baseline_fast_path_count
+    metrics["baseline_correct_count"] = len(baseline_correct_ids)
     fp_counts: Counter[str] = Counter()
     probe_counts: Counter[str] = Counter()
     probe_scenario_counts: Counter[str] = Counter()
@@ -256,10 +276,13 @@ def evaluate_rows(
             metrics["labeled"] += 1
 
         fast_path = baseline_fast
+        row_probe_status: str | None = None
         if mode != "baseline":
-            fp_counts["not_evaluated"] += 1
-            probe_counts["not_evaluated"] += 1
-            if baseline_fast:
+            if not baseline_fast:
+                fp_counts["not_evaluated"] += 1
+                if mode == "fingerprint+probe":
+                    probe_counts["not_evaluated"] += 1
+            else:
                 content = _load_runbook(runbooks_path, candidate, cache)
                 metadata = parse_runbook_metadata(content)
                 incident_fp = extract_incident_fingerprint(
@@ -311,8 +334,13 @@ def evaluate_rows(
                                 metadata_errors=metadata.errors,
                             )
                         else:
+                            failure_status = (
+                                observation_status
+                                if observation_status in {"unavailable", "timeout", "error"}
+                                else "unavailable"
+                            )
                             probe_result = ProbeGateResult(
-                                "unavailable",
+                                failure_status,
                                 f"probe adapter returned {observation_status}: "
                                 f"{observation.get('summary') or ''}".strip(),
                             )
@@ -329,12 +357,18 @@ def evaluate_rows(
                         missing_policy=probe_missing_policy,
                     )
                     probe_counts[probe_status] += 1
+                    row_probe_status = probe_status
                     if not probe_allowed:
                         fast_path = False
                         metrics["blocked_by_probe_count"] += 1
 
         if fast_path:
             metrics["fast_path_count"] += 1
+            if mode == "fingerprint+probe":
+                if row_probe_status == "confirmed":
+                    metrics["probe_confirmed_fast_path_count"] += 1
+                else:
+                    metrics["unconfirmed_fast_path_count"] += 1
             if expected and candidate == expected:
                 metrics["correct_fast_path_count"] += 1
                 correct_ids.add(row_id)
@@ -357,7 +391,7 @@ def evaluate_datasets(
     runbooks_dir: str | Path,
     *,
     modes: tuple[str, ...] = MODES,
-    fingerprint_policy: str = "lenient",
+    fingerprint_policy: str = "strict",
     probe_policy: str = "abstain",
     probe_missing_policy: str = "allow",
 ) -> dict[str, Any]:
@@ -413,9 +447,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runbooks-dir", default=str(PROJECT_ROOT / "data" / "runbooks"))
     parser.add_argument("--output", required=True, help="Path to write the JSON report.")
     parser.add_argument("--modes", default=",".join(MODES), help="Comma-separated modes.")
-    parser.add_argument("--fingerprint-policy", default="lenient")
+    parser.add_argument("--fingerprint-policy", default="strict")
     parser.add_argument("--probe-policy", default="abstain")
     parser.add_argument("--probe-missing-policy", default="allow")
+    parser.add_argument("--split", default="", help="Optional dataset split filter (e.g. test or cal).")
     parser.add_argument("--force", action="store_true", help="Overwrite an existing output file.")
     args = parser.parse_args(argv)
 
@@ -429,6 +464,11 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"unsupported mode: {mode}")
 
     datasets = {name: load_jsonl(path) for name, path in args.dataset}
+    if args.split:
+        datasets = {
+            name: [row for row in rows if str(row.get("split") or "") == args.split]
+            for name, rows in datasets.items()
+        }
     report = evaluate_datasets(
         datasets,
         args.runbooks_dir,

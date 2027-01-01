@@ -452,7 +452,12 @@ class AgentOrchestrator:
                 if gate_info is not None:
                     gate_info["blocked_reason"] = blocked
                 logger.info("SRE-Jev fast path blocked: %s", blocked)
-                return None, decision.confidence, matches, "SAFE_ABSTAIN"
+                # A contradicted/invalid probe rejects the hypothesis (hard abstain).
+                # Unavailable/timeout/error/not_declared probes leave the candidate
+                # unconfirmed: degrade to the normal slow path instead of discarding it.
+                if probe_status in {"contradicted", "invalid"}:
+                    return None, decision.confidence, matches, "SAFE_ABSTAIN"
+                return None, decision.confidence, matches, "SLOW_PATH"
 
             target_service = service or str(top_match.get("source_file", "unknown")).split("_")[0]
             health_badge = None

@@ -72,7 +72,12 @@
   не содержит изменяющих ключевых слов; Redis — только allowlist команд;
   argv не содержит shell-метасимволов и интерпретаторов.
 - Команды дополнительно классифицируются `CommandRiskGuardrail`; всё, что не
-  `SAFE_READONLY`, отклоняется до выполнения.
+  `SAFE_READONLY`, отклоняется до выполнения. Для `docker_exec` и
+  `kubernetes_exec` guardrail рекурсивно классифицирует внутреннюю команду, поэтому
+  read-only пробы в контейнере распознаются, а изменяющие команды внутри
+  `docker exec` / `kubectl exec` по-прежнему блокируются. Все 100 проб в
+  `data/runbooks_annotated/` проверяются тестом
+  `test_all_annotated_probe_commands_are_safe_readonly`.
 - Секреты в `facts`, `summary` и `raw_redacted` редактируются до попадания в
   отчёт и логи.
 - Таймаут адаптеров задаётся `JEV_PROBE_TIMEOUT_SECONDS`.
@@ -81,15 +86,18 @@
 
 | Настройка | Дефолт | Значения |
 |---|---|---|
-| `JEV_FINGERPRINT_POLICY` | `lenient` | `lenient`, `strict`, `off` |
-| `JEV_PROBE_POLICY` | `abstain` | `abstain`, `allow_unverified` |
+| `JEV_FINGERPRINT_POLICY` | `strict` | `strict`, `lenient`, `off` |
+| `JEV_PROBE_POLICY` | `abstain` | `abstain`, `allow_unavailable` (`allow_unverified` — устаревший алиас) |
 | `JEV_PROBE_MISSING_POLICY` | `allow` | `allow`, `abstain` |
 
 - `mismatch` отпечатка всегда блокирует `FAST_PATH`.
-- `incomplete` при `lenient` пропускает с пометкой, при `strict` — блокирует.
-- `contradicted` и `invalid` проба всегда блокируют `FAST_PATH`.
-- `unavailable` при `abstain` блокирует, при `allow_unverified` пропускает с
-  пометкой `unverified`.
+- `incomplete` при `strict` (дефолт) блокирует, при `lenient` пропускает только
+  случай, когда неполны обе стороны; `off` выключает гейт.
+- `contradicted` и `invalid` проба всегда дают жёсткий `SAFE_ABSTAIN`.
+- `timeout` и `error` всегда блокируют `FAST_PATH` и деградируют в `SLOW_PATH`,
+  даже при `allow_unavailable`.
+- `unavailable` при `abstain` блокирует `FAST_PATH` (деградация в `SLOW_PATH`), при
+  явном `allow_unavailable` пропускает без подтверждения.
 - `not_declared` при `allow` пропускает, при `abstain` блокирует.
 
 ## Примеры
@@ -110,7 +118,7 @@
 python scripts/eval_verified_fast_path.py \
   --dataset real_v6=data/external/real_v6/real_inscope_v6_prepared.jsonl \
   --runbooks-dir data/runbooks_annotated \
-  --output benchmarks/results/verified_fast_path_eval_annotated.json
+  --output benchmarks/results/verified_fast_path_eval_annotated_strict.json
 ```
 
 Запись через API/синтезатор поддерживает опциональные `fingerprint` и

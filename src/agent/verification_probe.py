@@ -128,7 +128,7 @@ class RunbookMetadata:
 class ProbeObservation:
     """Structured result returned by a probe adapter."""
 
-    status: str  # "ok" | "unavailable" | "error"
+    status: str  # "ok" | "unavailable" | "timeout" | "error"
     facts: dict[str, Any] = field(default_factory=dict)
     summary: str = ""
     raw_redacted: str = ""
@@ -146,7 +146,7 @@ class ProbeObservation:
 class ProbeGateResult:
     """Outcome of evaluating a runbook verification probe."""
 
-    status: str  # "confirmed" | "contradicted" | "unavailable" | "not_declared" | "invalid"
+    status: str  # "confirmed" | "contradicted" | "unavailable" | "timeout" | "error" | "not_declared" | "invalid"
     reason: str
     observation: ProbeObservation | None = None
 
@@ -192,8 +192,20 @@ def _default_runner(argv: list[str], timeout: float | None = None) -> tuple[bool
         )
         combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
         return proc.returncode == 0, combined
+    except subprocess.TimeoutExpired as exc:
+        return False, f"timeout: {exc}"
     except (OSError, subprocess.SubprocessError) as exc:
-        return False, str(exc)
+        return False, f"error: {exc}"
+
+
+def _runner_failure_observation(prefix: str, output: str, redacted: str) -> ProbeObservation:
+    """Map a runner failure to a distinct timeout/error/unavailable observation."""
+    lowered = str(output or "").strip().lower()
+    if lowered.startswith("timeout:"):
+        return ProbeObservation("timeout", {}, f"{prefix} probe timed out: {redacted[:160]}", redacted)
+    if lowered.startswith("error:"):
+        return ProbeObservation("error", {}, f"{prefix} probe error: {redacted[:160]}", redacted)
+    return ProbeObservation("unavailable", {}, f"{prefix} probe unavailable: {redacted[:160]}", redacted)
 
 
 def _default_http_get(url: str, params: dict[str, str]) -> tuple[int, dict[str, Any]]:
@@ -379,6 +391,45 @@ def _validate_condition(condition: Any, label: str) -> dict[str, Any]:
     return normalized
 
 
+def render_probe_command(spec: dict[str, Any]) -> str | None:
+    """Render the shell command a probe adapter would execute, for safety auditing.
+
+    Prometheus probes use HTTP and return ``None``. The rendered command is only
+    used for guardrail classification and never logged with secrets.
+    """
+    adapter = str(spec.get("adapter") or "").strip().lower()
+    if adapter == "docker_exec":
+        container = str(spec.get("container") or spec.get("target") or "container").strip()
+        argv = [str(token) for token in (spec.get("argv") or [])]
+        return shlex.join(["docker", "exec", container, *argv]) if argv else None
+    if adapter == "kubernetes_exec":
+        pod = str(spec.get("pod") or spec.get("target") or "pod").strip()
+        namespace = str(spec.get("namespace") or "default").strip()
+        argv = [str(token) for token in (spec.get("argv") or [])]
+        if not argv:
+            return None
+        cmd = ["kubectl", "exec", "-n", namespace, pod]
+        container = str(spec.get("container") or "").strip()
+        if container:
+            cmd.extend(["-c", container])
+        cmd.extend(["--", *argv])
+        return shlex.join(cmd)
+    if adapter == "postgresql":
+        query = str(spec.get("query") or "").strip()
+        if not query:
+            return None
+        target = str(spec.get("dsn") or spec.get("target") or "postgresql").strip()
+        return shlex.join(["psql", target, "-At", "-c", query])
+    if adapter == "redis":
+        raw_command = spec.get("command", spec.get("query"))
+        if raw_command is None:
+            return None
+        command = validate_readonly_redis(raw_command)
+        target = str(spec.get("url") or spec.get("target") or "redis").strip()
+        return shlex.join(["redis-cli", "-u", target, *command])
+    return None
+
+
 def validate_probe_spec(spec: Any) -> dict[str, Any]:
     """Validate and normalize a verification-probe specification."""
     if not isinstance(spec, dict):
@@ -421,6 +472,12 @@ def validate_probe_spec(spec: Any) -> dict[str, Any]:
         if _SHELL_META_RE.search(query):
             raise ProbeSpecError("prometheus query contains forbidden characters")
         normalized["query"] = query.strip()
+
+    rendered = render_probe_command(normalized)
+    if rendered is not None:
+        risk = command_guardrail.classify_command(rendered).risk_level
+        if risk != RiskLevel.SAFE_READONLY:
+            raise ProbeSpecError(f"probe command is not classified SAFE_READONLY ({risk.value})")
 
     confirm = spec.get("confirm")
     contradict = spec.get("contradict")
@@ -590,9 +647,9 @@ def evaluate_probe_conditions(spec: dict[str, Any], facts: dict[str, Any]) -> tu
         return "contradicted", f"contradict condition matched: {contradict.get('path')} {contradict.get('op')}"
     if confirm and evaluate_condition(confirm, facts):
         return "confirmed", f"confirm condition matched: {confirm.get('path')} {confirm.get('op')}"
-    if confirm and not contradict:
+    if confirm:
         return "contradicted", f"confirm condition failed: {confirm.get('path')} {confirm.get('op')}"
-    if contradict and not confirm:
+    if contradict:
         return "confirmed", f"contradict condition not matched: {contradict.get('path')} {contradict.get('op')}"
     return "unavailable", "probe conditions could not be evaluated"
 
@@ -662,7 +719,7 @@ class DockerExecAdapter:
         ok, output = self._runner(["docker", "exec", container, *argv])
         redacted = _redact_text(output)[:1200]
         if not ok:
-            return ProbeObservation("unavailable", {}, f"docker_exec probe unavailable: {redacted[:160]}", redacted)
+            return _runner_failure_observation("docker_exec", output, redacted)
         facts = redact_facts(_parse_key_value_output(output))
         return ProbeObservation("ok", facts, f"docker_exec probe ok ({len(facts)} facts)", redacted)
 
@@ -708,7 +765,7 @@ class PostgresqlAdapter:
         ok, output = self._runner(argv)
         redacted = _redact_text(output)[:1200]
         if not ok:
-            return ProbeObservation("unavailable", {}, f"postgresql probe unavailable: {redacted[:160]}", redacted)
+            return _runner_failure_observation("postgresql", output, redacted)
         facts = redact_facts(_parse_key_value_output(output))
         return ProbeObservation("ok", facts, f"postgresql probe ok ({len(facts)} facts)", redacted)
 
@@ -744,7 +801,7 @@ class RedisAdapter:
         ok, output = self._runner(argv)
         redacted = _redact_text(output)[:1200]
         if not ok:
-            return ProbeObservation("unavailable", {}, f"redis probe unavailable: {redacted[:160]}", redacted)
+            return _runner_failure_observation("redis", output, redacted)
         facts = redact_facts(_parse_key_value_output(output))
         return ProbeObservation("ok", facts, f"redis probe ok ({len(facts)} facts)", redacted)
 
@@ -774,7 +831,7 @@ class KubernetesExecAdapter:
         ok, output = self._runner(cmd)
         redacted = _redact_text(output)[:1200]
         if not ok:
-            return ProbeObservation("unavailable", {}, f"kubernetes_exec probe unavailable: {redacted[:160]}", redacted)
+            return _runner_failure_observation("kubernetes_exec", output, redacted)
         facts = redact_facts(_parse_key_value_output(output))
         return ProbeObservation("ok", facts, f"kubernetes_exec probe ok ({len(facts)} facts)", redacted)
 
@@ -803,12 +860,17 @@ class PrometheusAdapter:
         try:
             status_code, payload = self._http_get(url, {"query": query})
         except Exception as exc:  # pragma: no cover - network failure path
-            return ProbeObservation("unavailable", {}, f"prometheus probe unavailable: {_redact_text(str(exc))[:160]}")
+            status_name = "timeout" if "timeout" in type(exc).__name__.lower() else "error"
+            return ProbeObservation(
+                status_name,
+                {},
+                f"prometheus probe {status_name}: {_redact_text(str(exc))[:160]}",
+            )
         if status_code != 200 or str(payload.get("status") or "").lower() != "success":
             return ProbeObservation(
-                "unavailable",
+                "error",
                 {},
-                f"prometheus probe unavailable: HTTP {status_code}",
+                f"prometheus probe error: HTTP {status_code}",
                 _redact_text(json.dumps(payload, ensure_ascii=False))[:1200],
             )
         data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
@@ -885,17 +947,18 @@ class VerificationProbeGate:
         except ProbeSpecError as exc:
             return ProbeGateResult("invalid", _redact_text(str(exc)))
         except Exception as exc:  # pragma: no cover - defensive adapter failure path
-            return ProbeGateResult("unavailable", f"probe adapter failed: {_redact_text(str(exc))[:160]}")
+            return ProbeGateResult("error", f"probe adapter failed: {_redact_text(str(exc))[:160]}")
         if observation.status != "ok":
+            status = observation.status if observation.status in {"unavailable", "timeout", "error"} else "unavailable"
             return ProbeGateResult(
-                "unavailable",
+                status,
                 observation.summary or f"probe adapter '{normalized['adapter']}' returned {observation.status}",
                 observation,
             )
         confirm = normalized.get("confirm")
         contradict = normalized.get("contradict")
         if not (_condition_paths_present(confirm, observation.facts) and _condition_paths_present(contradict, observation.facts)):
-            return ProbeGateResult("unavailable", "probe output is missing a required condition path", observation)
+            return ProbeGateResult("error", "probe output is missing a required condition path", observation)
         status, reason = evaluate_probe_conditions(normalized, observation.facts)
         return ProbeGateResult(status, _redact_text(reason), observation)
 
@@ -906,9 +969,18 @@ def apply_probe_policy(
     policy: str | None,
     missing_policy: str | None,
 ) -> tuple[bool, str, str]:
-    """Return ``(allowed, status, reason)`` for the configured probe policies."""
+    """Return ``(allowed, status, reason)`` for the configured probe policies.
+
+    ``contradicted``, ``invalid``, ``timeout`` and ``error`` always block FAST_PATH.
+    ``unavailable`` blocks under ``abstain`` (default) and may pass only under the
+    explicit ``allow_unavailable`` opt-in. ``not_declared`` follows
+    ``missing_policy``. ``allow_unverified`` is accepted as a deprecated alias for
+    ``allow_unavailable``.
+    """
     normalized_policy = (policy or "abstain").strip().lower()
-    if normalized_policy not in {"abstain", "allow_unverified"}:
+    if normalized_policy == "allow_unverified":
+        normalized_policy = "allow_unavailable"
+    if normalized_policy not in {"abstain", "allow_unavailable"}:
         normalized_policy = "abstain"
     normalized_missing = (missing_policy or "allow").strip().lower()
     if normalized_missing not in {"allow", "abstain"}:
@@ -920,10 +992,14 @@ def apply_probe_policy(
         return False, "contradicted", result.reason
     if result.status == "invalid":
         return False, "invalid", result.reason
+    if result.status in {"timeout", "error"}:
+        return False, result.status, result.reason
     if result.status == "not_declared":
         if normalized_missing == "abstain":
             return False, "not_declared", result.reason
         return True, "not_declared", result.reason
-    if normalized_policy == "allow_unverified":
-        return True, "unverified", result.reason
-    return False, "unavailable", result.reason
+    if result.status == "unavailable":
+        if normalized_policy == "allow_unavailable":
+            return True, "unavailable", result.reason
+        return False, "unavailable", result.reason
+    return False, result.status or "unavailable", result.reason

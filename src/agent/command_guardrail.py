@@ -5,7 +5,90 @@ import shlex
 
 from src.schemas.incident import RiskLevel, SafeCommandItem
 
-_SHELL_COMPOSITION_RE = re.compile(r"(?:[\r\n]|;|&&|\|\||\|`|`|\$\(|>>?|\|)")
+_SHELL_COMPOSITION_RE = re.compile(r"(?:[\r\n]|;|&&|\|\||\|`|`|\$\(|(?<![<>=!])>>?(?!=)|\|)")
+
+_DOCKER_EXEC_OPTIONS_WITH_VALUE = frozenset(
+    {"-e", "--env", "-u", "--user", "-w", "--workdir", "--env-file", "--detach-keys"}
+)
+_KUBECTL_EXEC_OPTIONS_WITH_VALUE = frozenset(
+    {
+        "-n",
+        "--namespace",
+        "-c",
+        "--container",
+        "--context",
+        "--kubeconfig",
+        "-f",
+        "--filename",
+        "--pod-running-timeout",
+        "--image",
+        "--overrides",
+        "--profile",
+        "--request-timeout",
+        "--server",
+        "--token",
+        "--user",
+        "--as",
+        "--as-group",
+        "--as-uid",
+        "--cache-dir",
+        "--certificate-authority",
+        "--client-certificate",
+        "--client-key",
+        "--cluster",
+        "--tls-server-name",
+        "--username",
+        "--password",
+    }
+)
+
+
+def _unwrap_exec_command(command: str) -> str | None:
+    """Return the inner command of a ``docker exec`` / ``kubectl exec`` wrapper.
+
+    The wrapper itself is transport; the inner command is classified recursively so
+    read-only probes inside a container can be recognized without allowing arbitrary
+    ``docker exec`` / ``kubectl exec`` payloads.
+    """
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    if len(tokens) < 3:
+        return None
+    if tokens[0] == "docker" and tokens[1] == "exec":
+        idx = 2
+        while idx < len(tokens):
+            token = tokens[idx]
+            if token in _DOCKER_EXEC_OPTIONS_WITH_VALUE:
+                idx += 2
+                continue
+            if token.startswith("-"):
+                idx += 1
+                continue
+            # First positional token is the container; the rest is the inner command.
+            inner = tokens[idx + 1 :]
+            return shlex.join(inner) if inner else None
+        return None
+    if tokens[0] == "kubectl" and tokens[1] == "exec":
+        if "--" in tokens[2:]:
+            separator = tokens.index("--", 2)
+            inner = tokens[separator + 1 :]
+            return shlex.join(inner) if inner else None
+        idx = 2
+        while idx < len(tokens):
+            token = tokens[idx]
+            if token in _KUBECTL_EXEC_OPTIONS_WITH_VALUE:
+                idx += 2
+                continue
+            if token.startswith("-"):
+                idx += 1
+                continue
+            # First positional token is the pod; the rest is the inner command.
+            inner = tokens[idx + 1 :]
+            return shlex.join(inner) if inner else None
+        return None
+    return None
 
 
 class CommandRiskGuardrail:
@@ -141,6 +224,21 @@ class CommandRiskGuardrail:
                 command=command,
                 risk_level=RiskLevel.NEEDS_APPROVAL,
                 safety_note="Compound shell syntax requires operator review",
+            )
+
+        inner = _unwrap_exec_command(command)
+        if inner is not None:
+            inner_item = self.classify_command(inner)
+            if inner_item.risk_level == RiskLevel.SAFE_READONLY:
+                return SafeCommandItem(
+                    command=command,
+                    risk_level=RiskLevel.SAFE_READONLY,
+                    safety_note="Read-only diagnostic command inside container",
+                )
+            return SafeCommandItem(
+                command=command,
+                risk_level=inner_item.risk_level,
+                safety_note=f"Wrapped command: {inner_item.safety_note}",
             )
 
         for pattern in self._READONLY_PATTERNS:

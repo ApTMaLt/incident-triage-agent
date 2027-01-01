@@ -18,7 +18,7 @@ Keycloak 18+ replaced the legacy `redirect_uri` logout parameter with standard O
 {
   "config_key": null,
   "dependency": null,
-  "error_class": null,
+  "error_class": "invalid_redirect_uri",
   "http_code": null,
   "log_template": "keycloak invalid parameter redirect_uri on oidc logout",
   "service": "keycloak"

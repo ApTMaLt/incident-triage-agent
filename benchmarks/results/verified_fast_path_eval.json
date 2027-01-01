@@ -1,8 +1,8 @@
 {
-  "generated_at": "2027-01-01T14:29:23.636484+00:00",
+  "generated_at": "2027-01-01T16:56:32.563291+00:00",
   "runbooks_dir": "data/runbooks",
   "policies": {
-    "fingerprint_policy": "lenient",
+    "fingerprint_policy": "strict",
     "probe_policy": "abstain",
     "probe_missing_policy": "allow"
   },
@@ -13,6 +13,8 @@
         "baseline": {
           "total": 8,
           "labeled": 3,
+          "baseline_fast_path_count": 0,
+          "baseline_correct_count": 0,
           "fast_path_count": 0,
           "correct_fast_path_count": 0,
           "false_fast_path_count": 0,
@@ -20,17 +22,26 @@
           "lost_correct_answers": 0,
           "precision": 0.0,
           "recall": 0.0,
+          "recall_labeled": 0.0,
+          "recall_baseline_correct": 0.0,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
           "blocked_by_fingerprint_count": 0,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {},
           "probe_status_counts": {},
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {}
         },
         "fingerprint_only": {
           "total": 8,
           "labeled": 3,
+          "baseline_fast_path_count": 0,
+          "baseline_correct_count": 0,
           "fast_path_count": 0,
           "correct_fast_path_count": 0,
           "false_fast_path_count": 0,
@@ -38,21 +49,28 @@
           "lost_correct_answers": 0,
           "precision": 0.0,
           "recall": 0.0,
+          "recall_labeled": 0.0,
+          "recall_baseline_correct": 0.0,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
           "blocked_by_fingerprint_count": 0,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {
             "not_evaluated": 8
           },
-          "probe_status_counts": {
-            "not_evaluated": 8
-          },
+          "probe_status_counts": {},
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {}
         },
         "fingerprint+probe": {
           "total": 8,
           "labeled": 3,
+          "baseline_fast_path_count": 0,
+          "baseline_correct_count": 0,
           "fast_path_count": 0,
           "correct_fast_path_count": 0,
           "false_fast_path_count": 0,
@@ -60,6 +78,10 @@
           "lost_correct_answers": 0,
           "precision": 0.0,
           "recall": 0.0,
+          "recall_labeled": 0.0,
+          "recall_baseline_correct": 0.0,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
           "blocked_by_fingerprint_count": 0,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {
@@ -68,8 +90,11 @@
           "probe_status_counts": {
             "not_evaluated": 8
           },
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {}
         }
       }
@@ -80,6 +105,8 @@
         "baseline": {
           "total": 1200,
           "labeled": 115,
+          "baseline_fast_path_count": 128,
+          "baseline_correct_count": 11,
           "fast_path_count": 128,
           "correct_fast_path_count": 11,
           "false_fast_path_count": 117,
@@ -87,73 +114,96 @@
           "lost_correct_answers": 0,
           "precision": 0.0859,
           "recall": 0.0957,
+          "recall_labeled": 0.0957,
+          "recall_baseline_correct": 1.0,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
           "blocked_by_fingerprint_count": 0,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {},
           "probe_status_counts": {},
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {}
         },
         "fingerprint_only": {
           "total": 1200,
           "labeled": 115,
-          "fast_path_count": 32,
+          "baseline_fast_path_count": 128,
+          "baseline_correct_count": 11,
+          "fast_path_count": 7,
           "correct_fast_path_count": 5,
-          "false_fast_path_count": 27,
-          "sibling_errors": 5,
+          "false_fast_path_count": 2,
+          "sibling_errors": 0,
           "lost_correct_answers": 6,
-          "precision": 0.1562,
+          "precision": 0.7143,
           "recall": 0.0435,
-          "blocked_by_fingerprint_count": 96,
+          "recall_labeled": 0.0435,
+          "recall_baseline_correct": 0.4545,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
+          "blocked_by_fingerprint_count": 121,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {
-            "incomplete": 24,
-            "match": 8,
-            "mismatch": 96,
-            "not_evaluated": 1200
+            "ambiguous": 7,
+            "incomplete": 23,
+            "match": 7,
+            "mismatch": 91,
+            "not_evaluated": 1072
           },
-          "probe_status_counts": {
-            "not_evaluated": 1200
-          },
+          "probe_status_counts": {},
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {
-            "config_key": 7,
             "error_class": 17,
-            "http_code": 4,
-            "service": 68
+            "http_code": 5,
+            "service": 69
           }
         },
         "fingerprint+probe": {
           "total": 1200,
           "labeled": 115,
-          "fast_path_count": 32,
+          "baseline_fast_path_count": 128,
+          "baseline_correct_count": 11,
+          "fast_path_count": 7,
           "correct_fast_path_count": 5,
-          "false_fast_path_count": 27,
-          "sibling_errors": 5,
+          "false_fast_path_count": 2,
+          "sibling_errors": 0,
           "lost_correct_answers": 6,
-          "precision": 0.1562,
+          "precision": 0.7143,
           "recall": 0.0435,
-          "blocked_by_fingerprint_count": 96,
+          "recall_labeled": 0.0435,
+          "recall_baseline_correct": 0.4545,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 7,
+          "blocked_by_fingerprint_count": 121,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {
-            "incomplete": 24,
-            "match": 8,
-            "mismatch": 96,
-            "not_evaluated": 1200
+            "ambiguous": 7,
+            "incomplete": 23,
+            "match": 7,
+            "mismatch": 91,
+            "not_evaluated": 1072
           },
           "probe_status_counts": {
             "not_declared": 128,
-            "not_evaluated": 1200
+            "not_evaluated": 1072
           },
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.1067,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {
-            "config_key": 7,
             "error_class": 17,
-            "http_code": 4,
-            "service": 68
+            "http_code": 5,
+            "service": 69
           }
         }
       }
@@ -164,6 +214,8 @@
         "baseline": {
           "total": 786,
           "labeled": 786,
+          "baseline_fast_path_count": 270,
+          "baseline_correct_count": 229,
           "fast_path_count": 270,
           "correct_fast_path_count": 229,
           "false_fast_path_count": 41,
@@ -171,73 +223,98 @@
           "lost_correct_answers": 0,
           "precision": 0.8481,
           "recall": 0.2913,
+          "recall_labeled": 0.2913,
+          "recall_baseline_correct": 1.0,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
           "blocked_by_fingerprint_count": 0,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {},
           "probe_status_counts": {},
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {}
         },
         "fingerprint_only": {
           "total": 786,
           "labeled": 786,
-          "fast_path_count": 226,
-          "correct_fast_path_count": 205,
-          "false_fast_path_count": 21,
-          "sibling_errors": 21,
-          "lost_correct_answers": 24,
-          "precision": 0.9071,
-          "recall": 0.2608,
-          "blocked_by_fingerprint_count": 44,
+          "baseline_fast_path_count": 270,
+          "baseline_correct_count": 229,
+          "fast_path_count": 115,
+          "correct_fast_path_count": 113,
+          "false_fast_path_count": 2,
+          "sibling_errors": 2,
+          "lost_correct_answers": 116,
+          "precision": 0.9826,
+          "recall": 0.1438,
+          "recall_labeled": 0.1438,
+          "recall_baseline_correct": 0.4934,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
+          "blocked_by_fingerprint_count": 155,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {
-            "incomplete": 156,
-            "match": 70,
-            "mismatch": 44,
-            "not_evaluated": 786
+            "ambiguous": 8,
+            "incomplete": 98,
+            "match": 115,
+            "mismatch": 49,
+            "not_evaluated": 516
           },
-          "probe_status_counts": {
-            "not_evaluated": 786
-          },
+          "probe_status_counts": {},
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {
-            "config_key": 11,
-            "error_class": 19,
+            "config_key": 1,
+            "error_class": 7,
             "http_code": 4,
-            "service": 10
+            "service": 37
           }
         },
         "fingerprint+probe": {
           "total": 786,
           "labeled": 786,
-          "fast_path_count": 226,
-          "correct_fast_path_count": 205,
-          "false_fast_path_count": 21,
-          "sibling_errors": 21,
-          "lost_correct_answers": 24,
-          "precision": 0.9071,
-          "recall": 0.2608,
-          "blocked_by_fingerprint_count": 44,
+          "baseline_fast_path_count": 270,
+          "baseline_correct_count": 229,
+          "fast_path_count": 115,
+          "correct_fast_path_count": 113,
+          "false_fast_path_count": 2,
+          "sibling_errors": 2,
+          "lost_correct_answers": 116,
+          "precision": 0.9826,
+          "recall": 0.1438,
+          "recall_labeled": 0.1438,
+          "recall_baseline_correct": 0.4934,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 115,
+          "blocked_by_fingerprint_count": 155,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {
-            "incomplete": 156,
-            "match": 70,
-            "mismatch": 44,
-            "not_evaluated": 786
+            "ambiguous": 8,
+            "incomplete": 98,
+            "match": 115,
+            "mismatch": 49,
+            "not_evaluated": 516
           },
           "probe_status_counts": {
             "not_declared": 270,
-            "not_evaluated": 786
+            "not_evaluated": 516
           },
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.3435,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {
-            "config_key": 11,
-            "error_class": 19,
+            "config_key": 1,
+            "error_class": 7,
             "http_code": 4,
-            "service": 10
+            "service": 37
           }
         }
       }
@@ -248,6 +325,8 @@
         "baseline": {
           "total": 300,
           "labeled": 300,
+          "baseline_fast_path_count": 32,
+          "baseline_correct_count": 32,
           "fast_path_count": 32,
           "correct_fast_path_count": 32,
           "false_fast_path_count": 0,
@@ -255,67 +334,90 @@
           "lost_correct_answers": 0,
           "precision": 1.0,
           "recall": 0.1067,
+          "recall_labeled": 0.1067,
+          "recall_baseline_correct": 1.0,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
           "blocked_by_fingerprint_count": 0,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {},
           "probe_status_counts": {},
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {}
         },
         "fingerprint_only": {
           "total": 300,
           "labeled": 300,
-          "fast_path_count": 23,
-          "correct_fast_path_count": 23,
+          "baseline_fast_path_count": 32,
+          "baseline_correct_count": 32,
+          "fast_path_count": 21,
+          "correct_fast_path_count": 21,
           "false_fast_path_count": 0,
           "sibling_errors": 0,
-          "lost_correct_answers": 9,
+          "lost_correct_answers": 11,
           "precision": 1.0,
-          "recall": 0.0767,
-          "blocked_by_fingerprint_count": 9,
+          "recall": 0.07,
+          "recall_labeled": 0.07,
+          "recall_baseline_correct": 0.6562,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
+          "blocked_by_fingerprint_count": 11,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {
-            "incomplete": 18,
-            "match": 5,
-            "mismatch": 9,
-            "not_evaluated": 300
+            "incomplete": 6,
+            "match": 21,
+            "mismatch": 5,
+            "not_evaluated": 268
           },
-          "probe_status_counts": {
-            "not_evaluated": 300
-          },
+          "probe_status_counts": {},
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {
-            "error_class": 9
+            "service": 5
           }
         },
         "fingerprint+probe": {
           "total": 300,
           "labeled": 300,
-          "fast_path_count": 23,
-          "correct_fast_path_count": 23,
+          "baseline_fast_path_count": 32,
+          "baseline_correct_count": 32,
+          "fast_path_count": 21,
+          "correct_fast_path_count": 21,
           "false_fast_path_count": 0,
           "sibling_errors": 0,
-          "lost_correct_answers": 9,
+          "lost_correct_answers": 11,
           "precision": 1.0,
-          "recall": 0.0767,
-          "blocked_by_fingerprint_count": 9,
+          "recall": 0.07,
+          "recall_labeled": 0.07,
+          "recall_baseline_correct": 0.6562,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 21,
+          "blocked_by_fingerprint_count": 11,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {
-            "incomplete": 18,
-            "match": 5,
-            "mismatch": 9,
-            "not_evaluated": 300
+            "incomplete": 6,
+            "match": 21,
+            "mismatch": 5,
+            "not_evaluated": 268
           },
           "probe_status_counts": {
             "not_declared": 32,
-            "not_evaluated": 300
+            "not_evaluated": 268
           },
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.1067,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {
-            "error_class": 9
+            "service": 5
           }
         }
       }
@@ -326,6 +428,8 @@
         "baseline": {
           "total": 858,
           "labeled": 52,
+          "baseline_fast_path_count": 52,
+          "baseline_correct_count": 47,
           "fast_path_count": 52,
           "correct_fast_path_count": 47,
           "false_fast_path_count": 5,
@@ -333,70 +437,93 @@
           "lost_correct_answers": 0,
           "precision": 0.9038,
           "recall": 0.9038,
+          "recall_labeled": 0.9038,
+          "recall_baseline_correct": 1.0,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
           "blocked_by_fingerprint_count": 0,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {},
           "probe_status_counts": {},
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {}
         },
         "fingerprint_only": {
           "total": 858,
           "labeled": 52,
-          "fast_path_count": 30,
-          "correct_fast_path_count": 29,
-          "false_fast_path_count": 1,
+          "baseline_fast_path_count": 52,
+          "baseline_correct_count": 47,
+          "fast_path_count": 28,
+          "correct_fast_path_count": 28,
+          "false_fast_path_count": 0,
           "sibling_errors": 0,
-          "lost_correct_answers": 18,
-          "precision": 0.9667,
-          "recall": 0.5577,
-          "blocked_by_fingerprint_count": 22,
+          "lost_correct_answers": 19,
+          "precision": 1.0,
+          "recall": 0.5385,
+          "recall_labeled": 0.5385,
+          "recall_baseline_correct": 0.5957,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
+          "blocked_by_fingerprint_count": 24,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {
-            "incomplete": 23,
-            "match": 7,
-            "mismatch": 22,
-            "not_evaluated": 858
+            "incomplete": 10,
+            "match": 28,
+            "mismatch": 14,
+            "not_evaluated": 806
           },
-          "probe_status_counts": {
-            "not_evaluated": 858
-          },
+          "probe_status_counts": {},
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {
-            "config_key": 2,
-            "error_class": 9,
+            "config_key": 1,
+            "error_class": 2,
             "service": 11
           }
         },
         "fingerprint+probe": {
           "total": 858,
           "labeled": 52,
-          "fast_path_count": 30,
-          "correct_fast_path_count": 29,
-          "false_fast_path_count": 1,
+          "baseline_fast_path_count": 52,
+          "baseline_correct_count": 47,
+          "fast_path_count": 28,
+          "correct_fast_path_count": 28,
+          "false_fast_path_count": 0,
           "sibling_errors": 0,
-          "lost_correct_answers": 18,
-          "precision": 0.9667,
-          "recall": 0.5577,
-          "blocked_by_fingerprint_count": 22,
+          "lost_correct_answers": 19,
+          "precision": 1.0,
+          "recall": 0.5385,
+          "recall_labeled": 0.5385,
+          "recall_baseline_correct": 0.5957,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 28,
+          "blocked_by_fingerprint_count": 24,
           "blocked_by_probe_count": 0,
           "fingerprint_status_counts": {
-            "incomplete": 23,
-            "match": 7,
-            "mismatch": 22,
-            "not_evaluated": 858
+            "incomplete": 10,
+            "match": 28,
+            "mismatch": 14,
+            "not_evaluated": 806
           },
           "probe_status_counts": {
             "not_declared": 52,
-            "not_evaluated": 858
+            "not_evaluated": 806
           },
+          "probe_scenario_counts": {},
           "probe_not_declared_share": 0.0606,
           "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
           "fingerprint_mismatch_fields": {
-            "config_key": 2,
-            "error_class": 9,
+            "config_key": 1,
+            "error_class": 2,
             "service": 11
           }
         }

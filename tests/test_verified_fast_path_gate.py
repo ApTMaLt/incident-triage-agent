@@ -46,7 +46,7 @@ def _run_fast_path(
     log: str,
     service: str,
     probe_facts=None,
-    fingerprint_policy: str = "lenient",
+    fingerprint_policy: str = "strict",
     probe_policy: str = "abstain",
     probe_missing_policy: str = "allow",
 ):
@@ -149,7 +149,7 @@ def test_gate_contradicted_blocks_fast_path(monkeypatch) -> None:
     assert 'verification_probe_gate_total{status="contradicted"} 1' in metrics_registry.render_prometheus()
 
 
-def test_gate_unavailable_abstain_blocks_and_allow_unverified_passes(monkeypatch) -> None:
+def test_gate_unavailable_abstain_degrades_and_allow_unavailable_passes(monkeypatch) -> None:
     metrics_registry.reset()
     report, _, route, gate_info = _run_fast_path(
         monkeypatch,
@@ -161,7 +161,7 @@ def test_gate_unavailable_abstain_blocks_and_allow_unverified_passes(monkeypatch
         probe_policy="abstain",
     )
     assert report is None
-    assert route == "SAFE_ABSTAIN"
+    assert route == "SLOW_PATH"
     assert gate_info["probe_status"] == "unavailable"
 
     report2, _, route2, gate_info2 = _run_fast_path(
@@ -171,15 +171,53 @@ def test_gate_unavailable_abstain_blocks_and_allow_unverified_passes(monkeypatch
         log=LOCK_LOG,
         service="postgresql",
         probe_facts=None,
-        probe_policy="allow_unverified",
+        probe_policy="allow_unavailable",
     )
     assert route2 == "FAST_PATH"
     assert report2 is not None
-    assert report2.probe_status == "unverified"
-    assert gate_info2["probe_status"] == "unverified"
+    assert report2.probe_status == "unavailable"
+    assert gate_info2["probe_status"] == "unavailable"
     prom = metrics_registry.render_prometheus()
-    assert 'verification_probe_gate_total{status="unavailable"} 1' in prom
-    assert 'verification_probe_gate_total{status="unverified"} 1' in prom
+    assert 'verification_probe_gate_total{status="unavailable"} 2' in prom
+    assert 'verification_probe_gate_total{status="unverified"}' not in prom
+
+
+def test_gate_timeout_and_error_always_block_even_with_allow_unavailable(monkeypatch) -> None:
+    import src.agent.verification_probe as probe_mod
+    from src.agent.verification_probe import ProbeObservation
+
+    for failure in ("timeout", "error"):
+        class _FailingAdapter:
+            name = "postgresql"
+
+            def __init__(self, status: str) -> None:
+                self.status = status
+
+            def available(self) -> bool:
+                return True
+
+            def run(self, spec):
+                return ProbeObservation(self.status, {}, f"fake {self.status}")
+
+        monkeypatch.setattr(
+            probe_mod,
+            "default_adapters",
+            lambda _failure=failure, **kwargs: {"postgresql": _FailingAdapter(_failure)},
+        )
+        metrics_registry.reset()
+        report, _, route, gate_info = _run_fast_path(
+            monkeypatch,
+            runbook_content=_lock_runbook(),
+            source_file="postgresql_lock_timeout.md",
+            log=LOCK_LOG,
+            service="postgresql",
+            probe_facts=None,
+            probe_policy="allow_unavailable",
+        )
+        assert report is None
+        assert route == "SLOW_PATH"
+        assert gate_info["probe_status"] == failure
+        assert f'verification_probe_gate_total{{status="{failure}"}} 1' in metrics_registry.render_prometheus()
 
 
 def test_gate_not_declared_allow_and_abstain(monkeypatch) -> None:
@@ -206,7 +244,7 @@ def test_gate_not_declared_allow_and_abstain(monkeypatch) -> None:
         probe_missing_policy="abstain",
     )
     assert report2 is None
-    assert route2 == "SAFE_ABSTAIN"
+    assert route2 == "SLOW_PATH"
     assert gate_info2["probe_status"] == "not_declared"
 
 
@@ -326,7 +364,7 @@ def test_full_pipeline_smoke_with_fixture_runbook_and_fake_adapter(monkeypatch) 
     )
     monkeypatch.setattr(orch_mod.settings, "jev_enabled", True)
     monkeypatch.setattr(orch_mod.settings, "jev_exemplar_enabled", False)
-    monkeypatch.setattr(orch_mod.settings, "jev_fingerprint_policy", "lenient")
+    monkeypatch.setattr(orch_mod.settings, "jev_fingerprint_policy", "strict")
     monkeypatch.setattr(orch_mod.settings, "jev_probe_policy", "abstain")
     monkeypatch.setattr(orch_mod.settings, "jev_probe_missing_policy", "allow")
 
@@ -362,7 +400,7 @@ def test_full_pipeline_smoke_with_fixture_runbook_and_fake_adapter(monkeypatch) 
 
 
 def test_probe_policy_defaults_are_documented_values() -> None:
-    assert settings.jev_fingerprint_policy == "lenient"
+    assert settings.jev_fingerprint_policy == "strict"
     assert settings.jev_probe_policy == "abstain"
     assert settings.jev_probe_missing_policy == "allow"
     assert settings.jev_probe_enabled is True

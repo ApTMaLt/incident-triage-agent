@@ -124,6 +124,29 @@ def test_readonly_sql_redis_and_argv_allowlist() -> None:
             validate_readonly_argv(bad)
 
 
+def test_guardrail_classifies_wrapped_readonly_exec_and_blocks_mutating() -> None:
+    from src.agent.command_guardrail import command_guardrail
+    from src.schemas.incident import RiskLevel
+
+    assert command_guardrail.classify_command("docker exec app ps -ef").risk_level == RiskLevel.SAFE_READONLY
+    assert (
+        command_guardrail.classify_command("docker exec app redis-cli INFO memory").risk_level
+        == RiskLevel.SAFE_READONLY
+    )
+    assert (
+        command_guardrail.classify_command("kubectl exec -n default app -- cat /etc/resolv.conf").risk_level
+        == RiskLevel.SAFE_READONLY
+    )
+    assert (
+        command_guardrail.classify_command("docker exec app redis-cli CONFIG SET maxclients 10").risk_level
+        == RiskLevel.NEEDS_APPROVAL
+    )
+    assert (
+        command_guardrail.classify_command("kubectl exec -n default app -- sh -c id").risk_level
+        == RiskLevel.DESTRUCTIVE_BLOCKED
+    )
+
+
 def test_adapters_with_fake_runner_and_http() -> None:
     calls: list[list[str]] = []
 
@@ -273,22 +296,34 @@ def test_gate_uses_supplied_facts_or_fake_adapter() -> None:
 
 
 def test_apply_probe_policy_matrix() -> None:
-    confirmed = ProbeObservation("ok")
     from src.agent.verification_probe import ProbeGateResult
 
     assert apply_probe_policy(ProbeGateResult("confirmed", "ok"), policy="abstain", missing_policy="allow")[0] is True
     assert apply_probe_policy(ProbeGateResult("contradicted", "no"), policy="abstain", missing_policy="allow")[0] is False
-    assert apply_probe_policy(ProbeGateResult("invalid", "bad"), policy="allow_unverified", missing_policy="allow")[0] is False
+    assert apply_probe_policy(ProbeGateResult("invalid", "bad"), policy="allow_unavailable", missing_policy="allow")[0] is False
     assert apply_probe_policy(ProbeGateResult("unavailable", "down"), policy="abstain", missing_policy="allow")[0] is False
     allowed, status, _ = apply_probe_policy(
+        ProbeGateResult("unavailable", "down"),
+        policy="allow_unavailable",
+        missing_policy="allow",
+    )
+    assert allowed is True and status == "unavailable"
+    # timeout/error are never allowed, even under allow_unavailable.
+    for failure in ("timeout", "error"):
+        assert apply_probe_policy(
+            ProbeGateResult(failure, failure),
+            policy="allow_unavailable",
+            missing_policy="allow",
+        )[0] is False
+    # Deprecated alias maps to allow_unavailable.
+    alias_allowed, alias_status, _ = apply_probe_policy(
         ProbeGateResult("unavailable", "down"),
         policy="allow_unverified",
         missing_policy="allow",
     )
-    assert allowed is True and status == "unverified"
+    assert alias_allowed is True and alias_status == "unavailable"
     assert apply_probe_policy(ProbeGateResult("not_declared", "none"), policy="abstain", missing_policy="allow")[0] is True
     assert apply_probe_policy(ProbeGateResult("not_declared", "none"), policy="abstain", missing_policy="abstain")[0] is False
-    del confirmed
 
 
 def test_render_metadata_blocks_roundtrip() -> None:

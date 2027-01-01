@@ -33,14 +33,20 @@ The PHP-FPM service is stopped, its socket path differs from `fastcgi_pass`, or 
 {
   "adapter": "docker_exec",
   "argv": [
-    "ls",
-    "-la",
-    "/run/php/"
+    "tail",
+    "-n",
+    "50",
+    "/var/log/nginx/error.log"
   ],
   "confirm": {
     "op": "contains",
     "path": "stdout",
-    "value": "fpm.sock"
+    "value": "connect() to unix:"
+  },
+  "contradict": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "too big header"
   },
   "target": "nginx"
 }

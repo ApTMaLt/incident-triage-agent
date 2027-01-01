@@ -55,12 +55,23 @@ JAVA_OPTS="-Xms4g -Xmx4g -XX:+UseG1GC -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDu
 
 ```verification-probe
 {
-  "adapter": "prometheus",
+  "adapter": "docker_exec",
+  "argv": [
+    "tail",
+    "-n",
+    "100",
+    "/var/log/app.log"
+  ],
   "confirm": {
-    "op": ">",
-    "path": "value",
-    "value": 0
+    "op": "contains",
+    "path": "stdout",
+    "value": "Java heap space"
   },
-  "query": "jvm_memory_used_bytes{area=\"heap\"}"
+  "contradict": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "GC overhead limit exceeded"
+  },
+  "target": "app"
 }
 ```

@@ -172,7 +172,10 @@ class IncidentReport(BaseModel):
     )
     probe_status: str | None = Field(
         default=None,
-        description="Verification probe status: confirmed, contradicted, unavailable, not_declared, invalid, or unverified",
+        description=(
+            "Verification probe status: confirmed, contradicted, unavailable, timeout, "
+            "error, not_declared, or invalid"
+        ),
     )
     probe_reason: str | None = Field(
         default=None,

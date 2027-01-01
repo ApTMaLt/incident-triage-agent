@@ -138,9 +138,9 @@ def test_fingerprint_policy_off_allows_mismatch() -> None:
 
 
 def test_fingerprint_policy_setting_default_and_env_override(monkeypatch) -> None:
-    assert settings.jev_fingerprint_policy == "lenient"
-    monkeypatch.setenv("JEV_FINGERPRINT_POLICY", "strict")
-    assert Settings().jev_fingerprint_policy == "strict"
+    assert settings.jev_fingerprint_policy == "strict"
+    monkeypatch.setenv("JEV_FINGERPRINT_POLICY", "lenient")
+    assert Settings().jev_fingerprint_policy == "lenient"
 
 
 def test_runbook_fingerprint_derivation_and_metadata_preference() -> None:

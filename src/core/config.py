@@ -116,11 +116,15 @@ class Settings(BaseSettings):
     jev_exemplar_margin: float = 0.05
 
     # Structural incident fingerprint gate before FAST_PATH.
-    # lenient: allow incomplete fingerprints with a note; strict: abstain; off: disable gate.
-    jev_fingerprint_policy: str = "lenient"
+    # strict: any incomplete fingerprint blocks FAST_PATH (fail-closed default);
+    # lenient: allow incomplete fingerprints only when both sides are incomplete;
+    # off: disable gate.
+    jev_fingerprint_policy: str = "strict"
 
     # Verification-probe gate before FAST_PATH.
-    # abstain: unavailable probe blocks FAST_PATH; allow_unverified: allow with a note.
+    # abstain: unavailable/timeout/error probe blocks FAST_PATH (fail-closed default);
+    # allow_unavailable: only an unavailable probe may pass without confirmation;
+    # timeout/error/contradicted/invalid always block.
     jev_probe_policy: str = "abstain"
     # allow: runbooks without a verification-probe block remain eligible for FAST_PATH.
     jev_probe_missing_policy: str = "allow"

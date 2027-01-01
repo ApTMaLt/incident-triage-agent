@@ -23,7 +23,7 @@ The `PersistentVolumeClaim` (PVC) cannot bind to any available `PersistentVolume
 {
   "config_key": null,
   "dependency": null,
-  "error_class": null,
+  "error_class": "unbound_pvc",
   "http_code": null,
   "log_template": "kubernetes pod has unbound persistentvolumeclaims",
   "service": "kubernetes"

@@ -26,7 +26,7 @@ Nginx found no matching `index` file (e.g. `index.html`, `index.php`) inside the
 {
   "config_key": null,
   "dependency": null,
-  "error_class": null,
+  "error_class": "directory_index_forbidden",
   "http_code": 403,
   "log_template": "nginx 403 forbidden directory index",
   "service": "nginx"

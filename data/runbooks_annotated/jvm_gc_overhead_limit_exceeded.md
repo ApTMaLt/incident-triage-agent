@@ -35,13 +35,20 @@ The JVM spends over 98% of CPU time performing garbage collection while recoveri
 {
   "adapter": "docker_exec",
   "argv": [
-    "ps",
-    "-ef"
+    "tail",
+    "-n",
+    "100",
+    "/var/log/app.log"
   ],
   "confirm": {
     "op": "contains",
     "path": "stdout",
-    "value": "java"
+    "value": "GC overhead limit exceeded"
+  },
+  "contradict": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "Java heap space"
   },
   "target": "app"
 }

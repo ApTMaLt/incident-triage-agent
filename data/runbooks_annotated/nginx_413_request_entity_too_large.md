@@ -64,7 +64,7 @@ The request body exceeds Nginx's default `client_max_body_size` limit (`1m`).
 {
   "config_key": null,
   "dependency": null,
-  "error_class": null,
+  "error_class": "request_entity_too_large",
   "http_code": 413,
   "log_template": "nginx 413 request entity too large",
   "service": "nginx"

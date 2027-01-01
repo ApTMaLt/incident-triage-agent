@@ -21,7 +21,7 @@ The local branch and remote branch share no common ancestor commit (e.g. reposit
 {
   "config_key": null,
   "dependency": null,
-  "error_class": null,
+  "error_class": "unrelated_histories",
   "http_code": null,
   "log_template": "git refusing to merge unrelated histories",
   "service": "git"

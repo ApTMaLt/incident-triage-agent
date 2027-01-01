@@ -13,7 +13,13 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from src.agent.verification_probe import parse_runbook_metadata
+from src.agent.command_guardrail import command_guardrail
+from src.agent.verification_probe import (
+    VerificationProbeGate,
+    parse_runbook_metadata,
+    render_probe_command,
+    validate_probe_spec,
+)
 from src.api.dependencies import get_shared_vector_store
 from src.api.main import app
 from src.core.config import settings
@@ -22,6 +28,7 @@ from src.jev.features import EMBEDDING_DIM
 from src.mining.runbook_synthesizer import RunbookSynthesizer
 from src.rag.runbook_service import RunbookService
 from src.rag.vector_store import VectorStoreManager
+from src.schemas.incident import RiskLevel
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "verified_fast_path"
 
@@ -295,6 +302,9 @@ def test_eval_script_fixture_modes_and_metrics(tmp_path: Path) -> None:
     assert baseline["sibling_errors"] == 1
     assert baseline["precision"] == 0.6
     assert baseline["recall"] == 0.75
+    assert baseline["recall_labeled"] == 0.75
+    assert baseline["recall_baseline_correct"] == 1.0
+    assert baseline["baseline_correct_count"] == 3
 
     fp_only = module.evaluate_rows(rows, runbooks_dir, mode="fingerprint_only")
     assert fp_only["fast_path_count"] < baseline["fast_path_count"]
@@ -312,7 +322,7 @@ def test_eval_script_fixture_modes_and_metrics(tmp_path: Path) -> None:
 
     report = module.evaluate_datasets({"fixture": rows}, runbooks_dir)
     assert set(report["datasets"]["fixture"]["modes"]) == {"baseline", "fingerprint_only", "fingerprint+probe"}
-    assert report["policies"]["fingerprint_policy"] == "lenient"
+    assert report["policies"]["fingerprint_policy"] == "strict"
 
 
 def test_eval_script_annotated_probe_fixture_confirms_and_contradicts() -> None:
@@ -334,10 +344,15 @@ def test_eval_script_annotated_probe_fixture_confirms_and_contradicts() -> None:
     gated = module.evaluate_rows(rows, runbooks_dir, mode="fingerprint+probe")
     assert gated["fast_path_count"] == 20
     assert gated["correct_fast_path_count"] == 20
+    assert gated["probe_confirmed_fast_path_count"] == 20
+    assert gated["unconfirmed_fast_path_count"] == 0
     assert gated["blocked_by_probe_count"] == 80
     assert gated["probe_status_counts"]["confirmed"] == 20
     assert gated["probe_status_counts"]["contradicted"] == 20
-    assert gated["probe_status_counts"]["unavailable"] == 60
+    assert gated["probe_status_counts"]["unavailable"] == 20
+    assert gated["probe_status_counts"]["timeout"] == 20
+    assert gated["probe_status_counts"]["error"] == 20
+    assert gated["probe_status_counts"].get("not_evaluated", 0) == 0
     assert gated["probe_scenario_counts"] == {
         "confirmed": 20,
         "contradicted": 20,
@@ -362,20 +377,35 @@ def test_eval_script_annotated_probe_fixture_policy_comparison() -> None:
     )
     assert abstain["fast_path_count"] == 20
     assert abstain["blocked_by_probe_count"] == 80
-    assert abstain["probe_status_counts"]["unavailable"] == 60
+    assert abstain["probe_status_counts"]["unavailable"] == 20
+    assert abstain["probe_status_counts"]["timeout"] == 20
+    assert abstain["probe_status_counts"]["error"] == 20
 
     allow = module.evaluate_rows(
         rows,
         runbooks_dir,
         mode="fingerprint+probe",
-        probe_policy="allow_unverified",
+        probe_policy="allow_unavailable",
     )
-    assert allow["fast_path_count"] == 80
-    assert allow["correct_fast_path_count"] == 80
-    assert allow["blocked_by_probe_count"] == 20
+    assert allow["fast_path_count"] == 40
+    assert allow["correct_fast_path_count"] == 40
+    assert allow["probe_confirmed_fast_path_count"] == 20
+    assert allow["unconfirmed_fast_path_count"] == 20
+    assert allow["blocked_by_probe_count"] == 60
     assert allow["probe_status_counts"]["confirmed"] == 20
     assert allow["probe_status_counts"]["contradicted"] == 20
-    assert allow["probe_status_counts"]["unverified"] == 60
+    assert allow["probe_status_counts"]["unavailable"] == 20
+    assert allow["probe_status_counts"]["timeout"] == 20
+    assert allow["probe_status_counts"]["error"] == 20
+
+    alias = module.evaluate_rows(
+        rows,
+        runbooks_dir,
+        mode="fingerprint+probe",
+        probe_policy="allow_unverified",
+    )
+    assert alias["fast_path_count"] == allow["fast_path_count"]
+    assert alias["unconfirmed_fast_path_count"] == allow["unconfirmed_fast_path_count"]
 
 
 def test_runbook_annotation_coverage_and_original_corpus_preserved() -> None:
@@ -405,6 +435,65 @@ def test_runbook_annotation_coverage_and_original_corpus_preserved() -> None:
         stripped = metadata_re.sub("", annotated_content).rstrip()
         original_content = (original_dir / name).read_text(encoding="utf-8").rstrip()
         assert stripped == original_content, f"{name} differs outside metadata blocks"
+
+
+def test_all_annotated_probe_commands_are_safe_readonly() -> None:
+    project_root = Path(__file__).resolve().parent.parent
+    annotated_dir = project_root / "data" / "runbooks_annotated"
+    if not annotated_dir.exists():
+        pytest.skip("data/runbooks_annotated is not present")
+
+    checked = 0
+    for path in sorted(annotated_dir.glob("*.md")):
+        metadata = parse_runbook_metadata(path.read_text(encoding="utf-8"))
+        assert metadata.errors == (), (path.name, metadata.errors)
+        assert metadata.verification_probe is not None, path.name
+        normalized = validate_probe_spec(metadata.verification_probe)
+        rendered = render_probe_command(normalized)
+        if rendered is not None:
+            item = command_guardrail.classify_command(rendered)
+            assert item.risk_level == RiskLevel.SAFE_READONLY, (path.name, rendered, item)
+        else:
+            # Prometheus probes use HTTP, not a shell command; the query must still be non-empty.
+            assert normalized["adapter"] == "prometheus"
+            assert normalized.get("query")
+        checked += 1
+    assert checked == 100
+
+
+def test_sibling_pair_probes_distinguish_hypotheses() -> None:
+    project_root = Path(__file__).resolve().parent.parent
+    annotated_dir = project_root / "data" / "runbooks_annotated"
+    if not annotated_dir.exists():
+        pytest.skip("data/runbooks_annotated is not present")
+
+    def _probe(name: str) -> dict:
+        metadata = parse_runbook_metadata((annotated_dir / name).read_text(encoding="utf-8"))
+        assert metadata.verification_probe is not None
+        return metadata.verification_probe
+
+    gate = VerificationProbeGate(adapters={})
+    gc_facts = {"stdout": "java.lang.OutOfMemoryError: GC overhead limit exceeded"}
+    heap_facts = {"stdout": "java.lang.OutOfMemoryError: Java heap space"}
+    bad_gateway_facts = {"stdout": "connect() failed (111: Connection refused) while connecting to upstream"}
+    unix_socket_facts = {"stdout": "connect() to unix:/var/run/php-fpm.sock failed (2: No such file or directory)"}
+    too_big_header_facts = {"stdout": "upstream sent too big header while reading response header from upstream"}
+
+    cases = [
+        ("jvm_gc_overhead_limit_exceeded.md", gc_facts, "confirmed"),
+        ("jvm_gc_overhead_limit_exceeded.md", heap_facts, "contradicted"),
+        ("jvm_oom_heap_space.md", heap_facts, "confirmed"),
+        ("jvm_oom_heap_space.md", gc_facts, "contradicted"),
+        ("nginx_502_bad_gateway.md", bad_gateway_facts, "confirmed"),
+        ("nginx_502_bad_gateway.md", unix_socket_facts, "contradicted"),
+        ("nginx_502_unix_socket_failed.md", unix_socket_facts, "confirmed"),
+        ("nginx_502_unix_socket_failed.md", bad_gateway_facts, "contradicted"),
+        ("nginx_upstream_too_big_header.md", too_big_header_facts, "confirmed"),
+        ("nginx_upstream_too_big_header.md", unix_socket_facts, "contradicted"),
+    ]
+    for name, facts, expected in cases:
+        result = gate.evaluate(_probe(name), facts=facts, probe_declared=True)
+        assert result.status == expected, (name, facts, result)
 
 
 def test_eval_script_cli_writes_report_and_refuses_overwrite(tmp_path: Path) -> None:

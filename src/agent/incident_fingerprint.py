@@ -279,6 +279,26 @@ _ERROR_CLASS_KEYWORDS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"authentication failed|noauth|password authentication", re.IGNORECASE), "auth"),
     (re.compile(r"\bwrongtype\b", re.IGNORECASE), "wrongtype"),
     (
+        re.compile(r"refusing to merge unrelated histories|unrelated histories", re.IGNORECASE),
+        "unrelated_histories",
+    ),
+    (
+        re.compile(r"directory index of .* is forbidden|directory index.*forbidden", re.IGNORECASE),
+        "directory_index_forbidden",
+    ),
+    (
+        re.compile(r"unbound (?:immediate )?persistentvolumeclaims?", re.IGNORECASE),
+        "unbound_pvc",
+    ),
+    (
+        re.compile(r"invalid parameter:\s*redirect_uri", re.IGNORECASE),
+        "invalid_redirect_uri",
+    ),
+    (
+        re.compile(r"request entity too large|client intended to send too large body", re.IGNORECASE),
+        "request_entity_too_large",
+    ),
+    (
         re.compile(r"connect\(\) to unix:|unix socket.*failed|unix:/.*\.sock.*failed", re.IGNORECASE),
         "unix_socket_failed",
     ),
@@ -297,6 +317,11 @@ _ERROR_CLASS_KEYWORDS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 # Minimum token Jaccard similarity between normalized log templates for a
 # sibling candidate to be considered distinguishable by its log template.
+# 0.1 is a deliberately low a priori threshold (any non-trivial token overlap).
+# Held-out split evaluation (real_v6 test/cal, real_v5 test/cal, so_clean
+# test/cal) is documented in docs/VERIFIED_FAST_PATH_EVAL.md: raising it to 0.2
+# removes one sibling false positive on real_v6 cal but loses correct answers on
+# test/train, so 0.1 is kept as the conservative default.
 SIBLING_LOG_TEMPLATE_THRESHOLD = 0.1
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
@@ -1018,7 +1043,7 @@ def apply_fingerprint_policy(
     fingerprint when the other side is complete, but allows both sides to be
     incomplete. ``off`` disables the gate entirely.
     """
-    normalized = (policy or "lenient").strip().lower()
+    normalized = (policy or "strict").strip().lower()
     if normalized == "off":
         return True, "off", "fingerprint gate disabled"
     if comparison.status == "mismatch":
