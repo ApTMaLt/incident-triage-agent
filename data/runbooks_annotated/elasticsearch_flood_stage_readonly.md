@@ -21,3 +21,30 @@ When disk usage crosses the flood-stage watermark (default 95%), Elasticsearch a
 
 ## Source
 - Reviewed from StackOverflow #50609417 (score: 344/535): https://stackoverflow.com/questions/50609417
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "readonly",
+  "http_code": null,
+  "log_template": "elasticsearch flood stage disk watermark read-only index",
+  "service": "elasticsearch"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "df",
+    "-h"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "/"
+  },
+  "target": "elasticsearch"
+}
+```

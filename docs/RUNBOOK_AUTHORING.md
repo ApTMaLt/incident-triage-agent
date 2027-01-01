@@ -99,8 +99,11 @@
 - `postgresql_lock_timeout_annotated.md`
 - `redis_maxclients_annotated.md`
 
-Рабочая копия с 20 размеченными ранбуками из `data/runbooks/` лежит в
-`data/runbooks_annotated/` (оригинальный каталог не изменяется). Её можно
+Рабочая копия со всеми 100 размеченными ранбуками из `data/runbooks/` лежит в
+`data/runbooks_annotated/` (оригинальный каталог не изменяется). Каждый файл
+содержит валидные блоки `incident-fingerprint` и `verification-probe`; покрытие
+100/100 и сохранность исходного корпуса проверяет тест
+`test_runbook_annotation_coverage_and_original_corpus_preserved`. Копию можно
 использовать для офлайн-оценки:
 
 ```bash

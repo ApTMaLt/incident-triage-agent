@@ -23,3 +23,29 @@ Either the Docker CLI session is not authenticated to the target registry, or th
 
 ## Source
 - Reviewed from StackOverflow #41984399 (score: 844/1319): https://stackoverflow.com/questions/41984399
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "permission_denied",
+  "http_code": null,
+  "log_template": "docker push access denied to registry",
+  "service": "docker"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/root/.docker/config.json"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

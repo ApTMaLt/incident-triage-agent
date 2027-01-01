@@ -17,3 +17,30 @@ The `mongod` service is stopped, listening on a different interface/port (`net.b
 
 ## Source
 - Reviewed from StackOverflow #50173080 (score: 99/62): https://stackoverflow.com/questions/50173080
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "connection_refused",
+  "http_code": null,
+  "log_template": "mongodb connection refused on port 27017",
+  "service": "mongodb"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ss",
+    "-tulpn"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "27017"
+  },
+  "target": "mongodb"
+}
+```

@@ -17,3 +17,30 @@ After an ungraceful shutdown or loss of majority quorum, the Consul Raft cluster
 
 ## Source
 - Reviewed from StackOverflow #36772098 (score: 18/10): https://stackoverflow.com/questions/36772098
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "no_cluster_leader",
+  "http_code": null,
+  "log_template": "consul no cluster leader",
+  "service": "consul"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ps",
+    "aux"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "consul"
+  },
+  "target": "consul"
+}
+```

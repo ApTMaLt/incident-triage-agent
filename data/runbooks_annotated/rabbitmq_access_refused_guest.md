@@ -23,3 +23,29 @@ Since RabbitMQ 3.3.0, the default `guest` account is restricted to `localhost` (
 
 ## Source
 - Reviewed from StackOverflow #22850546 (score: 231/590): https://stackoverflow.com/questions/22850546
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "auth",
+  "http_code": null,
+  "log_template": "rabbitmq access_refused remote guest login blocked",
+  "service": "rabbitmq"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/rabbitmq/rabbitmq.conf"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "rabbitmq"
+}
+```

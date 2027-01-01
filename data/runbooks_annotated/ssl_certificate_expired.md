@@ -31,3 +31,31 @@ kubectl renew certificate <cert-name> -n <namespace>
 sudo systemctl reload nginx
 sudo systemctl reload traefik
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "ssl_error",
+  "http_code": null,
+  "log_template": "tls ssl certificate expired or invalid",
+  "service": "ssl"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-l",
+    "/etc/ssl/certs/app.crt"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "app.crt"
+  },
+  "target": "app"
+}
+```

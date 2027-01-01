@@ -19,3 +19,27 @@ PostgreSQL's auto-increment sequence lagged behind the maximum existing primary 
 
 ## Source
 - Reviewed from StackOverflow #11068800 (score: 102/88): https://stackoverflow.com/questions/11068800
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "duplicate_key",
+  "http_code": null,
+  "log_template": "postgresql sequence out of sync duplicate key on insert",
+  "service": "postgresql"
+}
+```
+
+```verification-probe
+{
+  "adapter": "postgresql",
+  "confirm": {
+    "op": ">",
+    "path": "sequences",
+    "value": 0
+  },
+  "query": "SELECT concat('sequences=', count(*)) FROM pg_sequences",
+  "target": "shop"
+}
+```

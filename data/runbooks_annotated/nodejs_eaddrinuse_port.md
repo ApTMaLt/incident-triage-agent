@@ -16,3 +16,30 @@ An orphaned Node.js process or another service is already bound to the target TC
 
 ## Source
 - Reviewed from StackOverflow #4075287 (score: 925/183): https://stackoverflow.com/questions/4075287
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "address_in_use",
+  "http_code": null,
+  "log_template": "nodejs eaddrinuse address already in use",
+  "service": "nodejs"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ss",
+    "-tulpn"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "LISTEN"
+  },
+  "target": "app"
+}
+```

@@ -16,3 +16,31 @@ Docker defaults `/dev/shm` to `64 MB`, which is too small for PostgreSQL paralle
 
 ## Source
 - Reviewed from StackOverflow #56751565 (score: 102/229): https://stackoverflow.com/questions/56751565
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "disk_full",
+  "http_code": null,
+  "log_template": "postgresql could not resize shared memory segment docker /dev/shm no space left",
+  "service": "postgresql"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "df",
+    "-h",
+    "/dev/shm"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "/dev/shm"
+  },
+  "target": "postgresql"
+}
+```

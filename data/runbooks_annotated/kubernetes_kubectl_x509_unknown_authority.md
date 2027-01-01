@@ -18,3 +18,30 @@
 
 ## Source
 - Reviewed from StackOverflow #46234295 (score: 100/9): https://stackoverflow.com/questions/46234295
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "ssl_error",
+  "http_code": null,
+  "log_template": "kubectl x509 certificate signed by unknown authority",
+  "service": "kubernetes"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/root/.kube"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

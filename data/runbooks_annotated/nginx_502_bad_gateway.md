@@ -58,7 +58,7 @@ nginx -t && sudo nginx -s reload
 {
   "config_key": null,
   "dependency": null,
-  "error_class": null,
+  "error_class": "connection_refused",
   "http_code": 502,
   "log_template": "nginx 502 bad gateway",
   "service": "nginx"

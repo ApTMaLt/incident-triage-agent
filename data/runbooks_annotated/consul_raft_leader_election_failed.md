@@ -30,3 +30,30 @@ EOF
 sudo systemctl start consul
 consul operator raft list-peers
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "no_cluster_leader",
+  "http_code": 500,
+  "log_template": "consul raft quorum loss leader election failure",
+  "service": "consul"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ps",
+    "aux"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "consul"
+  },
+  "target": "consul"
+}
+```

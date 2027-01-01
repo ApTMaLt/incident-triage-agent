@@ -18,3 +18,31 @@
 
 ## Source
 - Reviewed from StackOverflow #10228760 (score: 2205/3151): https://stackoverflow.com/questions/10228760
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "detached_head",
+  "http_code": null,
+  "log_template": "git detached head state",
+  "service": "git"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/app/.git"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "HEAD"
+  },
+  "target": "app"
+}
+```

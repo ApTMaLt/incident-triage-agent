@@ -16,3 +16,29 @@ A single SQL statement, BLOB, or bulk INSERT exceeds MySQL's `max_allowed_packet
 
 ## Source
 - Reviewed from StackOverflow #39369367 (score: 53/117): https://stackoverflow.com/questions/39369367
+
+```incident-fingerprint
+{
+  "config_key": "max_allowed_packet",
+  "dependency": null,
+  "error_class": "packet_too_large",
+  "http_code": null,
+  "log_template": "mysql packet for query is too large max_allowed_packet",
+  "service": "mysql"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/mysql/my.cnf"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "mysql"
+}
+```

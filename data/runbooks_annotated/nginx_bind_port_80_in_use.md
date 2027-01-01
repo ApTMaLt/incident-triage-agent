@@ -25,3 +25,30 @@ Either another process is already bound to port 80, or IPv4 (`listen 80;`) and I
 
 ## Source
 - Reviewed from StackOverflow #14972792 (score: 416/253): https://stackoverflow.com/questions/14972792
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "address_in_use",
+  "http_code": null,
+  "log_template": "nginx bind port 80 failed address already in use",
+  "service": "nginx"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ss",
+    "-tulpn"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": ":80"
+  },
+  "target": "nginx"
+}
+```

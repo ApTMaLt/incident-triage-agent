@@ -21,3 +21,29 @@ A process hit its per-process open file descriptor limit (`ulimit -n` / `LimitNO
 
 ## Source
 - Reviewed from StackOverflow #34588 (score: 230/180): https://stackoverflow.com/questions/34588
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "too_many_open_files",
+  "http_code": null,
+  "log_template": "linux too many open files (emfile / ulimit)",
+  "service": "linux"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/proc/sys/fs/file-max"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

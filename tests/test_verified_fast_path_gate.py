@@ -230,6 +230,7 @@ def test_fingerprint_mismatch_blocks_sibling_runbook(monkeypatch) -> None:
 def test_fingerprint_incomplete_lenient_vs_strict(monkeypatch) -> None:
     metrics_registry.reset()
     minimal = "## Remediation\n1. Restart the service\n"
+    # Complete incident + incomplete candidate: tightened lenient blocks it.
     report, _, route, gate_info = _run_fast_path(
         monkeypatch,
         runbook_content=minimal,
@@ -238,9 +239,8 @@ def test_fingerprint_incomplete_lenient_vs_strict(monkeypatch) -> None:
         service="postgresql",
         fingerprint_policy="lenient",
     )
-    assert route == "FAST_PATH"
-    assert report is not None
-    assert report.fingerprint_status == "incomplete"
+    assert report is None
+    assert route == "SAFE_ABSTAIN"
     assert gate_info["fingerprint_status"] == "incomplete"
 
     report2, _, route2, gate_info2 = _run_fast_path(
@@ -254,6 +254,33 @@ def test_fingerprint_incomplete_lenient_vs_strict(monkeypatch) -> None:
     assert report2 is None
     assert route2 == "SAFE_ABSTAIN"
     assert gate_info2["fingerprint_status"] == "incomplete"
+
+    # Both sides incomplete: lenient allows, strict still blocks.
+    vague_log = "Service is slow and users complain"
+    report3, _, route3, gate_info3 = _run_fast_path(
+        monkeypatch,
+        runbook_content=minimal,
+        source_file="postgresql_unknown.md",
+        log=vague_log,
+        service="postgresql",
+        fingerprint_policy="lenient",
+    )
+    assert route3 == "FAST_PATH"
+    assert report3 is not None
+    assert report3.fingerprint_status == "incomplete"
+    assert gate_info3["fingerprint_status"] == "incomplete"
+
+    report4, _, route4, gate_info4 = _run_fast_path(
+        monkeypatch,
+        runbook_content=minimal,
+        source_file="postgresql_unknown.md",
+        log=vague_log,
+        service="postgresql",
+        fingerprint_policy="strict",
+    )
+    assert report4 is None
+    assert route4 == "SAFE_ABSTAIN"
+    assert gate_info4["fingerprint_status"] == "incomplete"
 
 
 def test_invalid_fingerprint_block_fails_closed(monkeypatch) -> None:

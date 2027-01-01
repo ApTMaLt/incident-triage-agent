@@ -16,3 +16,30 @@ The requested container image tag only publishes `linux/amd64` layers and lacks 
 
 ## Source
 - Reviewed from StackOverflow #65456814 (score: 559/917): https://stackoverflow.com/questions/65456814
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "no_matching_manifest",
+  "http_code": null,
+  "log_template": "docker no matching manifest for linux/arm64/v8",
+  "service": "docker"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "docker",
+    "info"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "Architecture"
+  },
+  "target": "app"
+}
+```

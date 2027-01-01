@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sqlite3
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -12,6 +13,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from src.agent.verification_probe import parse_runbook_metadata
 from src.api.dependencies import get_shared_vector_store
 from src.api.main import app
 from src.core.config import settings
@@ -319,22 +321,90 @@ def test_eval_script_annotated_probe_fixture_confirms_and_contradicts() -> None:
     if not runbooks_dir.exists():
         pytest.skip("data/runbooks_annotated is not present")
     rows = module.load_jsonl(FIXTURE_DIR / "annotated_probe_episodes.jsonl")
-    assert len(rows) == 40
+    assert len(rows) == 100
 
     baseline = module.evaluate_rows(rows, runbooks_dir, mode="baseline")
-    assert baseline["fast_path_count"] == 40
-    assert baseline["correct_fast_path_count"] == 40
+    assert baseline["fast_path_count"] == 100
+    assert baseline["correct_fast_path_count"] == 100
 
     fp_only = module.evaluate_rows(rows, runbooks_dir, mode="fingerprint_only")
-    assert fp_only["fast_path_count"] == 40
+    assert fp_only["fast_path_count"] == 100
     assert fp_only["blocked_by_fingerprint_count"] == 0
 
     gated = module.evaluate_rows(rows, runbooks_dir, mode="fingerprint+probe")
     assert gated["fast_path_count"] == 20
     assert gated["correct_fast_path_count"] == 20
-    assert gated["blocked_by_probe_count"] == 20
+    assert gated["blocked_by_probe_count"] == 80
     assert gated["probe_status_counts"]["confirmed"] == 20
     assert gated["probe_status_counts"]["contradicted"] == 20
+    assert gated["probe_status_counts"]["unavailable"] == 60
+    assert gated["probe_scenario_counts"] == {
+        "confirmed": 20,
+        "contradicted": 20,
+        "error": 20,
+        "timeout": 20,
+        "unavailable": 20,
+    }
+
+
+def test_eval_script_annotated_probe_fixture_policy_comparison() -> None:
+    module = _load_eval_module()
+    runbooks_dir = Path(__file__).resolve().parent.parent / "data" / "runbooks_annotated"
+    if not runbooks_dir.exists():
+        pytest.skip("data/runbooks_annotated is not present")
+    rows = module.load_jsonl(FIXTURE_DIR / "annotated_probe_episodes.jsonl")
+
+    abstain = module.evaluate_rows(
+        rows,
+        runbooks_dir,
+        mode="fingerprint+probe",
+        probe_policy="abstain",
+    )
+    assert abstain["fast_path_count"] == 20
+    assert abstain["blocked_by_probe_count"] == 80
+    assert abstain["probe_status_counts"]["unavailable"] == 60
+
+    allow = module.evaluate_rows(
+        rows,
+        runbooks_dir,
+        mode="fingerprint+probe",
+        probe_policy="allow_unverified",
+    )
+    assert allow["fast_path_count"] == 80
+    assert allow["correct_fast_path_count"] == 80
+    assert allow["blocked_by_probe_count"] == 20
+    assert allow["probe_status_counts"]["confirmed"] == 20
+    assert allow["probe_status_counts"]["contradicted"] == 20
+    assert allow["probe_status_counts"]["unverified"] == 60
+
+
+def test_runbook_annotation_coverage_and_original_corpus_preserved() -> None:
+    project_root = Path(__file__).resolve().parent.parent
+    original_dir = project_root / "data" / "runbooks"
+    annotated_dir = project_root / "data" / "runbooks_annotated"
+    if not annotated_dir.exists():
+        pytest.skip("data/runbooks_annotated is not present")
+
+    original_files = sorted(path.name for path in original_dir.glob("*.md"))
+    annotated_files = sorted(path.name for path in annotated_dir.glob("*.md"))
+    assert len(original_files) == 100
+    assert annotated_files == original_files
+
+    metadata_re = re.compile(
+        r"```(?:incident-fingerprint|verification-probe)\s*\n.*?```",
+        re.IGNORECASE | re.DOTALL,
+    )
+    for name in annotated_files:
+        annotated_content = (annotated_dir / name).read_text(encoding="utf-8")
+        metadata = parse_runbook_metadata(annotated_content)
+        assert metadata.errors == (), (name, metadata.errors)
+        assert metadata.fingerprint is not None, name
+        assert metadata.probe_declared is True, name
+        assert metadata.verification_probe is not None, name
+
+        stripped = metadata_re.sub("", annotated_content).rstrip()
+        original_content = (original_dir / name).read_text(encoding="utf-8").rstrip()
+        assert stripped == original_content, f"{name} differs outside metadata blocks"
 
 
 def test_eval_script_cli_writes_report_and_refuses_overwrite(tmp_path: Path) -> None:

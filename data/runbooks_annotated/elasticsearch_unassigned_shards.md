@@ -20,3 +20,29 @@ Shards cannot be allocated due to disk watermarks, disabled allocation settings,
 
 ## Source
 - Reviewed from StackOverflow #19967472 (score: 209/66): https://stackoverflow.com/questions/19967472
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "unassigned_shards",
+  "http_code": null,
+  "log_template": "elasticsearch yellow unassigned shards",
+  "service": "elasticsearch"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/elasticsearch/elasticsearch.yml"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "elasticsearch"
+}
+```

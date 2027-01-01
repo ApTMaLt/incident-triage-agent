@@ -19,3 +19,29 @@ Either the kernel OOM killer terminated the container for exceeding its memory l
 
 ## Source
 - Reviewed from StackOverflow #59296801 (score: 114/26): https://stackoverflow.com/questions/59296801
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "oom",
+  "http_code": null,
+  "log_template": "docker container exited with code 137 sigkill oom",
+  "service": "docker"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ps",
+    "aux"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

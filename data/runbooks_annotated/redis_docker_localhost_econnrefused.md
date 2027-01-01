@@ -24,7 +24,7 @@ Inside a container, `127.0.0.1` refers to the application container itself, not 
 {
   "config_key": null,
   "dependency": null,
-  "error_class": null,
+  "error_class": "connection_refused",
   "http_code": null,
   "log_template": "redis econnrefused on 127.0.0.1 in docker compose",
   "service": "redis"

@@ -30,3 +30,29 @@ sudo journalctl -u vault -n 100 --no-pager
 ```bash
 vault status | grep -E "Sealed|HA Mode"
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "sealed",
+  "http_code": 503,
+  "log_template": "vault is sealed error secret retrieval failure",
+  "service": "vault"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/vault.d/vault.hcl"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "vault"
+}
+```

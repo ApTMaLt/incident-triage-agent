@@ -16,3 +16,30 @@ The backend takes longer to send a response than the router's default timeout (`
 
 ## Source
 - Reviewed from StackOverflow #47812807 (score: 16/32): https://stackoverflow.com/questions/47812807
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "timeout",
+  "http_code": 504,
+  "log_template": "haproxy ingress route timeout 504 gateway time-out",
+  "service": "haproxy"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/haproxy/haproxy.cfg"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "timeout"
+  },
+  "target": "haproxy"
+}
+```

@@ -30,3 +30,30 @@ airflow tasks clear -s 2026-09-01 -e 2026-09-30 -y <dag_id>
 sudo systemctl restart airflow-scheduler
 sudo systemctl restart airflow-triggerer
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "timeout",
+  "http_code": null,
+  "log_template": "airflow scheduler heartbeat timeout tasks stuck queued",
+  "service": "airflow"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ps",
+    "aux"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "airflow"
+  },
+  "target": "airflow"
+}
+```

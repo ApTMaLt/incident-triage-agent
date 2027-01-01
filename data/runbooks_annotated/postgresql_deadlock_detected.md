@@ -36,3 +36,27 @@ Two or more transactions acquire locks on the same rows or tables in inconsisten
 
 ## Source
 - Reviewed from StackOverflow #24385407 (score: 26/28): https://stackoverflow.com/questions/24385407
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "deadlock",
+  "http_code": null,
+  "log_template": "postgresql deadlock detected sqlstate 40p01",
+  "service": "postgresql"
+}
+```
+
+```verification-probe
+{
+  "adapter": "postgresql",
+  "confirm": {
+    "op": ">",
+    "path": "deadlocks",
+    "value": 0
+  },
+  "query": "SELECT concat('deadlocks=', sum(deadlocks)) FROM pg_stat_database",
+  "target": "shop"
+}
+```

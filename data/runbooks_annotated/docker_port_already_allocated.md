@@ -22,3 +22,30 @@ Another running container or host process is already bound to the requested host
 
 ## Source
 - Reviewed from StackOverflow #46176584 (score: 339/517): https://stackoverflow.com/questions/46176584
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "address_in_use",
+  "http_code": null,
+  "log_template": "docker port is already allocated",
+  "service": "docker"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ss",
+    "-tulpn"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "LISTEN"
+  },
+  "target": "app"
+}
+```

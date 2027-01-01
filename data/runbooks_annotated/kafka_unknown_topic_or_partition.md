@@ -16,3 +16,30 @@ Kafka metadata propagation across brokers and client caches is asynchronous — 
 
 ## Source
 - Reviewed from StackOverflow #53910783 (score: 7/3): https://stackoverflow.com/questions/53910783
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "unknown_topic_or_partition",
+  "http_code": null,
+  "log_template": "kafka unknown_topic_or_partition after topic creation",
+  "service": "kafka"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ps",
+    "aux"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "kafka"
+  },
+  "target": "kafka"
+}
+```

@@ -30,3 +30,30 @@ etcdctl defrag --cluster
 ```bash
 etcdctl alarm disarm
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "disk_full",
+  "http_code": null,
+  "log_template": "etcd database space exceeded quota alarm",
+  "service": "etcd"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "df",
+    "-h"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "/"
+  },
+  "target": "etcd"
+}
+```

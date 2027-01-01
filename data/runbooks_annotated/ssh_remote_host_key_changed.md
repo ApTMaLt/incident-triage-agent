@@ -16,3 +16,29 @@ The remote server's SSH host key fingerprint changed (due to server rebuild, leg
 
 ## Source
 - Reviewed from StackOverflow #75830783 (score: 671/989): https://stackoverflow.com/questions/75830783
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "host_key_changed",
+  "http_code": null,
+  "log_template": "ssh remote host identification has changed",
+  "service": "ssh"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/root/.ssh/known_hosts"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

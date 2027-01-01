@@ -37,3 +37,30 @@ heartbeat.interval.ms=3000
 session.timeout.ms=45000
 ```
 4. Check downstream bottlenecks (database, external REST API) that are blocking worker threads during message processing.
+
+```incident-fingerprint
+{
+  "config_key": "max.poll.interval.ms",
+  "dependency": null,
+  "error_class": "rebalance_timeout",
+  "http_code": null,
+  "log_template": "kafka consumer group rebalance timeout commit failed",
+  "service": "kafka"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ps",
+    "aux"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "kafka"
+  },
+  "target": "kafka"
+}
+```

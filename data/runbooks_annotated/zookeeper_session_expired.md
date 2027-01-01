@@ -30,3 +30,30 @@ zookeeper.connection.timeout.ms=15000
 ```bash
 sudo systemctl restart zookeeper
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "session_expired",
+  "http_code": null,
+  "log_template": "zookeeper client session expired connection loss",
+  "service": "zookeeper"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ps",
+    "aux"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "zookeeper"
+  },
+  "target": "zookeeper"
+}
+```

@@ -17,3 +17,30 @@ A previous Terraform run crashed or was canceled mid-execution, leaving a stale 
 
 ## Source
 - Reviewed from StackOverflow #62189825 (score: 225/178): https://stackoverflow.com/questions/62189825
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "state_lock",
+  "http_code": null,
+  "log_template": "terraform error acquiring the state lock",
+  "service": "terraform"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/app/.terraform"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

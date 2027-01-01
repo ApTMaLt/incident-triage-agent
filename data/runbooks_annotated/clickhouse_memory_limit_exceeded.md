@@ -20,3 +20,30 @@ ClickHouse executes aggregations and sorts in RAM by default and hits `max_memor
 
 ## Source
 - Reviewed from StackOverflow #57571242 (score: 4/2): https://stackoverflow.com/questions/57571242
+
+```incident-fingerprint
+{
+  "config_key": "max_memory_usage",
+  "dependency": null,
+  "error_class": "oom",
+  "http_code": null,
+  "log_template": "clickhouse memory limit for query exceeded",
+  "service": "clickhouse"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/clickhouse-server/users.xml"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "max_memory_usage"
+  },
+  "target": "clickhouse"
+}
+```

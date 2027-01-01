@@ -30,3 +30,30 @@ kubectl rollout status deployment/coredns -n kube-system
 ```bash
 kubectl get endpoints kube-dns -n kube-system
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "dns_error",
+  "http_code": null,
+  "log_template": "coredns resolution failure servfail",
+  "service": "dns"
+}
+```
+
+```verification-probe
+{
+  "adapter": "kubernetes_exec",
+  "argv": [
+    "cat",
+    "/etc/resolv.conf"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "nameserver"
+  },
+  "target": "coredns"
+}
+```

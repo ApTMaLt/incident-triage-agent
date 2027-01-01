@@ -23,3 +23,27 @@ PostgreSQL authenticates local Unix-socket connections using a database role mat
 
 ## Source
 - Reviewed from StackOverflow #11919391 (score: 1115/1100): https://stackoverflow.com/questions/11919391
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "role_not_found",
+  "http_code": null,
+  "log_template": "postgresql role does not exist",
+  "service": "postgresql"
+}
+```
+
+```verification-probe
+{
+  "adapter": "postgresql",
+  "confirm": {
+    "op": ">",
+    "path": "roles",
+    "value": 0
+  },
+  "query": "SELECT concat('roles=', count(*)) FROM pg_roles",
+  "target": "shop"
+}
+```

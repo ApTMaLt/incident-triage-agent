@@ -20,3 +20,29 @@ The server dropped the TCP connection before completing the SSH banner exchange 
 
 ## Source
 - Reviewed from StackOverflow #69394001 (score: 148/108): https://stackoverflow.com/questions/69394001
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "connection_reset",
+  "http_code": null,
+  "log_template": "ssh kex_exchange_identification connection reset by peer",
+  "service": "ssh"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/ssh/sshd_config"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

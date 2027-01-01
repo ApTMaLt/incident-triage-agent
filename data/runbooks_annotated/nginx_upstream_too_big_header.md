@@ -26,3 +26,32 @@ The upstream response headers (large `Set-Cookie`, OIDC JWT, or CSP headers) exc
 
 ## Source
 - Reviewed from StackOverflow #23844761 (score: 366/609): https://stackoverflow.com/questions/23844761
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "bad_gateway",
+  "http_code": 502,
+  "log_template": "nginx upstream sent too big header while reading response header",
+  "service": "nginx"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "tail",
+    "-n",
+    "50",
+    "/var/log/nginx/error.log"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "too big header"
+  },
+  "target": "nginx"
+}
+```

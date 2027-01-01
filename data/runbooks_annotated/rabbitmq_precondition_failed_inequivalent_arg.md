@@ -16,3 +16,29 @@ A client attempted to re-declare an existing RabbitMQ queue with arguments that 
 
 ## Source
 - Reviewed from StackOverflow #63607314 (score: 14/5): https://stackoverflow.com/questions/63607314
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "precondition_failed",
+  "http_code": null,
+  "log_template": "rabbitmq precondition_failed inequivalent queue argument",
+  "service": "rabbitmq"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/rabbitmq/rabbitmq.conf"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "rabbitmq"
+}
+```

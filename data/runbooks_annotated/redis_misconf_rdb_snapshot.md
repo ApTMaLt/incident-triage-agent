@@ -27,3 +27,30 @@ Redis cannot write its RDB snapshot file because the target disk is full, direct
 
 ## Source
 - Reviewed from StackOverflow #19581059 (score: 696/256): https://stackoverflow.com/questions/19581059
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "misconf",
+  "http_code": null,
+  "log_template": "redis misconf unable to persist rdb snapshots",
+  "service": "redis"
+}
+```
+
+```verification-probe
+{
+  "adapter": "redis",
+  "command": [
+    "INFO",
+    "persistence"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "rdb_last_bgsave_status"
+  },
+  "target": "redis"
+}
+```

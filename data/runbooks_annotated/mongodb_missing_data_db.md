@@ -24,3 +24,31 @@ The configured `dbPath` directory (default `/data/db` or `/var/lib/mongodb`) was
 
 ## Source
 - Reviewed from StackOverflow #7948789 (score: 550/688): https://stackoverflow.com/questions/7948789
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "permission_denied",
+  "http_code": null,
+  "log_template": "mongodb missing or unwritable data directory",
+  "service": "mongodb"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-ld",
+    "/data/db"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "/data/db"
+  },
+  "target": "mongodb"
+}
+```

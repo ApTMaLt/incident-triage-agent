@@ -32,3 +32,30 @@ sudo systemctl start prometheus
 sudo systemctl status prometheus
 curl -s http://localhost:9090/-/ready
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "wal_corruption",
+  "http_code": null,
+  "log_template": "prometheus tsdb wal corruption crashloop",
+  "service": "prometheus"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/prometheus/wal"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "prometheus"
+}
+```

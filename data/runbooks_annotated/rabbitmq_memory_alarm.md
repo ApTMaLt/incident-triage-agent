@@ -37,3 +37,29 @@ rabbitmqctl set_vm_memory_high_watermark 0.6
 ```bash
 kubectl rollout restart deployment/amqp-worker-pool -n production
 ```
+
+```incident-fingerprint
+{
+  "config_key": "vm_memory_high_watermark",
+  "dependency": null,
+  "error_class": "memory_alarm",
+  "http_code": null,
+  "log_template": "rabbitmq memory alarm blocking connections",
+  "service": "rabbitmq"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/rabbitmq/rabbitmq.conf"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "rabbitmq"
+}
+```

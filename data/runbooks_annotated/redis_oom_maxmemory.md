@@ -73,9 +73,9 @@ redis-cli CONFIG SET activedefrag yes
 
 ```incident-fingerprint
 {
-  "config_key": null,
+  "config_key": "maxmemory",
   "dependency": null,
-  "error_class": null,
+  "error_class": "oom",
   "http_code": null,
   "log_template": "redis out of memory maxmemory limit",
   "service": "redis"

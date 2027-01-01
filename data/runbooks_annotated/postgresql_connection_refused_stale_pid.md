@@ -24,3 +24,30 @@ Either the PostgreSQL daemon is stopped, listening on a different port/interface
 
 ## Source
 - Reviewed from StackOverflow #19828385 (score: 341/771): https://stackoverflow.com/questions/19828385
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "connection_refused",
+  "http_code": null,
+  "log_template": "postgresql connection refused or stale pid file",
+  "service": "postgresql"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ss",
+    "-tulpn"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "5432"
+  },
+  "target": "postgresql"
+}
+```

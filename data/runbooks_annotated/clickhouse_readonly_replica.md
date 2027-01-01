@@ -33,3 +33,30 @@ sudo systemctl restart clickhouse-server
 SYSTEM RESTART REPLICA default.events_local;
 SYSTEM SYNC REPLICA default.events_local;
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "readonly",
+  "http_code": 500,
+  "log_template": "clickhouse table is in readonly mode zookeeper path lost",
+  "service": "clickhouse"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/clickhouse-server/config.xml"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "zookeeper"
+  },
+  "target": "clickhouse"
+}
+```

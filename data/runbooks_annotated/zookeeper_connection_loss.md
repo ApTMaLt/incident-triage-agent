@@ -16,3 +16,30 @@ ZooKeeper connects asynchronously — clients issuing requests before the `SyncC
 
 ## Source
 - Reviewed from StackOverflow #42207445 (score: 8/7): https://stackoverflow.com/questions/42207445
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "connection_loss",
+  "http_code": null,
+  "log_template": "zookeeper keepererrorcode connectionloss",
+  "service": "zookeeper"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ps",
+    "aux"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "zookeeper"
+  },
+  "target": "zookeeper"
+}
+```

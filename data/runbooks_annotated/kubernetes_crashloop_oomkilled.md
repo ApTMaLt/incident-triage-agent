@@ -42,3 +42,29 @@ Apply the update:
 ```bash
 kubectl apply -f deployment.yaml
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "oom",
+  "http_code": null,
+  "log_template": "kubernetes pod crashloopbackoff oomkilled exit code 137",
+  "service": "kubernetes"
+}
+```
+
+```verification-probe
+{
+  "adapter": "kubernetes_exec",
+  "argv": [
+    "cat",
+    "/sys/fs/cgroup/memory.max"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

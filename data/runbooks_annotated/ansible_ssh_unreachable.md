@@ -16,3 +16,30 @@ Incorrect `ansible_user`, missing SSH private key / `ssh-agent` entry, unreachab
 
 ## Source
 - Reviewed from StackOverflow #37213551 (score: 42/75): https://stackoverflow.com/questions/37213551
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "ssh_unreachable",
+  "http_code": null,
+  "log_template": "ansible unreachable failed to connect via ssh",
+  "service": "ansible"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/root/.ssh"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

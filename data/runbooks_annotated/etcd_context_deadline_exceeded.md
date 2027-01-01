@@ -17,3 +17,30 @@ The etcd cluster lost quorum (fewer than `(n/2) + 1` healthy members), suffered 
 
 ## Source
 - Reviewed from StackOverflow #69115234 (score: 8/9): https://stackoverflow.com/questions/69115234
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "timeout",
+  "http_code": null,
+  "log_template": "etcd context deadline exceeded quorum latency",
+  "service": "etcd"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ps",
+    "aux"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "etcd"
+  },
+  "target": "etcd"
+}
+```

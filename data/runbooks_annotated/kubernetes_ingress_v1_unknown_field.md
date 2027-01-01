@@ -20,3 +20,29 @@ Kubernetes 1.22+ removed `networking.k8s.io/v1beta1` Ingress. In `networking.k8s
 
 ## Source
 - Reviewed from StackOverflow #64125048 (score: 147/300): https://stackoverflow.com/questions/64125048
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "validation_error",
+  "http_code": null,
+  "log_template": "kubernetes ingress v1 unknown field servicename",
+  "service": "kubernetes"
+}
+```
+
+```verification-probe
+{
+  "adapter": "kubernetes_exec",
+  "argv": [
+    "cat",
+    "/proc/1/status"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

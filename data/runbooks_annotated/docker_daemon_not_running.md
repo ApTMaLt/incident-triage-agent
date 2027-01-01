@@ -28,7 +28,7 @@ The Docker daemon (`dockerd` / Docker Desktop) is stopped, crashed, or `DOCKER_H
 {
   "config_key": null,
   "dependency": null,
-  "error_class": null,
+  "error_class": "docker_unavailable",
   "http_code": null,
   "log_template": "docker cannot connect to the docker daemon",
   "service": "docker"

@@ -19,3 +19,30 @@ The service unit uses a versioned name (e.g. `postgresql-15.service`), is not in
 
 ## Source
 - Reviewed from StackOverflow #41867841 (score: 26/22): https://stackoverflow.com/questions/41867841
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "unit_not_found",
+  "http_code": null,
+  "log_template": "systemd unit not found versioned unit name mismatch",
+  "service": "linux"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/etc/systemd/system"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

@@ -30,7 +30,7 @@ The current Linux user does not belong to the `docker` group and lacks permissio
 {
   "config_key": null,
   "dependency": null,
-  "error_class": null,
+  "error_class": "permission_denied",
   "http_code": null,
   "log_template": "docker socket permission denied",
   "service": "docker"

@@ -30,7 +30,7 @@ The upstream backend or FastCGI worker took longer to respond than Nginx's confi
 {
   "config_key": null,
   "dependency": null,
-  "error_class": null,
+  "error_class": "timeout",
   "http_code": 504,
   "log_template": "nginx 504 gateway time-out",
   "service": "nginx"

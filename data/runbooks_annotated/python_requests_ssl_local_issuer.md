@@ -19,3 +19,30 @@ Python `requests` uses `certifi`'s bundled CA store, which does not contain inte
 
 ## Source
 - Reviewed from StackOverflow #51925384 (score: 143/151): https://stackoverflow.com/questions/51925384
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "ssl_error",
+  "http_code": null,
+  "log_template": "python requests sslerror unable to get local issuer certificate",
+  "service": "python"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/etc/ssl/certs"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

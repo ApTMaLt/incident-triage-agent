@@ -42,3 +42,29 @@ EXPLAIN <waiting_query>;
 -- Add missing index if necessary
 ALTER TABLE orders ADD INDEX idx_status_created (status, created_at);
 ```
+
+```incident-fingerprint
+{
+  "config_key": "innodb_lock_wait_timeout",
+  "dependency": null,
+  "error_class": "lock_timeout",
+  "http_code": null,
+  "log_template": "mysql deadlock and lock wait timeout exceeded",
+  "service": "mysql"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/mysql/my.cnf"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "mysql"
+}
+```

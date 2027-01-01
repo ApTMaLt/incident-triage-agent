@@ -25,3 +25,30 @@ The SSH client did not present an authorized private key (missing key, wrong key
 
 ## Source
 - Reviewed from StackOverflow #2643502 (score: 1204/1400): https://stackoverflow.com/questions/2643502
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "permission_denied",
+  "http_code": null,
+  "log_template": "ssh permission denied publickey",
+  "service": "ssh"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/root/.ssh"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

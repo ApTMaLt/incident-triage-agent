@@ -20,3 +20,30 @@ Container logs, `emptyDir` volumes, or writable layers exhausted the node's root
 
 ## Source
 - Reviewed from StackOverflow #54203646 (score: 13/6): https://stackoverflow.com/questions/54203646
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "evicted",
+  "http_code": null,
+  "log_template": "kubernetes pod evicted ephemeral storage disk pressure",
+  "service": "kubernetes"
+}
+```
+
+```verification-probe
+{
+  "adapter": "kubernetes_exec",
+  "argv": [
+    "df",
+    "-h"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "/"
+  },
+  "target": "app"
+}
+```

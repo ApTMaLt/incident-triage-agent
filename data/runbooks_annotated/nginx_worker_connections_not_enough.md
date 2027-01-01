@@ -21,3 +21,30 @@ Either a misconfigured `proxy_pass` loops back to Nginx's own listening port, or
 
 ## Source
 - Reviewed from StackOverflow #28265717 (score: 71/54): https://stackoverflow.com/questions/28265717
+
+```incident-fingerprint
+{
+  "config_key": "worker_connections",
+  "dependency": null,
+  "error_class": "worker_connections",
+  "http_code": null,
+  "log_template": "nginx worker_connections are not enough",
+  "service": "nginx"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "nginx",
+    "-T"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "worker_connections"
+  },
+  "target": "nginx"
+}
+```

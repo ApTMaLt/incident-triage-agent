@@ -22,3 +22,30 @@ The MySQL daemon is stopped, or the server creates its Unix socket at a differen
 
 ## Source
 - Reviewed from StackOverflow #11990708 (score: 485/248, insecure `chmod 777` removed): https://stackoverflow.com/questions/11990708
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "connection_refused",
+  "http_code": null,
+  "log_template": "mysql can't connect through missing socket file",
+  "service": "mysql"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/var/run/mysqld"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "mysql"
+}
+```

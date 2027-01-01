@@ -27,3 +27,29 @@ db.currentOp({"secs_running": {$gt: 30}}).inprog.forEach(function(op) {
 sudo sed -i 's/maxIncomingConnections:.*/maxIncomingConnections: 10000/' /etc/mongod.conf
 sudo systemctl reload mongod
 ```
+
+```incident-fingerprint
+{
+  "config_key": "maxIncomingConnections",
+  "dependency": null,
+  "error_class": "timeout",
+  "http_code": null,
+  "log_template": "mongodb connection pool exhaustion cursor starvation",
+  "service": "mongodb"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/mongod.conf"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "mongodb"
+}
+```

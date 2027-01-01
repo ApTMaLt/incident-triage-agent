@@ -32,3 +32,29 @@ sudo systemctl restart kubelet
 ```bash
 kubectl uncordon <node-name>
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "node_not_ready",
+  "http_code": null,
+  "log_template": "kubernetes node status notready kubelet failure",
+  "service": "kubernetes"
+}
+```
+
+```verification-probe
+{
+  "adapter": "kubernetes_exec",
+  "argv": [
+    "cat",
+    "/proc/1/status"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

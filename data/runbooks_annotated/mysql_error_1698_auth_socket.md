@@ -20,3 +20,29 @@ On Ubuntu/Debian installations, MySQL/MariaDB configures `root@localhost` with t
 
 ## Source
 - Reviewed from StackOverflow #39281594 (score: 624/1710): https://stackoverflow.com/questions/39281594
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "auth",
+  "http_code": null,
+  "log_template": "mysql error 1698 access denied for user root localhost auth_socket",
+  "service": "mysql"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/mysql/my.cnf"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "mysql"
+}
+```

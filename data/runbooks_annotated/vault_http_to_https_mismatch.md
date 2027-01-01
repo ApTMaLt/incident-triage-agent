@@ -21,3 +21,29 @@ The Vault CLI defaults to `https://127.0.0.1:8200`, while the target Vault liste
 
 ## Source
 - Reviewed from StackOverflow #63878533 (score: 57/82): https://stackoverflow.com/questions/63878533
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "http_to_https_mismatch",
+  "http_code": null,
+  "log_template": "vault server gave http response to https client",
+  "service": "vault"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/vault.d/vault.hcl"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "vault"
+}
+```

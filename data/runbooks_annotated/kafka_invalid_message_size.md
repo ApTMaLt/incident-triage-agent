@@ -23,3 +23,29 @@ A producer wrote a record larger than the consumer's `max.partition.fetch.bytes`
 
 ## Source
 - Reviewed from StackOverflow #16284399 (score: 270/460): https://stackoverflow.com/questions/16284399
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "invalid_message_size",
+  "http_code": null,
+  "log_template": "kafka invalid message size oversized message",
+  "service": "kafka"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/kafka/server.properties"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "kafka"
+}
+```

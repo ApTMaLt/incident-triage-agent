@@ -17,3 +17,30 @@
 
 ## Source
 - Reviewed from StackOverflow #36650642 (score: 137/119): https://stackoverflow.com/questions/36650642
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "connection_refused",
+  "http_code": null,
+  "log_template": "kubectl connection refused localhost:8080 missing kubeconfig",
+  "service": "kubernetes"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/root/.kube"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

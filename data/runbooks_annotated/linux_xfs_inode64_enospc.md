@@ -23,3 +23,30 @@ On large XFS volumes mounted without `inode64`, inode allocation is restricted t
 
 ## Source
 - Reviewed from StackOverflow #26036190 (score: 8/9): https://stackoverflow.com/questions/26036190
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "disk_full",
+  "http_code": null,
+  "log_template": "xfs no space left on device 32-bit inode exhaustion",
+  "service": "linux"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "df",
+    "-i"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "Inodes"
+  },
+  "target": "app"
+}
+```

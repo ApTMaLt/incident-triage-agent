@@ -20,3 +20,29 @@ Kubelet cannot pull the container image due to a misspelled image/tag, missing `
 
 ## Source
 - Reviewed from StackOverflow #34848422 (score: 236/239): https://stackoverflow.com/questions/34848422
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "image_pull_backoff",
+  "http_code": null,
+  "log_template": "kubernetes imagepullbackoff errimagepull",
+  "service": "kubernetes"
+}
+```
+
+```verification-probe
+{
+  "adapter": "kubernetes_exec",
+  "argv": [
+    "cat",
+    "/proc/1/status"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

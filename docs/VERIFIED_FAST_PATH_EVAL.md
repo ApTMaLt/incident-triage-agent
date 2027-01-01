@@ -82,11 +82,13 @@ python scripts/eval_verified_fast_path.py \
 
 ### Размеченная копия (`data/runbooks_annotated/`)
 
-Оригинальный `data/runbooks/` не изменялся. В копии размечены 20 наиболее частых
-кандидатов `FAST_PATH` (включая sibling-пары `nginx_502_bad_gateway` /
-`nginx_502_unix_socket_failed`, `nginx_502_bad_gateway` / `nginx_504_gateway_timeout`,
-`jvm_gc_overhead_limit_exceeded` / `jvm_oom_heap_space`). Отчёт:
-`benchmarks/results/verified_fast_path_eval_annotated.json`.
+Оригинальный `data/runbooks/` не изменялся. На первом этапе в копии были размечены
+20 наиболее частых кандидатов `FAST_PATH` (включая sibling-пары
+`nginx_502_bad_gateway` / `nginx_502_unix_socket_failed`,
+`nginx_502_bad_gateway` / `nginx_504_gateway_timeout`,
+`jvm_gc_overhead_limit_exceeded` / `jvm_oom_heap_space`). Отчёт того этапа:
+`benchmarks/results/verified_fast_path_eval_annotated.json`. Актуальные результаты
+полной разметки 100/100 — в разделе «Полная разметка 100/100 и выбор политик».
 
 | Набор | Режим | FAST_PATH | Верных | Ложных | Sibling | Потеряно верных | Precision |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -181,29 +183,109 @@ Precision на `real_v6` при этом снизилась незначител
 `probe_facts` в датасете, либо live-адаптеры; синтетический пример с фактами —
 `tests/fixtures/verified_fast_path/episodes.jsonl`.
 
-### Синтетические `probe_facts` для размеченных ранбуков
+### Полная разметка 100/100 и выбор политик
+
+В `data/runbooks_annotated/` размечены все 100 ранбуков: каждый содержит валидные
+блоки `incident-fingerprint` и `verification-probe`. Покрытие и сохранность
+исходного `data/runbooks/` проверяет тест
+`test_runbook_annotation_coverage_and_original_corpus_preserved` (сравнение после
+удаления metadata-блоков). Отчёты полной разметки:
+
+- `benchmarks/results/verified_fast_path_eval_annotated_lenient.json`;
+- `benchmarks/results/verified_fast_path_eval_annotated_strict.json`.
+
+Сравнение `fingerprint_only` (дефолтные `probe_policy=abstain`,
+`probe_missing_policy=allow`):
+
+| Набор | Политика | FAST_PATH | Верных | Ложных | Sibling | Потеряно верных | Precision | Recall |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `real_v5` | `lenient` | 8 | 4 | 4 | 1 | 7 | 0.5000 | 0.0348 |
+| `real_v5` | `strict` | 3 | 3 | 0 | 0 | 8 | 1.0000 | 0.0261 |
+| `real_v6` | `lenient` | 116 | 114 | 2 | 2 | 115 | 0.9828 | 0.1450 |
+| `real_v6` | `strict` | 88 | 87 | 1 | 1 | 142 | 0.9886 | 0.1107 |
+| `real_v8_al` | `lenient` | 21 | 21 | 0 | 0 | 11 | 1.0000 | 0.0700 |
+| `real_v8_al` | `strict` | 14 | 14 | 0 | 0 | 18 | 1.0000 | 0.0467 |
+| `so_clean` | `lenient` | 27 | 27 | 0 | 0 | 20 | 1.0000 | 0.5192 |
+| `so_clean` | `strict` | 25 | 25 | 0 | 0 | 22 | 1.0000 | 0.4808 |
+
+**Дефолтная политика отпечатка — `lenient`.** Она сохраняет больше верных ответов
+(`recall` выше на `real_v6`, `real_v8_al` и `so_clean`), при этом precision остаётся
+высокой (`0.9828` на `real_v6`, `1.0000` на `real_v8_al` и `so_clean`). `strict`
+даёт максимальную precision, но сильнее режет recall на данных с неполными логами;
+его можно включить явно через `JEV_FINGERPRINT_POLICY=strict`. Значение по умолчанию
+совпадает в `src/core/config.py` и `.env.example`.
+
+Изменения определения сервиса и sibling-дискриминатора:
+
+- `service` берётся из явной телеметрии/инцидента, затем из канонизированного
+  алиаса лога; при неоднозначности остаётся пустым. Это устранило 7 потерь
+  `so_clean` из-за неверного сервиса (`redis`/`linux`, `kubernetes`/`ssl`,
+  `nginx`/`dns`, `kubernetes`/`kafka`, `docker`/`mongodb`, `docker`/`linux`,
+  `postgresql`/`docker`); регрессии закреплены в
+  `test_service_detection_regressions_for_so_clean_cases`.
+- Sibling-коллизии при совпадении `service` и `error_class`/`http_code` требуют
+  `dependency`, `config_key` или сходство `log_template` выше порога; иначе
+  возвращается `ambiguous` (`SAFE_ABSTAIN`). Выбор строки ошибки для
+  `log_template` теперь ищет характерные фразы (`OutOfMemoryError`, `Java heap
+  space`, `GC overhead limit`, `Service Unavailable`, `permission denied` и т. п.)
+  и для длинных однострочных логов берёт окно вокруг фразы, а не первые 200
+  символов; кавычки вокруг фразы ошибки не маскируются в `<str>`. Это вернуло
+  часть верных ответов на `real_v6` (`fast_path_count` `102 → 116`,
+  `lost_correct_answers` `129 → 115`, `ambiguous` `16 → 8`) и `so_clean`
+  (`25 → 27`, потери `22 → 20`) без роста `false_fast_path_count` и
+  `sibling_errors` (`2` и `2` на `real_v6`). Оставшиеся `ambiguous`-потери на
+  `real_v6` (5 верных ответов) — это логи без различающей фразы sibling
+  (`OutOfMemoryError` без `heap space`/`GC overhead`, конфигурационный вопрос про
+  `timeout` в HAProxy); по спецификации в этом случае возвращается `SAFE_ABSTAIN`,
+  а не выбор sibling.
+
+### Синтетические `probe_facts` и сценарии адаптеров
 
 Для 20 размеченных ранбуков добавлен фикстурный набор
-`tests/fixtures/verified_fast_path/annotated_probe_episodes.jsonl`: по два эпизода
-на ранбук — с фактами, подтверждающими `confirm`, и с фактами, срабатывающими на
-`contradict`. Запуск:
+`tests/fixtures/verified_fast_path/annotated_probe_episodes.jsonl` (100 эпизодов):
+по пять сценариев на ранбук — `confirmed`, `contradicted`, `unavailable`,
+`timeout`, `error`. Для `confirmed`/`contradicted` заданы `probe_facts`; для
+`unavailable`/`timeout`/`error` — `probe_observation` со статусом адаптера, который
+гейт трактует как `unavailable`. Запуск:
 
 ```bash
 python scripts/eval_verified_fast_path.py \
   --dataset annotated_probe=tests/fixtures/verified_fast_path/annotated_probe_episodes.jsonl \
   --runbooks-dir data/runbooks_annotated \
+  --probe-policy abstain \
   --output benchmarks/results/verified_fast_path_eval_annotated_probe_fixture.json
+
+python scripts/eval_verified_fast_path.py \
+  --dataset annotated_probe=tests/fixtures/verified_fast_path/annotated_probe_episodes.jsonl \
+  --runbooks-dir data/runbooks_annotated \
+  --probe-policy allow_unverified \
+  --output benchmarks/results/verified_fast_path_eval_annotated_probe_fixture_allow_unverified.json
 ```
 
-Результат (`benchmarks/results/verified_fast_path_eval_annotated_probe_fixture.json`):
+Сравнение политик probe-гейта:
 
-| Режим | FAST_PATH | Верных | Заблокировано отпечатком | Заблокировано пробой | `confirmed` | `contradicted` |
-|---|---:|---:|---:|---:|---:|---:|
-| `baseline` | 40 | 40 | 0 | 0 | — | — |
-| `fingerprint_only` | 40 | 40 | 0 | 0 | — | — |
-| `fingerprint+probe` | 20 | 20 | 0 | 20 | 20 | 20 |
+| Политика | Режим | FAST_PATH | Верных | Заблокировано пробой | `confirmed` | `contradicted` | `unavailable` | `unverified` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `abstain` | `baseline` | 100 | 100 | 0 | — | — | — | — |
+| `abstain` | `fingerprint_only` | 100 | 100 | 0 | — | — | — | — |
+| `abstain` | `fingerprint+probe` | 20 | 20 | 80 | 20 | 20 | 60 | 0 |
+| `allow_unverified` | `fingerprint+probe` | 80 | 80 | 20 | 20 | 20 | 0 | 60 |
 
-То есть отпечаток пропускает все 40 эпизодов (он не различает подтверждающие и
-противоречащие факты), а probe-гейт оставляет ровно 20 подтверждённых и блокирует
-20 противоречащих. Это проверяется тестом
-`test_eval_script_annotated_probe_fixture_confirms_and_contradicts`.
+`probe_scenario_counts` в обоих отчётах: `confirmed=20`, `contradicted=20`,
+`unavailable=20`, `timeout=20`, `error=20`. При `abstain` проходят только
+подтверждённые пробы; `contradicted` и все недоступные/ошибочные сценарии
+блокируются. При `allow_unverified` недоступные/таймаут/ошибка проходят с пометкой
+`unverified`, а `contradicted` по-прежнему блокируется.
+
+**Дефолтная политика probe-гейта — `abstain`** (fail-closed): объявленная, но
+недоступная проба не должна пропускать `FAST_PATH`. `allow_unverified` — явный
+opt-in для окружений без probe-инфраструктуры; на замороженных наборах без
+`probe_facts` он совпадает с `fingerprint_only`. Значение по умолчанию совпадает в
+`src/core/config.py` и `.env.example`.
+
+Ограничение: фикстуры синтетические и не заменяют shadow-mode проверку на реальных
+системах. Они проверяют контракт гейта и политики, но не измеряют частоту ложных
+`unverified`-проходов в продакшене; поэтому `abstain` остаётся безопасным дефолтом.
+Тесты на все исходы и политики:
+`test_eval_script_annotated_probe_fixture_confirms_and_contradicts` и
+`test_eval_script_annotated_probe_fixture_policy_comparison`.

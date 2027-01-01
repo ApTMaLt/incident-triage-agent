@@ -16,3 +16,30 @@ Node.js V8 heap usage hit its default memory ceiling (typically ~1.5–4 GB depe
 
 ## Source
 - Reviewed from StackOverflow #38558989 (score: 619/587): https://stackoverflow.com/questions/38558989
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "oom",
+  "http_code": null,
+  "log_template": "nodejs fatal error javascript heap out of memory",
+  "service": "nodejs"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ps",
+    "aux"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "node"
+  },
+  "target": "app"
+}
+```

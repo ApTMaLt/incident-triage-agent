@@ -20,3 +20,30 @@ The process crashes immediately on startup (usually a config/port/permission err
 
 ## Source
 - Reviewed from StackOverflow #39202644 (score: 11/28): https://stackoverflow.com/questions/39202644
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "start_limit_burst",
+  "http_code": null,
+  "log_template": "systemd start request repeated too quickly",
+  "service": "linux"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ps",
+    "aux"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "systemd"
+  },
+  "target": "app"
+}
+```

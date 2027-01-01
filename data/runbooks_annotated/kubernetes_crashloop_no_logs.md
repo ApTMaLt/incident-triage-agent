@@ -17,3 +17,29 @@ The container image lacks a long-running foreground `ENTRYPOINT`/`CMD`, or crash
 
 ## Source
 - Reviewed from StackOverflow #41604499 (score: 225/158): https://stackoverflow.com/questions/41604499
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "crashloop_backoff",
+  "http_code": null,
+  "log_template": "kubernetes crashloopbackoff immediate exit no logs",
+  "service": "kubernetes"
+}
+```
+
+```verification-probe
+{
+  "adapter": "kubernetes_exec",
+  "argv": [
+    "cat",
+    "/proc/1/cmdline"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

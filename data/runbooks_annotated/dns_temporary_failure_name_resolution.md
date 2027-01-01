@@ -20,3 +20,30 @@
 
 ## Source
 - Reviewed from StackOverflow #53687051 (score: 84/197): https://stackoverflow.com/questions/53687051
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "dns_error",
+  "http_code": null,
+  "log_template": "linux temporary failure in name resolution (dns)",
+  "service": "dns"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/etc/resolv.conf"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "nameserver"
+  },
+  "target": "app"
+}
+```

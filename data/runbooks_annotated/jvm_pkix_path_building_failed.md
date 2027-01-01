@@ -19,3 +19,30 @@ The target HTTPS endpoint presents a certificate signed by an internal/private C
 
 ## Source
 - Reviewed from StackOverflow #21076179 (score: 1020/1235): https://stackoverflow.com/questions/21076179
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "ssl_error",
+  "http_code": null,
+  "log_template": "jvm pkix path building failed unable to find valid certification path",
+  "service": "jvm"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/usr/lib/jvm"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

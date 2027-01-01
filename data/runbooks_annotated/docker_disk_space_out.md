@@ -54,3 +54,31 @@ Reload daemon:
 ```bash
 sudo systemctl reload docker
 ```
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "disk_full",
+  "http_code": null,
+  "log_template": "docker no space left on device",
+  "service": "docker"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "df",
+    "-h",
+    "/var/lib/docker"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "/var/lib/docker"
+  },
+  "target": "app"
+}
+```

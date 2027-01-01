@@ -23,3 +23,30 @@ PostgreSQL's `pg_hba.conf` is configured with `peer` authentication for local Un
 
 ## Source
 - Reviewed from StackOverflow #18664074 (score: 1255/1601): https://stackoverflow.com/questions/18664074
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "auth",
+  "http_code": null,
+  "log_template": "postgresql peer authentication failed for user",
+  "service": "postgresql"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ls",
+    "-la",
+    "/etc/postgresql"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "postgresql"
+}
+```

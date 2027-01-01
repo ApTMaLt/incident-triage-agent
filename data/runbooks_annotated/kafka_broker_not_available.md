@@ -19,3 +19,30 @@ Clients cannot reach the bootstrap broker or ZooKeeper/KRaft quorum due to wrong
 
 ## Source
 - Reviewed from StackOverflow #47677549 (score: 63/8): https://stackoverflow.com/questions/47677549
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "broker_unavailable",
+  "http_code": null,
+  "log_template": "kafka broker may not be available (connection to node -<num>)",
+  "service": "kafka"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ss",
+    "-tulpn"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "9092"
+  },
+  "target": "kafka"
+}
+```

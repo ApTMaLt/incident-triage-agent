@@ -20,3 +20,30 @@ Nginx disables upstream TLS SNI (`proxy_ssl_server_name`) by default, causing SN
 
 ## Source
 - Reviewed from StackOverflow #38375588 (score: 46/109): https://stackoverflow.com/questions/38375588
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "ssl_error",
+  "http_code": null,
+  "log_template": "nginx upstream ssl_do_handshake failed missing sni",
+  "service": "nginx"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "nginx",
+    "-T"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "proxy_ssl_server_name"
+  },
+  "target": "nginx"
+}
+```

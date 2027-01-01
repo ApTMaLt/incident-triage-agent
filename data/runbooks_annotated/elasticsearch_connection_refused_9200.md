@@ -20,3 +20,30 @@ Elasticsearch is stopped, crashed during bootstrap checks (e.g. `vm.max_map_coun
 
 ## Source
 - Reviewed from StackOverflow #31677563 (score: 156/93): https://stackoverflow.com/questions/31677563
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "connection_refused",
+  "http_code": null,
+  "log_template": "elasticsearch connection refused on port 9200",
+  "service": "elasticsearch"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "ss",
+    "-tulpn"
+  ],
+  "confirm": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "9200"
+  },
+  "target": "elasticsearch"
+}
+```

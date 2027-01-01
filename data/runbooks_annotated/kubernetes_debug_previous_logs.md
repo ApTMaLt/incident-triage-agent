@@ -16,3 +16,29 @@
 
 ## Source
 - Reviewed from StackOverflow #44673957 (score: 83/129): https://stackoverflow.com/questions/44673957
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "crashloop_backoff",
+  "http_code": null,
+  "log_template": "kubernetes back-off restarting failed container previous logs",
+  "service": "kubernetes"
+}
+```
+
+```verification-probe
+{
+  "adapter": "kubernetes_exec",
+  "argv": [
+    "cat",
+    "/proc/1/status"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

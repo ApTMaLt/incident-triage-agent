@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,59 @@ from src.agent.signature_matcher import (
     extract_error_signature,
 )
 from src.core.sanitizer import sanitize_log
-from src.jev.features import _SERVICE_ALIASES, _canonical_service
+from src.jev.features import _SERVICE_ALIASES
+
+# Fingerprint service detection extends the router's service vocabulary with
+# infrastructure components that appear as runbook subjects (Linux limits, TLS,
+# DNS, runtimes, tooling). Keeping this map local avoids changing router features.
+_FINGERPRINT_SERVICE_ALIASES: dict[str, tuple[str, ...]] = {
+    **_SERVICE_ALIASES,
+    "docker": ("docker", "docker daemon", "docker-compose", "docker compose", "dockerd"),
+    "linux": (
+        "linux",
+        "ubuntu",
+        "debian",
+        "systemd",
+        "ulimit",
+        "emfile",
+        "enfile",
+        "nofile",
+        "max file descriptors",
+        "maximum open files",
+        "too many open files",
+        "os error",
+    ),
+    "ssl": (
+        "ssl",
+        "tls",
+        "x509",
+        "openssl",
+        "certificate has expired",
+        "expired certificate",
+        "certificate verify failed",
+        "certificate_verify_failed",
+        "certificate signed by unknown authority",
+    ),
+    "dns": (
+        "dns",
+        "name resolution",
+        "temporary failure resolving",
+        "servfail",
+        "nxdomain",
+        "eai_again",
+        "enotfound",
+        "coredns",
+    ),
+    "jvm": ("jvm", "java", "outofmemoryerror", "gc overhead limit exceeded"),
+    "nodejs": ("nodejs", "node.js", "javascript heap"),
+    "python": ("python", "python3", "requests.exceptions"),
+    "ssh": ("ssh", "sshd", "kex_exchange_identification", "publickey"),
+    "git": ("git",),
+    "terraform": ("terraform", "terraform state lock"),
+    "ansible": ("ansible",),
+    "haproxy": ("haproxy", "layer7 timeout"),
+    "prometheus": ("prometheus", "promql", "tsdb"),
+}
 
 _HTTP_CODE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
@@ -150,6 +203,12 @@ _ERROR_CLASS_ALIASES: dict[str, str] = {
     "eacces": "permission_denied",
     "permission_denied": "permission_denied",
     "e11000": "E11000",
+    "too_many_open_files": "too_many_open_files",
+    "emfile": "too_many_open_files",
+    "enfile": "too_many_open_files",
+    "dns_error": "dns_error",
+    "broker_unavailable": "broker_unavailable",
+    "docker_unavailable": "docker_unavailable",
 }
 
 _ERROR_CLASS_KEYWORDS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -166,6 +225,14 @@ _ERROR_CLASS_KEYWORDS: tuple[tuple[re.Pattern[str], str], ...] = (
         "idle_in_transaction_timeout",
     ),
     (
+        re.compile(
+            r"\btoo many open files\b|\bemfile\b|\benfile\b|\bnofile\b|max file descriptors|"
+            r"maximum open files|\bulimit\b",
+            re.IGNORECASE,
+        ),
+        "too_many_open_files",
+    ),
+    (
         re.compile(r"\bmaxclients\b|max number of clients|too many clients|remaining connection slots", re.IGNORECASE),
         "maxclients",
     ),
@@ -180,19 +247,74 @@ _ERROR_CLASS_KEYWORDS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bdeadlock\b|deadlockdetected", re.IGNORECASE), "deadlock"),
     (re.compile(r"connection reset|econnreset", re.IGNORECASE), "connection_reset"),
     (re.compile(r"no space left|enospc|disk full", re.IGNORECASE), "disk_full"),
+    (
+        re.compile(
+            r"temporary failure resolving|name resolution|servfail|nxdomain|eai_again|enotfound|coredns",
+            re.IGNORECASE,
+        ),
+        "dns_error",
+    ),
+    (
+        re.compile(
+            r"broker may not be available|connection to node|node\s+\d+\s+disconnected|"
+            r"error connecting to kafka broker",
+            re.IGNORECASE,
+        ),
+        "broker_unavailable",
+    ),
+    (
+        re.compile(
+            r"read-only directory|unwritable data directory|missing or unwritable|permission denied",
+            re.IGNORECASE,
+        ),
+        "permission_denied",
+    ),
+    (
+        re.compile(
+            r"could not find a valid docker environment|cannot connect to the docker daemon|docker daemon",
+            re.IGNORECASE,
+        ),
+        "docker_unavailable",
+    ),
     (re.compile(r"authentication failed|noauth|password authentication", re.IGNORECASE), "auth"),
     (re.compile(r"\bwrongtype\b", re.IGNORECASE), "wrongtype"),
+    (
+        re.compile(r"connect\(\) to unix:|unix socket.*failed|unix:/.*\.sock.*failed", re.IGNORECASE),
+        "unix_socket_failed",
+    ),
     (re.compile(r"address already in use|eaddrinuse", re.IGNORECASE), "address_in_use"),
-    (re.compile(r"certificate verify failed|sslerror|ssl: certificate_verify_failed", re.IGNORECASE), "ssl_error"),
+    (
+        re.compile(
+            r"certificate verify failed|sslerror|ssl: certificate_verify_failed|"
+            r"certificate has expired|expired certificate|x509: certificate|"
+            r"certificate signed by unknown authority",
+            re.IGNORECASE,
+        ),
+        "ssl_error",
+    ),
     (re.compile(r"\btimeout\b|\btimed out\b|gateway time-?out", re.IGNORECASE), "timeout"),
 )
 
+# Minimum token Jaccard similarity between normalized log templates for a
+# sibling candidate to be considered distinguishable by its log template.
+SIBLING_LOG_TEMPLATE_THRESHOLD = 0.1
+
+_TOKEN_RE = re.compile(r"[a-z0-9_]+")
+
 _ERROR_LINE_RE = re.compile(
     r"\b(?:FATAL|CRITICAL|ERROR|PANIC|EXCEPTION|OOM|TIMEOUT|TIMED OUT|REFUSED|RESET|"
-    r"DENIED|FAILED|FAILURE|DEADLOCK|TRACEBACK|CAUSED BY|WRONGTYPE|NOAUTH)\b|"
+    r"DENIED|FAILED|FAILURE|DEADLOCK|TRACEBACK|CAUSED BY|WRONGTYPE|NOAUTH|"
+    r"OUTOFMEMORYERROR|OUTOFMEMORY|SERVICE UNAVAILABLE|UNAVAILABLE|GATEWAY TIME-?OUT|"
+    r"PERMISSION DENIED|ACCESS DENIED|NO SPACE LEFT|TOO MANY OPEN FILES|"
+    r"CONNECTION REFUSED|CONNECTION RESET|ADDRESS ALREADY IN USE|"
+    r"GC OVERHEAD LIMIT|HEAP SPACE)\b|"
     r"(?:ошибк|сбой|авари|упал|завис|недоступн|отказ|переполн|исчерпан|таймаут|превышен|блокировк)",
     re.IGNORECASE,
 )
+
+_ERROR_SNIPPET_RADIUS_BEFORE = 80
+_ERROR_SNIPPET_RADIUS_AFTER = 120
+_QUOTED_ERROR_RE = re.compile(r'["\']([^"\'\n]{1,160})["\']')
 
 
 @dataclass(frozen=True)
@@ -228,8 +350,8 @@ class IncidentFingerprint:
             except (TypeError, ValueError):
                 http_code = None
         return cls(
-            service=_canonical_service(payload.get("service")),
-            dependency=_canonical_service(payload.get("dependency")),
+            service=_canonical_fingerprint_service(payload.get("service")),
+            dependency=_canonical_fingerprint_service(payload.get("dependency")),
             error_class=_canonical_error_class(_clean_optional(payload.get("error_class"))),
             http_code=http_code,
             config_key=_clean_optional(payload.get("config_key")),
@@ -253,6 +375,8 @@ class FingerprintComparison:
     reason: str
     mismatched_field: str | None = None
     matched_fields: tuple[str, ...] = field(default_factory=tuple)
+    incident_complete: bool = True
+    candidate_complete: bool = True
 
 
 def _clean_optional(value: Any) -> str | None:
@@ -268,6 +392,110 @@ def _canonical_error_class(value: str | None) -> str | None:
     if cleaned is None:
         return None
     return _ERROR_CLASS_ALIASES.get(cleaned.lower(), cleaned)
+
+
+def _canonical_fingerprint_service(name: str | None) -> str | None:
+    """Canonicalize a service name using the fingerprint service vocabulary."""
+    if not name or not name.strip():
+        return None
+    low = name.strip().lower()
+    for canon, aliases in _FINGERPRINT_SERVICE_ALIASES.items():
+        if low == canon or low in aliases:
+            return canon
+    return low
+
+
+def _alias_in_text(text_lower: str, alias: str) -> bool:
+    pattern = rf"(?<![a-z0-9]){re.escape(alias.lower())}(?![a-z0-9])"
+    return re.search(pattern, text_lower) is not None
+
+
+def _service_from_telemetry(
+    telemetry: dict[str, Any] | None,
+    probe_facts: Any = None,
+) -> str | None:
+    """Return an explicit service from telemetry or probe facts, if present."""
+    if isinstance(telemetry, dict):
+        for key in ("service", "service_name", "root_service"):
+            value = telemetry.get(key)
+            if isinstance(value, str) and value.strip():
+                return _canonical_fingerprint_service(value)
+        affected = telemetry.get("affected_services")
+        if isinstance(affected, list):
+            names = {
+                _canonical_fingerprint_service(str(item))
+                for item in affected
+                if str(item).strip()
+            }
+            names.discard(None)
+            if len(names) == 1:
+                return next(iter(names))
+    facts = _probe_facts_dict(probe_facts)
+    for key in ("service", "service_name"):
+        value = facts.get(key)
+        if isinstance(value, str) and value.strip():
+            return _canonical_fingerprint_service(value)
+    return None
+
+
+def _detect_service_from_log(text: str, *, focus_text: str | None = None) -> str | None:
+    """Detect a service from log aliases only when the signal is unambiguous.
+
+    The error line is preferred over the full log. Within a source, the service
+    with the longest matched alias wins; a tie between services is treated as
+    ambiguous and returns ``None`` instead of guessing.
+    """
+
+    def _best(source: str) -> str | None:
+        lowered = source.lower()
+        if not lowered.strip():
+            return None
+        scores: dict[str, tuple[int, int]] = {}
+        for canon, aliases in _FINGERPRINT_SERVICE_ALIASES.items():
+            best_len = 0
+            best_pos: int | None = None
+            for alias in aliases:
+                match = re.search(
+                    rf"(?<![a-z0-9]){re.escape(alias.lower())}(?![a-z0-9])",
+                    lowered,
+                )
+                if not match:
+                    continue
+                length = len(alias)
+                if length > best_len or (
+                    length == best_len and (best_pos is None or match.start() < best_pos)
+                ):
+                    best_len = length
+                    best_pos = match.start()
+            if best_len:
+                scores[canon] = (best_len, best_pos if best_pos is not None else 0)
+        try:
+            from src.core.service_registry import service_registry
+
+            for prefix, target in service_registry.registered_fqcn_mappings.items():
+                if prefix.lower() in lowered:
+                    canonical = _canonical_fingerprint_service(target)
+                    if canonical:
+                        length = len(prefix)
+                        pos = lowered.find(prefix.lower())
+                        current = scores.get(canonical)
+                        if current is None or length > current[0]:
+                            scores[canonical] = (length, pos)
+        except Exception:  # pragma: no cover - defensive fallback for minimal environments
+            pass
+        if not scores:
+            return None
+        ranked = sorted(scores.items(), key=lambda item: (-item[1][0], item[1][1], item[0]))
+        if len(ranked) > 1 and ranked[1][1][0] == ranked[0][1][0]:
+            return None
+        return ranked[0][0]
+
+    for source in (focus_text, text):
+        if source:
+            found = _best(source)
+            if found:
+                return found
+    return None
 
 
 def _extract_http_code(text: str, telemetry: dict[str, Any] | None = None) -> int | None:
@@ -344,8 +572,10 @@ def _extract_dependency(
     text: str,
     service: str | None,
     telemetry: dict[str, Any] | None = None,
+    *,
+    focus_text: str | None = None,
 ) -> str | None:
-    own = _canonical_service(service)
+    own = _canonical_fingerprint_service(service)
     if isinstance(telemetry, dict):
         for key in ("dep_errors_delta", "dep_onset_ts"):
             mapping = telemetry.get(key)
@@ -358,26 +588,66 @@ def _extract_dependency(
                 except (TypeError, ValueError):
                     continue
                 if numeric > 0:
-                    canonical = _canonical_service(str(raw_name))
+                    canonical = _canonical_fingerprint_service(str(raw_name))
                     if canonical and canonical != own:
                         candidates.append(canonical)
             if candidates:
                 return sorted(candidates)[0]
-    lowered = text.lower()
-    for canon, aliases in _SERVICE_ALIASES.items():
-        if canon == own:
-            continue
-        if any(re.search(rf"\b{re.escape(alias)}\b", lowered) for alias in aliases):
-            return canon
+
+    def _find(source: str) -> str | None:
+        lowered = source.lower()
+        candidates: list[tuple[int, int, str]] = []
+        for canon, aliases in _FINGERPRINT_SERVICE_ALIASES.items():
+            if canon == own:
+                continue
+            best_len = 0
+            best_pos: int | None = None
+            for alias in aliases:
+                match = re.search(
+                    rf"(?<![a-z0-9]){re.escape(alias.lower())}(?![a-z0-9])",
+                    lowered,
+                )
+                if not match:
+                    continue
+                length = len(alias)
+                if length > best_len or (
+                    length == best_len and (best_pos is None or match.start() < best_pos)
+                ):
+                    best_len = length
+                    best_pos = match.start()
+            if best_len:
+                candidates.append((-best_len, best_pos if best_pos is not None else 0, canon))
+        if not candidates:
+            return None
+        candidates.sort()
+        return candidates[0][2]
+
+    for source in (focus_text, text):
+        if source:
+            found = _find(source)
+            if found:
+                return found
     return None
 
 
 _KV_DYNAMIC_RE = re.compile(r"(=\s*)([^\s,;]+)")
 
 
+def _unquote_error_phrases(line: str) -> str:
+    """Keep quoted error phrases visible instead of masking them as ``<str>``."""
+
+    def _replace(match: re.Match[str]) -> str:
+        inner = match.group(1)
+        if _ERROR_LINE_RE.search(inner):
+            return inner
+        return match.group(0)
+
+    return _QUOTED_ERROR_RE.sub(_replace, line)
+
+
 def _normalize_fingerprint_template(line: str) -> str:
     """Normalize a log line into a stable template, masking dynamic key=value identifiers."""
-    template = normalize_log_template(line)
+    template = normalize_log_template(_unquote_error_phrases(line))
     if not template:
         return ""
 
@@ -390,13 +660,31 @@ def _normalize_fingerprint_template(line: str) -> str:
     return _KV_DYNAMIC_RE.sub(_mask, template)
 
 
+def _focus_error_snippet(line: str, match: re.Match[str]) -> str:
+    """Return a bounded window around the error phrase for long single-line logs."""
+    if len(line) <= 200:
+        return line
+    start = max(0, match.start() - _ERROR_SNIPPET_RADIUS_BEFORE)
+    end = min(len(line), match.end() + _ERROR_SNIPPET_RADIUS_AFTER)
+    if start > 0:
+        space = line.find(" ", start)
+        if 0 <= space < match.start():
+            start = space + 1
+    if end < len(line):
+        space = line.rfind(" ", match.end(), end)
+        if space > match.end():
+            end = space
+    return line[start:end].strip()
+
+
 def _select_error_line(text: str) -> str:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if not lines:
         return ""
     for line in lines:
-        if _ERROR_LINE_RE.search(line):
-            return line
+        match = _ERROR_LINE_RE.search(line)
+        if match:
+            return _focus_error_snippet(line, match)
     return lines[0]
 
 
@@ -452,22 +740,24 @@ def extract_incident_fingerprint(
     """Extract a deterministic structural fingerprint from an incident log and optional facts."""
     safe_log = sanitize_log(str(raw_log or ""))
     cleaned = _clean_log_text(safe_log)
-    resolved_service = _canonical_service(service)
+    error_line = _select_error_line(cleaned)
+    resolved_service = _service_from_telemetry(telemetry, probe_facts)
     if resolved_service is None:
-        try:
-            from src.agent.service_detector import detect_target_service
-
-            resolved_service = _canonical_service(detect_target_service(safe_log, service))
-        except Exception:  # pragma: no cover - defensive fallback
-            resolved_service = None
+        resolved_service = _canonical_fingerprint_service(service)
+    if resolved_service is None:
+        resolved_service = _detect_service_from_log(safe_log, focus_text=error_line)
 
     drift_keys = list(config_drift_keys or [])
     drift_keys.extend(_config_drift_keys_from_probe(probe_facts))
     config_key = _extract_config_key(cleaned, drift_keys)
     error_class = _extract_error_class(cleaned, config_key)
     http_code = _extract_http_code(safe_log, telemetry)
-    dependency = _extract_dependency(cleaned, resolved_service, telemetry)
-    error_line = _select_error_line(cleaned)
+    dependency = _extract_dependency(
+        cleaned,
+        resolved_service,
+        telemetry,
+        focus_text=error_line,
+    )
     log_template = _normalize_fingerprint_template(error_line) or None
     return IncidentFingerprint(
         service=resolved_service,
@@ -501,11 +791,11 @@ def derive_runbook_fingerprint(
     if source_file:
         stem = str(source_file).strip().lower()
         if "_" in stem:
-            service = _canonical_service(stem.split("_", 1)[0])
+            service = _canonical_fingerprint_service(stem.split("_", 1)[0])
     if service is None and title:
         lowered = title.lower()
-        for canon, aliases in _SERVICE_ALIASES.items():
-            if any(re.search(rf"\b{re.escape(alias)}\b", lowered) for alias in aliases):
+        for canon, aliases in _FINGERPRINT_SERVICE_ALIASES.items():
+            if any(_alias_in_text(lowered, alias) for alias in aliases):
                 service = canon
                 break
 
@@ -527,19 +817,81 @@ def derive_runbook_fingerprint(
     )
 
 
+def log_template_similarity(first: str | None, second: str | None) -> float:
+    """Return token Jaccard similarity between two normalized log templates."""
+    first_tokens = set(_TOKEN_RE.findall((first or "").lower()))
+    second_tokens = set(_TOKEN_RE.findall((second or "").lower()))
+    if not first_tokens or not second_tokens:
+        return 0.0
+    return len(first_tokens & second_tokens) / len(first_tokens | second_tokens)
+
+
+def find_sibling_fingerprints(
+    candidate: IncidentFingerprint,
+    others: Iterable[IncidentFingerprint],
+) -> list[IncidentFingerprint]:
+    """Return fingerprints that share the candidate's service and failure class.
+
+    Callers pass only *other* runbooks (excluding the candidate itself). A sibling
+    shares the service and either the canonical ``error_class`` or the ``http_code``.
+    """
+    siblings: list[IncidentFingerprint] = []
+    for other in others:
+        if candidate.service and other.service and candidate.service != other.service:
+            continue
+        same_error = bool(
+            candidate.error_class
+            and other.error_class
+            and candidate.error_class.lower() == other.error_class.lower()
+        )
+        same_http = (
+            candidate.http_code is not None
+            and other.http_code is not None
+            and candidate.http_code == other.http_code
+        )
+        if same_error or same_http:
+            siblings.append(other)
+    return siblings
+
+
 def compare_fingerprints(
     incident: IncidentFingerprint,
     candidate: IncidentFingerprint | None,
+    *,
+    sibling_fingerprints: Iterable[IncidentFingerprint] | None = None,
 ) -> FingerprintComparison:
-    """Compare incident and candidate fingerprints using hard structural fields."""
-    if candidate is None:
-        return FingerprintComparison(status="incomplete", reason="candidate_fingerprint_missing")
+    """Compare incident and candidate fingerprints using hard structural fields.
 
+    When ``sibling_fingerprints`` is provided and another sibling also matches the
+    incident on ``service`` plus ``error_class``/``http_code``, the candidate must
+    carry an additional discriminator (``dependency``, ``config_key``, or a log
+    template similarity above ``SIBLING_LOG_TEMPLATE_THRESHOLD`` that is at least
+    as good as every matching sibling). Otherwise the comparison is ``ambiguous``
+    and the gate abstains instead of picking a sibling.
+    """
+    incident_complete = incident.is_complete()
+    if candidate is None:
+        return FingerprintComparison(
+            status="incomplete",
+            reason="candidate_fingerprint_missing",
+            incident_complete=incident_complete,
+            candidate_complete=False,
+        )
+    candidate_complete = candidate.is_complete()
+
+    service_equal = bool(incident.service and candidate.service and incident.service == candidate.service)
+    dependency_match = bool(
+        (incident.dependency and candidate.dependency and incident.dependency == candidate.dependency)
+        or (incident.dependency and candidate.service and incident.dependency == candidate.service)
+        or (candidate.dependency and incident.service and candidate.dependency == incident.service)
+    )
     if incident.service and candidate.service and incident.service != candidate.service:
         return FingerprintComparison(
             status="mismatch",
             reason=f"service mismatch: incident={incident.service} candidate={candidate.service}",
             mismatched_field="service",
+            incident_complete=incident_complete,
+            candidate_complete=candidate_complete,
         )
 
     if incident.config_key and candidate.config_key and incident.config_key != candidate.config_key:
@@ -547,6 +899,8 @@ def compare_fingerprints(
             status="mismatch",
             reason=f"config_key mismatch: incident={incident.config_key} candidate={candidate.config_key}",
             mismatched_field="config_key",
+            incident_complete=incident_complete,
+            candidate_complete=candidate_complete,
         )
 
     if incident.http_code is not None and candidate.http_code is not None and incident.http_code != candidate.http_code:
@@ -554,6 +908,8 @@ def compare_fingerprints(
             status="mismatch",
             reason=f"http_code mismatch: incident={incident.http_code} candidate={candidate.http_code}",
             mismatched_field="http_code",
+            incident_complete=incident_complete,
+            candidate_complete=candidate_complete,
         )
 
     config_key_equal = bool(incident.config_key and candidate.config_key and incident.config_key == candidate.config_key)
@@ -567,11 +923,15 @@ def compare_fingerprints(
             status="mismatch",
             reason=f"error_class mismatch: incident={incident.error_class} candidate={candidate.error_class}",
             mismatched_field="error_class",
+            incident_complete=incident_complete,
+            candidate_complete=candidate_complete,
         )
 
     matched: list[str] = []
-    if incident.service and candidate.service and incident.service == candidate.service:
+    if service_equal:
         matched.append("service")
+    if dependency_match:
+        matched.append("dependency")
     if config_key_equal:
         matched.append("config_key")
     if incident.error_class and candidate.error_class and incident.error_class.lower() == candidate.error_class.lower():
@@ -581,28 +941,70 @@ def compare_fingerprints(
     if incident.log_template and candidate.log_template and incident.log_template == candidate.log_template:
         matched.append("log_template")
 
-    if not incident.is_complete():
+    if not incident_complete:
         return FingerprintComparison(
             status="incomplete",
             reason="incident fingerprint lacks service or failure discriminator",
             matched_fields=tuple(matched),
+            incident_complete=False,
+            candidate_complete=candidate_complete,
         )
-    if not candidate.is_complete():
+    if not candidate_complete:
         return FingerprintComparison(
             status="incomplete",
             reason="candidate fingerprint lacks service or failure discriminator",
             matched_fields=tuple(matched),
+            incident_complete=True,
+            candidate_complete=False,
         )
-    if "service" in matched and any(field in matched for field in ("config_key", "error_class", "log_template")):
+    if any(field in matched for field in ("service", "dependency")) and any(
+        field in matched for field in ("config_key", "error_class", "log_template")
+    ):
+        has_failure_class = "error_class" in matched or "http_code" in matched
+        has_discriminator = "config_key" in matched or "dependency" in matched
+        if sibling_fingerprints and has_failure_class and not has_discriminator:
+            matching_siblings = [
+                sibling
+                for sibling in sibling_fingerprints
+                if compare_fingerprints(incident, sibling).status == "match"
+            ]
+            if matching_siblings:
+                candidate_similarity = log_template_similarity(
+                    incident.log_template,
+                    candidate.log_template,
+                )
+                best_sibling_similarity = max(
+                    log_template_similarity(incident.log_template, sibling.log_template)
+                    for sibling in matching_siblings
+                )
+                if not (
+                    candidate_similarity > SIBLING_LOG_TEMPLATE_THRESHOLD
+                    and candidate_similarity >= best_sibling_similarity
+                ):
+                    return FingerprintComparison(
+                        status="ambiguous",
+                        reason=(
+                            "sibling collision without discriminator: "
+                            f"candidate_similarity={candidate_similarity:.3f} "
+                            f"best_sibling_similarity={best_sibling_similarity:.3f}"
+                        ),
+                        matched_fields=tuple(matched),
+                        incident_complete=True,
+                        candidate_complete=True,
+                    )
         return FingerprintComparison(
             status="match",
             reason="structural fingerprint matched",
             matched_fields=tuple(matched),
+            incident_complete=True,
+            candidate_complete=True,
         )
     return FingerprintComparison(
         status="incomplete",
         reason="no shared structural failure discriminator",
         matched_fields=tuple(matched),
+        incident_complete=True,
+        candidate_complete=True,
     )
 
 
@@ -610,17 +1012,26 @@ def apply_fingerprint_policy(
     comparison: FingerprintComparison,
     policy: str | None,
 ) -> tuple[bool, str, str]:
-    """Return ``(allowed, status, reason)`` for the configured fingerprint policy."""
+    """Return ``(allowed, status, reason)`` for the configured fingerprint policy.
+
+    ``strict`` blocks any incomplete fingerprint. ``lenient`` blocks an incomplete
+    fingerprint when the other side is complete, but allows both sides to be
+    incomplete. ``off`` disables the gate entirely.
+    """
     normalized = (policy or "lenient").strip().lower()
     if normalized == "off":
         return True, "off", "fingerprint gate disabled"
     if comparison.status == "mismatch":
         return False, "mismatch", comparison.reason
+    if comparison.status == "ambiguous":
+        return False, "ambiguous", comparison.reason
     if comparison.status == "match":
         return True, "match", comparison.reason
     if normalized == "strict":
         return False, "incomplete", comparison.reason
-    return True, "incomplete", comparison.reason
+    if not comparison.incident_complete and not comparison.candidate_complete:
+        return True, "incomplete", comparison.reason
+    return False, "incomplete", comparison.reason
 
 
 def fingerprint_from_runbook_metadata(

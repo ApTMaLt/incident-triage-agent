@@ -29,12 +29,15 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.agent.incident_fingerprint import (  # noqa: E402
+    IncidentFingerprint,
     apply_fingerprint_policy,
     compare_fingerprints,
     extract_incident_fingerprint,
+    find_sibling_fingerprints,
     fingerprint_from_runbook_metadata,
 )
 from src.agent.verification_probe import (  # noqa: E402
+    ProbeGateResult,
     VerificationProbeGate,
     apply_probe_policy,
     parse_runbook_metadata,
@@ -117,6 +120,24 @@ def _service_from_filename(filename: str | None) -> str | None:
     return stem.split("_", 1)[0] if "_" in stem else stem
 
 
+def _explicit_service_from_row(row: dict[str, Any]) -> str | None:
+    """Return an explicit incident service, ignoring frozen dataset source labels.
+
+    Synthetic fixtures carry an explicit incident service in ``service``. Frozen
+    datasets store a source label there (for example the StackOverflow tag), which
+    must not leak into the fingerprint; they may provide ``explicit_service`` or
+    telemetry instead.
+    """
+    explicit = row.get("explicit_service")
+    if explicit:
+        return str(explicit)
+    if "baseline_fast_path" in row:
+        value = row.get("service")
+        if value:
+            return str(value)
+    return None
+
+
 def _probe_facts_from_row(row: dict[str, Any]) -> dict[str, Any] | None:
     facts = row.get("probe_facts")
     if isinstance(facts, dict):
@@ -127,6 +148,14 @@ def _probe_facts_from_row(row: dict[str, Any]) -> dict[str, Any] | None:
         if isinstance(nested, dict):
             return nested
         return readonly
+    return None
+
+
+def _probe_observation_from_row(row: dict[str, Any]) -> dict[str, Any] | None:
+    """Return a synthetic adapter observation for unavailable/timeout/error scenarios."""
+    observation = row.get("probe_observation")
+    if isinstance(observation, dict):
+        return observation
     return None
 
 
@@ -156,6 +185,7 @@ def _empty_metrics() -> dict[str, Any]:
         "blocked_by_probe_count": 0,
         "fingerprint_status_counts": {},
         "probe_status_counts": {},
+        "probe_scenario_counts": {},
         "probe_not_declared_share": 0.0,
         "probe_unavailable_share": 0.0,
         "fingerprint_mismatch_fields": {},
@@ -189,6 +219,17 @@ def evaluate_rows(
     runbooks_path = Path(runbooks_dir)
     cache: dict[str, str] = {}
     gate = VerificationProbeGate(adapters={})
+    runbook_fingerprints: dict[str, IncidentFingerprint] = {}
+    if mode != "baseline":
+        for path in sorted(runbooks_path.glob("*.md")):
+            content = path.read_text(encoding="utf-8")
+            metadata = parse_runbook_metadata(content)
+            runbook_fingerprints[path.name] = fingerprint_from_runbook_metadata(
+                metadata.fingerprint,
+                content,
+                source_file=path.name,
+                title=None,
+            )
 
     baseline_correct_ids: set[str] = set()
     for idx, row in enumerate(rows):
@@ -201,6 +242,7 @@ def evaluate_rows(
     metrics = _empty_metrics()
     fp_counts: Counter[str] = Counter()
     probe_counts: Counter[str] = Counter()
+    probe_scenario_counts: Counter[str] = Counter()
     mismatch_fields: Counter[str] = Counter()
     correct_ids: set[str] = set()
 
@@ -222,7 +264,7 @@ def evaluate_rows(
                 metadata = parse_runbook_metadata(content)
                 incident_fp = extract_incident_fingerprint(
                     str(row.get("raw_log") or ""),
-                    service=row.get("service"),
+                    service=_explicit_service_from_row(row),
                     telemetry=row.get("telemetry_delta") if isinstance(row.get("telemetry_delta"), dict) else None,
                     probe_facts=_probe_facts_from_row(row),
                 )
@@ -232,7 +274,17 @@ def evaluate_rows(
                     source_file=candidate,
                     title=str(row.get("title") or ""),
                 )
-                comparison = compare_fingerprints(incident_fp, candidate_fp)
+                other_fps = [
+                    fp
+                    for name, fp in runbook_fingerprints.items()
+                    if name != candidate
+                ]
+                sibling_fps = find_sibling_fingerprints(candidate_fp, other_fps)
+                comparison = compare_fingerprints(
+                    incident_fp,
+                    candidate_fp,
+                    sibling_fingerprints=sibling_fps,
+                )
                 fp_allowed, fp_status, _fp_reason = apply_fingerprint_policy(comparison, fingerprint_policy)
                 if metadata.errors and any("incident-fingerprint" in err for err in metadata.errors):
                     fp_allowed = False
@@ -245,12 +297,32 @@ def evaluate_rows(
                     metrics["blocked_by_fingerprint_count"] += 1
 
                 if mode == "fingerprint+probe":
-                    probe_result = gate.evaluate(
-                        metadata.verification_probe,
-                        facts=_probe_facts_from_row(row),
-                        probe_declared=metadata.probe_declared,
-                        metadata_errors=metadata.errors,
-                    )
+                    observation = _probe_observation_from_row(row)
+                    scenario = str(row.get("probe_scenario") or "").strip().lower()
+                    if scenario:
+                        probe_scenario_counts[scenario] += 1
+                    if observation is not None:
+                        observation_status = str(observation.get("status") or "").strip().lower()
+                        if observation_status == "ok":
+                            probe_result = gate.evaluate(
+                                metadata.verification_probe,
+                                facts=observation.get("facts") or {},
+                                probe_declared=metadata.probe_declared,
+                                metadata_errors=metadata.errors,
+                            )
+                        else:
+                            probe_result = ProbeGateResult(
+                                "unavailable",
+                                f"probe adapter returned {observation_status}: "
+                                f"{observation.get('summary') or ''}".strip(),
+                            )
+                    else:
+                        probe_result = gate.evaluate(
+                            metadata.verification_probe,
+                            facts=_probe_facts_from_row(row),
+                            probe_declared=metadata.probe_declared,
+                            metadata_errors=metadata.errors,
+                        )
                     probe_allowed, probe_status, _probe_reason = apply_probe_policy(
                         probe_result,
                         policy=probe_policy,
@@ -275,6 +347,7 @@ def evaluate_rows(
     metrics["lost_correct_answers"] = len(baseline_correct_ids - correct_ids)
     metrics["fingerprint_status_counts"] = dict(sorted(fp_counts.items()))
     metrics["probe_status_counts"] = dict(sorted(probe_counts.items()))
+    metrics["probe_scenario_counts"] = dict(sorted(probe_scenario_counts.items()))
     metrics["fingerprint_mismatch_fields"] = dict(sorted(mismatch_fields.items()))
     return _finalize_metrics(metrics)
 

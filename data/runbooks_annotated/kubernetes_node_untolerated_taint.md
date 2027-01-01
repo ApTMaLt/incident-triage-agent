@@ -18,3 +18,29 @@ Available nodes carry taints (e.g. `node-role.kubernetes.io/control-plane:NoSche
 
 ## Source
 - Reviewed from StackOverflow #59484509 (score: 67/62): https://stackoverflow.com/questions/59484509
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "untolerated_taint",
+  "http_code": null,
+  "log_template": "kubernetes pod pending node had untolerated taint",
+  "service": "kubernetes"
+}
+```
+
+```verification-probe
+{
+  "adapter": "kubernetes_exec",
+  "argv": [
+    "cat",
+    "/proc/1/status"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```

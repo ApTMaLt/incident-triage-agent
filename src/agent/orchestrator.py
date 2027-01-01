@@ -22,6 +22,7 @@ from src.agent.incident_fingerprint import (
     apply_fingerprint_policy,
     compare_fingerprints,
     extract_incident_fingerprint,
+    find_sibling_fingerprints,
     fingerprint_from_runbook_metadata,
 )
 from src.agent.prompts import (
@@ -382,7 +383,35 @@ class AgentOrchestrator:
                 source_file=top_source,
                 title=str(top_match.get("title") or ""),
             )
-            comparison = compare_fingerprints(incident_fp, candidate_fp)
+            other_fingerprints: list[IncidentFingerprint] = []
+            seen_sources = {top_source}
+            for other_match in matches[1:]:
+                other_source = str(other_match.get("source_file") or "")
+                if not other_source or other_source in seen_sources:
+                    continue
+                seen_sources.add(other_source)
+                other_content = str(
+                    other_match.get("runbook_content")
+                    or other_match.get("matched_content")
+                    or ""
+                )
+                if not other_content:
+                    continue
+                other_metadata = parse_runbook_metadata(other_content)
+                other_fingerprints.append(
+                    fingerprint_from_runbook_metadata(
+                        other_metadata.fingerprint,
+                        other_content,
+                        source_file=other_source,
+                        title=str(other_match.get("title") or ""),
+                    )
+                )
+            sibling_fps = find_sibling_fingerprints(candidate_fp, other_fingerprints)
+            comparison = compare_fingerprints(
+                incident_fp,
+                candidate_fp,
+                sibling_fingerprints=sibling_fps,
+            )
             fp_allowed, fp_status, fp_reason = apply_fingerprint_policy(
                 comparison,
                 settings.jev_fingerprint_policy,

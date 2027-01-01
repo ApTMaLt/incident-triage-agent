@@ -20,3 +20,26 @@ Since PostgreSQL 15, the default `CREATE` privilege on schema `public` was revok
 
 ## Source
 - Reviewed from StackOverflow #67276391 (score: 123/57): https://stackoverflow.com/questions/67276391
+
+```incident-fingerprint
+{
+  "config_key": null,
+  "dependency": null,
+  "error_class": "permission_denied",
+  "http_code": null,
+  "log_template": "postgresql permission denied for schema public",
+  "service": "postgresql"
+}
+```
+
+```verification-probe
+{
+  "adapter": "postgresql",
+  "confirm": {
+    "op": "exists",
+    "path": "schema_public"
+  },
+  "query": "SELECT concat('schema_public=', has_schema_privilege('public','public','USAGE'))",
+  "target": "shop"
+}
+```

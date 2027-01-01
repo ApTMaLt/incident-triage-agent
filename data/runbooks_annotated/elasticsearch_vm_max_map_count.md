@@ -21,3 +21,29 @@ The Linux kernel default `vm.max_map_count` (`65530`) is below Elasticsearch's r
 
 ## Source
 - Reviewed from StackOverflow #42889241 (score: 100/160): https://stackoverflow.com/questions/42889241
+
+```incident-fingerprint
+{
+  "config_key": "vm.max_map_count",
+  "dependency": null,
+  "error_class": "vm_max_map_count",
+  "http_code": null,
+  "log_template": "elasticsearch bootstrap check vm.max_map_count too low",
+  "service": "elasticsearch"
+}
+```
+
+```verification-probe
+{
+  "adapter": "docker_exec",
+  "argv": [
+    "cat",
+    "/proc/sys/vm/max_map_count"
+  ],
+  "confirm": {
+    "op": "exists",
+    "path": "stdout"
+  },
+  "target": "app"
+}
+```
