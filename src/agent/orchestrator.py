@@ -1,5 +1,6 @@
 """Agent Orchestrator implementing autonomous ReAct tool-calling loop with Ollama and ChromaDB RAG."""
 
+import inspect
 import json
 import logging
 import threading
@@ -15,6 +16,13 @@ from src.agent.context_builder import (
     format_tool_step,
     prepare_initial_messages,
     truncate_runbook_context,
+)
+from src.agent.incident_fingerprint import (
+    IncidentFingerprint,
+    apply_fingerprint_policy,
+    compare_fingerprints,
+    extract_incident_fingerprint,
+    fingerprint_from_runbook_metadata,
 )
 from src.agent.prompts import (
     get_report_prompt,
@@ -40,6 +48,11 @@ from src.agent.tools.log_parser import (
     extract_high_signal_query,
     is_healthy_telemetry_only,
     strip_transport_wrappers,
+)
+from src.agent.verification_probe import (
+    VerificationProbeGate,
+    apply_probe_policy,
+    parse_runbook_metadata,
 )
 from src.connectors import k8s_inspect_pod, query_loki_logs, query_prometheus
 from src.core.config import settings
@@ -246,6 +259,9 @@ class AgentOrchestrator:
         telemetry_grounded: bool = False,
         env_context: dict[str, Any] | None = None,
         probe_facts: ProbeResult | dict[str, Any] | None = None,
+        telemetry: dict[str, Any] | None = None,
+        incident_fingerprint: IncidentFingerprint | None = None,
+        gate_info: dict[str, Any] | None = None,
     ) -> tuple[IncidentReport | None, float, list[dict[str, Any]], str]:
         """Attempt System-1 SRE-Jev FAST_PATH routing before acquiring GPU semaphore."""
         has_exemplars = (
@@ -257,6 +273,14 @@ class AgentOrchestrator:
         if not settings.jev_enabled or (active_model is None and not has_exemplars):
             return None, 0.0, [], "SLOW_PATH"
         try:
+            incident_fp = incident_fingerprint or extract_incident_fingerprint(
+                sanitized_log,
+                service=service,
+                telemetry=telemetry,
+                probe_facts=probe_facts,
+            )
+            if gate_info is not None:
+                gate_info["incident_fingerprint"] = incident_fp.to_dict()
             retrieval_query = strip_transport_wrappers(extract_high_signal_query(sanitized_log))
             is_v4_model = active_model is not None and active_model.feature_dim >= V4_NO_EXEMPLAR_FEATURE_COUNT
             search_res = search_knowledge_base(
@@ -331,6 +355,12 @@ class AgentOrchestrator:
             }
             if doc_embedding is not None:
                 route_kwargs["doc_embedding"] = doc_embedding
+            try:
+                route_params = inspect.signature(self.arbiter.route).parameters
+            except (TypeError, ValueError):
+                route_params = {}
+            if "fingerprint" in route_params:
+                route_kwargs["fingerprint"] = incident_fp.to_dict()
             decision = self.arbiter.route(
                 embedding,
                 signals,
@@ -338,7 +368,64 @@ class AgentOrchestrator:
             )
             if decision.route != "FAST_PATH":
                 return None, decision.confidence, matches, decision.route
-            target_service = service or str(matches[0].get("source_file", "unknown")).split("_")[0]
+
+            top_match = matches[0]
+            candidate_content = str(
+                top_match.get("runbook_content")
+                or top_match.get("matched_content")
+                or ""
+            )
+            metadata = parse_runbook_metadata(candidate_content)
+            candidate_fp = fingerprint_from_runbook_metadata(
+                metadata.fingerprint,
+                candidate_content,
+                source_file=top_source,
+                title=str(top_match.get("title") or ""),
+            )
+            comparison = compare_fingerprints(incident_fp, candidate_fp)
+            fp_allowed, fp_status, fp_reason = apply_fingerprint_policy(
+                comparison,
+                settings.jev_fingerprint_policy,
+            )
+            if metadata.errors and any("incident-fingerprint" in err for err in metadata.errors):
+                fp_allowed = False
+                fp_status = "invalid"
+                fp_reason = "; ".join(err for err in metadata.errors if "incident-fingerprint" in err)
+            metrics_registry.record_fingerprint_status(fp_status)
+            if gate_info is not None:
+                gate_info["fingerprint_status"] = fp_status
+                gate_info["fingerprint_reason"] = fp_reason
+            if not fp_allowed:
+                blocked = f"fingerprint gate blocked FAST_PATH ({fp_status}): {fp_reason}"
+                if gate_info is not None:
+                    gate_info["blocked_reason"] = blocked
+                logger.info("SRE-Jev fast path blocked: %s", blocked)
+                return None, decision.confidence, matches, "SAFE_ABSTAIN"
+
+            probe_gate = VerificationProbeGate()
+            probe_result = probe_gate.evaluate(
+                metadata.verification_probe,
+                facts=probe_facts,
+                probe_declared=metadata.probe_declared,
+                metadata_errors=metadata.errors,
+            )
+            probe_allowed, probe_status, probe_reason = apply_probe_policy(
+                probe_result,
+                policy=settings.jev_probe_policy,
+                missing_policy=settings.jev_probe_missing_policy,
+            )
+            metrics_registry.record_probe_status(probe_status)
+            if gate_info is not None:
+                gate_info["probe_status"] = probe_status
+                gate_info["probe_reason"] = probe_reason
+            if not probe_allowed:
+                blocked = f"verification probe blocked FAST_PATH ({probe_status}): {probe_reason}"
+                if gate_info is not None:
+                    gate_info["blocked_reason"] = blocked
+                logger.info("SRE-Jev fast path blocked: %s", blocked)
+                return None, decision.confidence, matches, "SAFE_ABSTAIN"
+
+            target_service = service or str(top_match.get("source_file", "unknown")).split("_")[0]
             health_badge = None
             if not telemetry_grounded:
                 try:
@@ -346,16 +433,25 @@ class AgentOrchestrator:
                 except (RuntimeError, ValueError, OSError):
                     health_badge = None
             elapsed = time.perf_counter() - started_at
+            extra_steps = [
+                f"Fingerprint gate: {fp_status} ({fp_reason})",
+                f"Verification probe: {probe_status} ({probe_reason})",
+            ]
             report = self.arbiter.build_fast_path_report(
                 service_name=target_service,
                 error_signature=sanitized_log.splitlines()[0],
-                top_match=matches[0],
+                top_match=top_match,
                 confidence=decision.confidence,
                 processing_time_sec=elapsed,
                 service_health=health_badge,
                 raw_log=sanitized_log[:2000],
                 env_context=env_context,
                 probe_facts=probe_facts,
+                incident_fingerprint=incident_fp.to_dict(),
+                fingerprint_status=fp_status,
+                probe_status=probe_status,
+                probe_reason=probe_reason,
+                extra_steps=extra_steps,
             )
             return report, decision.confidence, matches, "FAST_PATH"
         except (RuntimeError, ValueError, KeyError, OSError) as exc:
@@ -551,6 +647,13 @@ class AgentOrchestrator:
             )
 
         telemetry_active_early = telemetry is not None and telemetry_loc.reason != "no_telemetry"
+        incident_fp = extract_incident_fingerprint(
+            sanitized_log,
+            service=resolved_service,
+            telemetry=telemetry,
+            probe_facts=probe_facts,
+        )
+        gate_info: dict[str, Any] = {"incident_fingerprint": incident_fp.to_dict()}
         fast_report, jev_confidence, initial_matches, jev_route = self._try_fast_path(
             sanitized_log,
             resolved_service,
@@ -558,6 +661,9 @@ class AgentOrchestrator:
             telemetry_grounded=telemetry_active_early,
             env_context=env_context,
             probe_facts=probe_facts,
+            telemetry=telemetry,
+            incident_fingerprint=incident_fp,
+            gate_info=gate_info,
         )
         if fast_report is not None:
             metrics_registry.record_inference_duration(time.perf_counter() - started_at, route="FAST_JEV")
@@ -568,6 +674,8 @@ class AgentOrchestrator:
         )
         messages = prepare_initial_messages(sanitized_log, service, system_prompt)
         agent_steps: list[str] = []
+        if gate_info.get("blocked_reason"):
+            agent_steps.append(str(gate_info["blocked_reason"]))
         matched_runbook, matched_runbook_remediation, initial_service_match = self._attach_slow_path_context(
             messages,
             telemetry=telemetry,
@@ -652,6 +760,10 @@ class AgentOrchestrator:
                     "reasoning_tokens": usage_accumulator["reasoning_tokens"],
                     "estimated_llm_cost_usd": settings.estimate_llm_cost_usd(prompt_tokens, completion_tokens),
                     "llm_model_used": self.model_name,
+                    "incident_fingerprint": gate_info.get("incident_fingerprint"),
+                    "fingerprint_status": gate_info.get("fingerprint_status"),
+                    "probe_status": gate_info.get("probe_status"),
+                    "probe_reason": gate_info.get("probe_reason"),
                 }
             )
         except (RuntimeError, ValueError, KeyError, json.JSONDecodeError, OSError, TimeoutError) as exc:

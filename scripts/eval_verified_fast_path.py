@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+"""Offline evaluation of the structural fingerprint and verification-probe FAST_PATH gate.
+
+The script is intentionally transport-free: it reads frozen JSONL datasets and a
+runbook directory, simulates the baseline FAST_PATH decision from dataset fields,
+and applies the fingerprint/probe gates deterministically. It never calls live
+probe adapters, so results are reproducible and safe to run offline.
+
+Usage:
+    python scripts/eval_verified_fast_path.py \
+        --dataset unseen_v3=project_archive/results/incident_factory/unseen_v3_episodes.jsonl \
+        --dataset real_v5=data/external/real_v5/real_incidents_v2_judged.jsonl \
+        --runbooks-dir data/runbooks \
+        --output benchmarks/results/verified_fast_path_eval.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.agent.incident_fingerprint import (  # noqa: E402
+    apply_fingerprint_policy,
+    compare_fingerprints,
+    extract_incident_fingerprint,
+    fingerprint_from_runbook_metadata,
+)
+from src.agent.verification_probe import (  # noqa: E402
+    VerificationProbeGate,
+    apply_probe_policy,
+    parse_runbook_metadata,
+)
+
+MODES = ("baseline", "fingerprint_only", "fingerprint+probe")
+
+_FAULT_TYPE_RUNBOOKS: dict[str, str] = {
+    "redis_wrongtype_operation": "redis_wrongtype_operation.md",
+    "pg_connection_refused": "postgresql_connection_refused_stale_pid.md",
+    "nginx_504_gateway_timeout": "nginx_504_gateway_timeout.md",
+}
+
+
+def load_jsonl(path: str | Path) -> list[dict[str, Any]]:
+    """Load a JSONL file into a list of dictionaries."""
+    rows: list[dict[str, Any]] = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            rows.append(parsed)
+    return rows
+
+
+def resolve_expected_runbook(row: dict[str, Any]) -> str | None:
+    """Resolve the ground-truth runbook filename from common dataset fields."""
+    explicit = row.get("expected_runbook")
+    if explicit:
+        return str(explicit)
+    verdict = row.get("verdict")
+    if verdict is not None:
+        if str(verdict).upper() == "EXACT_MATCH" and row.get("matched_runbook"):
+            return str(row["matched_runbook"])
+        return None
+    for key in ("search_runbook", "top1_source", "runbook_hint"):
+        value = row.get(key)
+        if value:
+            return str(value)
+    fault_type = row.get("fault_type")
+    if fault_type:
+        return _FAULT_TYPE_RUNBOOKS.get(str(fault_type))
+    return None
+
+
+def resolve_candidate_runbook(row: dict[str, Any]) -> str | None:
+    """Resolve the candidate runbook that baseline FAST_PATH would have returned."""
+    for key in ("candidate", "candidate_runbook", "top1_source", "search_runbook"):
+        value = row.get(key)
+        if value:
+            return str(value)
+    union = row.get("candidate_union")
+    if isinstance(union, list) and union:
+        return str(union[0])
+    return None
+
+
+def resolve_baseline_fast_path(row: dict[str, Any]) -> bool:
+    """Resolve whether the baseline router would have emitted FAST_PATH."""
+    if "baseline_fast_path" in row:
+        return bool(row["baseline_fast_path"])
+    route = row.get("v71_route")
+    if route is not None:
+        return str(route).upper() == "FAST_PATH"
+    strict_hit = row.get("strict_rule_hit")
+    if strict_hit is not None:
+        return bool(strict_hit)
+    verdict = row.get("verdict")
+    if verdict is not None:
+        return str(verdict).upper() == "EXACT_MATCH"
+    return False
+
+
+def _service_from_filename(filename: str | None) -> str | None:
+    if not filename:
+        return None
+    stem = Path(filename).stem.lower()
+    return stem.split("_", 1)[0] if "_" in stem else stem
+
+
+def _probe_facts_from_row(row: dict[str, Any]) -> dict[str, Any] | None:
+    facts = row.get("probe_facts")
+    if isinstance(facts, dict):
+        return facts
+    readonly = row.get("readonly_probe")
+    if isinstance(readonly, dict):
+        nested = readonly.get("facts")
+        if isinstance(nested, dict):
+            return nested
+        return readonly
+    return None
+
+
+def _load_runbook(runbooks_dir: Path, filename: str | None, cache: dict[str, str]) -> str:
+    if not filename:
+        return ""
+    if filename in cache:
+        return cache[filename]
+    path = runbooks_dir / filename
+    content = path.read_text(encoding="utf-8") if path.exists() else ""
+    cache[filename] = content
+    return content
+
+
+def _empty_metrics() -> dict[str, Any]:
+    return {
+        "total": 0,
+        "labeled": 0,
+        "fast_path_count": 0,
+        "correct_fast_path_count": 0,
+        "false_fast_path_count": 0,
+        "sibling_errors": 0,
+        "lost_correct_answers": 0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "blocked_by_fingerprint_count": 0,
+        "blocked_by_probe_count": 0,
+        "fingerprint_status_counts": {},
+        "probe_status_counts": {},
+        "probe_not_declared_share": 0.0,
+        "probe_unavailable_share": 0.0,
+        "fingerprint_mismatch_fields": {},
+    }
+
+
+def _finalize_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
+    fast = metrics["fast_path_count"]
+    labeled = metrics["labeled"]
+    metrics["precision"] = round(metrics["correct_fast_path_count"] / fast, 4) if fast else 0.0
+    metrics["recall"] = round(metrics["correct_fast_path_count"] / labeled, 4) if labeled else 0.0
+    total = metrics["total"]
+    probe_counts = metrics["probe_status_counts"]
+    metrics["probe_not_declared_share"] = round(probe_counts.get("not_declared", 0) / total, 4) if total else 0.0
+    metrics["probe_unavailable_share"] = round(probe_counts.get("unavailable", 0) / total, 4) if total else 0.0
+    return metrics
+
+
+def evaluate_rows(
+    rows: list[dict[str, Any]],
+    runbooks_dir: str | Path,
+    *,
+    mode: str,
+    fingerprint_policy: str = "lenient",
+    probe_policy: str = "abstain",
+    probe_missing_policy: str = "allow",
+) -> dict[str, Any]:
+    """Evaluate one dataset in one mode and return aggregate metrics."""
+    if mode not in MODES:
+        raise ValueError(f"Unsupported mode: {mode}")
+    runbooks_path = Path(runbooks_dir)
+    cache: dict[str, str] = {}
+    gate = VerificationProbeGate(adapters={})
+
+    baseline_correct_ids: set[str] = set()
+    for idx, row in enumerate(rows):
+        row_id = str(row.get("id") or row.get("episode_id") or idx)
+        expected = resolve_expected_runbook(row)
+        candidate = resolve_candidate_runbook(row)
+        if resolve_baseline_fast_path(row) and expected and candidate == expected:
+            baseline_correct_ids.add(row_id)
+
+    metrics = _empty_metrics()
+    fp_counts: Counter[str] = Counter()
+    probe_counts: Counter[str] = Counter()
+    mismatch_fields: Counter[str] = Counter()
+    correct_ids: set[str] = set()
+
+    for idx, row in enumerate(rows):
+        row_id = str(row.get("id") or row.get("episode_id") or idx)
+        expected = resolve_expected_runbook(row)
+        candidate = resolve_candidate_runbook(row)
+        baseline_fast = resolve_baseline_fast_path(row)
+        metrics["total"] += 1
+        if expected:
+            metrics["labeled"] += 1
+
+        fast_path = baseline_fast
+        if mode != "baseline":
+            fp_counts["not_evaluated"] += 1
+            probe_counts["not_evaluated"] += 1
+            if baseline_fast:
+                content = _load_runbook(runbooks_path, candidate, cache)
+                metadata = parse_runbook_metadata(content)
+                incident_fp = extract_incident_fingerprint(
+                    str(row.get("raw_log") or ""),
+                    service=row.get("service"),
+                    telemetry=row.get("telemetry_delta") if isinstance(row.get("telemetry_delta"), dict) else None,
+                    probe_facts=_probe_facts_from_row(row),
+                )
+                candidate_fp = fingerprint_from_runbook_metadata(
+                    metadata.fingerprint,
+                    content,
+                    source_file=candidate,
+                    title=str(row.get("title") or ""),
+                )
+                comparison = compare_fingerprints(incident_fp, candidate_fp)
+                fp_allowed, fp_status, _fp_reason = apply_fingerprint_policy(comparison, fingerprint_policy)
+                if metadata.errors and any("incident-fingerprint" in err for err in metadata.errors):
+                    fp_allowed = False
+                    fp_status = "invalid"
+                fp_counts[fp_status] += 1
+                if comparison.status == "mismatch" and comparison.mismatched_field:
+                    mismatch_fields[comparison.mismatched_field] += 1
+                if not fp_allowed:
+                    fast_path = False
+                    metrics["blocked_by_fingerprint_count"] += 1
+
+                if mode == "fingerprint+probe":
+                    probe_result = gate.evaluate(
+                        metadata.verification_probe,
+                        facts=_probe_facts_from_row(row),
+                        probe_declared=metadata.probe_declared,
+                        metadata_errors=metadata.errors,
+                    )
+                    probe_allowed, probe_status, _probe_reason = apply_probe_policy(
+                        probe_result,
+                        policy=probe_policy,
+                        missing_policy=probe_missing_policy,
+                    )
+                    probe_counts[probe_status] += 1
+                    if not probe_allowed:
+                        fast_path = False
+                        metrics["blocked_by_probe_count"] += 1
+
+        if fast_path:
+            metrics["fast_path_count"] += 1
+            if expected and candidate == expected:
+                metrics["correct_fast_path_count"] += 1
+                correct_ids.add(row_id)
+            else:
+                metrics["false_fast_path_count"] += 1
+                if expected and candidate != expected:
+                    if _service_from_filename(candidate) == _service_from_filename(expected):
+                        metrics["sibling_errors"] += 1
+
+    metrics["lost_correct_answers"] = len(baseline_correct_ids - correct_ids)
+    metrics["fingerprint_status_counts"] = dict(sorted(fp_counts.items()))
+    metrics["probe_status_counts"] = dict(sorted(probe_counts.items()))
+    metrics["fingerprint_mismatch_fields"] = dict(sorted(mismatch_fields.items()))
+    return _finalize_metrics(metrics)
+
+
+def evaluate_datasets(
+    datasets: dict[str, list[dict[str, Any]]],
+    runbooks_dir: str | Path,
+    *,
+    modes: tuple[str, ...] = MODES,
+    fingerprint_policy: str = "lenient",
+    probe_policy: str = "abstain",
+    probe_missing_policy: str = "allow",
+) -> dict[str, Any]:
+    """Evaluate all datasets in all requested modes."""
+    report: dict[str, Any] = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "runbooks_dir": str(runbooks_dir),
+        "policies": {
+            "fingerprint_policy": fingerprint_policy,
+            "probe_policy": probe_policy,
+            "probe_missing_policy": probe_missing_policy,
+        },
+        "datasets": {},
+    }
+    for name, rows in datasets.items():
+        report["datasets"][name] = {
+            "rows": len(rows),
+            "modes": {
+                mode: evaluate_rows(
+                    rows,
+                    runbooks_dir,
+                    mode=mode,
+                    fingerprint_policy=fingerprint_policy,
+                    probe_policy=probe_policy,
+                    probe_missing_policy=probe_missing_policy,
+                )
+                for mode in modes
+            },
+        }
+    return report
+
+
+def _parse_dataset_arg(value: str) -> tuple[str, Path]:
+    if "=" not in value:
+        raise argparse.ArgumentTypeError("dataset must be NAME=PATH")
+    name, raw_path = value.split("=", 1)
+    name = name.strip()
+    path = Path(raw_path.strip())
+    if not name or not path.exists():
+        raise argparse.ArgumentTypeError(f"invalid dataset argument: {value}")
+    return name, path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--dataset",
+        action="append",
+        type=_parse_dataset_arg,
+        required=True,
+        help="Dataset in NAME=PATH form (repeatable).",
+    )
+    parser.add_argument("--runbooks-dir", default=str(PROJECT_ROOT / "data" / "runbooks"))
+    parser.add_argument("--output", required=True, help="Path to write the JSON report.")
+    parser.add_argument("--modes", default=",".join(MODES), help="Comma-separated modes.")
+    parser.add_argument("--fingerprint-policy", default="lenient")
+    parser.add_argument("--probe-policy", default="abstain")
+    parser.add_argument("--probe-missing-policy", default="allow")
+    parser.add_argument("--force", action="store_true", help="Overwrite an existing output file.")
+    args = parser.parse_args(argv)
+
+    output_path = Path(args.output)
+    if output_path.exists() and not args.force:
+        parser.error(f"refusing to overwrite existing report: {output_path} (use --force)")
+
+    modes = tuple(mode.strip() for mode in args.modes.split(",") if mode.strip())
+    for mode in modes:
+        if mode not in MODES:
+            parser.error(f"unsupported mode: {mode}")
+
+    datasets = {name: load_jsonl(path) for name, path in args.dataset}
+    report = evaluate_datasets(
+        datasets,
+        args.runbooks_dir,
+        modes=modes,
+        fingerprint_policy=args.fingerprint_policy,
+        probe_policy=args.probe_policy,
+        probe_missing_policy=args.probe_missing_policy,
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote verified-fast-path evaluation report to {output_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

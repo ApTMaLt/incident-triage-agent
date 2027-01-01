@@ -1,0 +1,361 @@
+"""Tests for runbook metadata round-trip, exemplar fingerprint memory, feedback, and offline eval."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sqlite3
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api.dependencies import get_shared_vector_store
+from src.api.main import app
+from src.core.config import settings
+from src.jev.exemplar_memory import ExemplarMemory
+from src.jev.features import EMBEDDING_DIM
+from src.mining.runbook_synthesizer import RunbookSynthesizer
+from src.rag.runbook_service import RunbookService
+from src.rag.vector_store import VectorStoreManager
+
+FIXTURE_DIR = Path(__file__).parent / "fixtures" / "verified_fast_path"
+
+
+def _unit_vec(seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    vec = rng.normal(size=EMBEDDING_DIM).astype(np.float32)
+    vec /= float(np.linalg.norm(vec))
+    return vec
+
+
+def _load_eval_module():
+    script_path = Path(__file__).resolve().parent.parent / "scripts" / "eval_verified_fast_path.py"
+    spec = importlib.util.spec_from_file_location("eval_verified_fast_path", script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_runbook_service_save_and_index_roundtrips_metadata(tmp_path: Path) -> None:
+    service = RunbookService(runbooks_dir=tmp_path)
+    fake_store = MagicMock(spec=VectorStoreManager)
+    fake_store.count_unique_runbooks.return_value = 1
+    content = (
+        "# Title: PostgreSQL lock_timeout too low\n\n## Symptoms\n"
+        "- Service: `postgresql`\n- Error signature: `LockNotAvailable: lock timeout`\n\n"
+        "## Remediation\n1. Restore lock_timeout.\n"
+    )
+    fingerprint = {
+        "service": "postgresql",
+        "error_class": "lock_timeout",
+        "config_key": "lock_timeout",
+    }
+    probe = {
+        "adapter": "postgresql",
+        "target": "shop",
+        "query": "SELECT name, setting FROM pg_settings WHERE name = 'lock_timeout'",
+        "confirm": {"path": "pg_settings.lock_timeout", "op": "!=", "value": "5000"},
+    }
+    result = service.save_and_index(
+        fake_store,
+        "PostgreSQL lock_timeout too low",
+        "postgresql_lock_timeout",
+        content,
+        fingerprint=fingerprint,
+        verification_probe=probe,
+    )
+    assert result["source_file"] == "postgresql_lock_timeout.md"
+    saved = (tmp_path / "postgresql_lock_timeout.md").read_text(encoding="utf-8")
+    assert "```incident-fingerprint" in saved
+    assert "```verification-probe" in saved
+    parsed = RunbookService.parse_markdown_file(tmp_path / "postgresql_lock_timeout.md")
+    assert parsed["fingerprint"]["config_key"] == "lock_timeout"
+    assert parsed["verification_probe"]["adapter"] == "postgresql"
+    assert parsed["probe_declared"] is True
+    assert parsed["metadata_errors"] == []
+
+
+def test_runbook_synthesizer_build_markdown_roundtrips_metadata(tmp_path: Path) -> None:
+    synth = RunbookSynthesizer()
+    fingerprint = {"service": "redis", "error_class": "maxclients", "config_key": "maxclients"}
+    probe = {
+        "adapter": "redis",
+        "target": "cache",
+        "command": ["CONFIG", "GET", "maxclients"],
+        "confirm": {"path": "maxclients", "op": "exists"},
+    }
+    title, markdown = synth.build_markdown(
+        service_name="redis",
+        error_signature="ERR max number of clients reached",
+        root_cause="maxclients reached",
+        remediation_steps=["Raise maxclients"],
+        fix_commands=["redis-cli INFO clients"],
+        fingerprint=fingerprint,
+        verification_probe=probe,
+    )
+    assert title.startswith("Auto: redis")
+    assert "```incident-fingerprint" in markdown
+    assert "```verification-probe" in markdown
+
+    filename = synth.synthesize_draft(
+        service_name="redis",
+        error_signature="ERR max number of clients reached",
+        root_cause="maxclients reached",
+        remediation_steps=["Raise maxclients"],
+        fix_commands=["redis-cli INFO clients"],
+        drafts_dir=tmp_path,
+        fingerprint=fingerprint,
+        verification_probe=probe,
+    )
+    parsed = RunbookService.parse_markdown_file(tmp_path / filename)
+    assert parsed["fingerprint"]["config_key"] == "maxclients"
+    assert parsed["verification_probe"]["adapter"] == "redis"
+    assert parsed["metadata_errors"] == []
+
+
+def test_exemplar_memory_json_and_sqlite_roundtrip_fingerprint(tmp_path: Path) -> None:
+    fingerprint = {"service": "postgresql", "error_class": "lock_timeout", "config_key": "lock_timeout"}
+    vec = _unit_vec(31)
+
+    json_path = tmp_path / "mem.json"
+    json_mem = ExemplarMemory(path=json_path)
+    rec = json_mem.add(
+        vec,
+        runbook_source="postgresql_lock_timeout.md",
+        label=1,
+        service="postgresql",
+        signature="lock timeout",
+        fingerprint=fingerprint,
+    )
+    assert rec is not None and rec.fingerprint is not None
+    assert rec.fingerprint["service"] == "postgresql"
+    assert rec.fingerprint["config_key"] == "lock_timeout"
+    reloaded = ExemplarMemory(path=json_path)
+    assert len(reloaded) == 1
+    assert reloaded._records[0].fingerprint is not None
+    assert reloaded._records[0].fingerprint["config_key"] == "lock_timeout"
+
+    db_path = tmp_path / "mem.db"
+    sqlite_mem = ExemplarMemory(path=db_path)
+    try:
+        sqlite_mem.add(
+            vec,
+            runbook_source="postgresql_lock_timeout.md",
+            label=1,
+            service="postgresql",
+            signature="lock timeout",
+            fingerprint=fingerprint,
+        )
+        sqlite_reloaded = ExemplarMemory(path=db_path)
+        try:
+            assert len(sqlite_reloaded) == 1
+            assert sqlite_reloaded._records[0].fingerprint is not None
+            assert sqlite_reloaded._records[0].fingerprint["config_key"] == "lock_timeout"
+        finally:
+            sqlite_reloaded.close()
+    finally:
+        sqlite_mem.close()
+
+
+def test_exemplar_memory_sqlite_migrates_legacy_schema(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    vec = _unit_vec(32)
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """
+        CREATE TABLE exemplars (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            id TEXT UNIQUE NOT NULL,
+            service TEXT,
+            runbook_source TEXT NOT NULL,
+            label INTEGER NOT NULL,
+            sanitized_signature TEXT NOT NULL,
+            embedding_blob BLOB NOT NULL,
+            dim INTEGER NOT NULL,
+            timestamp TEXT NOT NULL,
+            source TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO exemplars
+            (id, service, runbook_source, label, sanitized_signature,
+             embedding_blob, dim, timestamp, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "legacy1",
+            "postgresql",
+            "postgresql_lock_timeout.md",
+            1,
+            "lock timeout",
+            vec.astype("<f4").tobytes(),
+            int(vec.size),
+            "2026-01-01T00:00:00+00:00",
+            "human_feedback",
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    mem = ExemplarMemory(path=db_path)
+    try:
+        assert len(mem) == 1
+        assert mem._records[0].fingerprint is None
+        conn = sqlite3.connect(db_path)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(exemplars)").fetchall()}
+        conn.close()
+        assert "fingerprint_json" in columns
+    finally:
+        mem.close()
+
+
+def test_exemplar_memory_filters_incompatible_sibling_fingerprints(tmp_path: Path) -> None:
+    vec = _unit_vec(33)
+    mem = ExemplarMemory(path=tmp_path / "mem.json")
+    lock_fp = {"service": "postgresql", "error_class": "lock_timeout", "config_key": "lock_timeout"}
+    statement_fp = {"service": "postgresql", "error_class": "statement_timeout", "config_key": "statement_timeout"}
+    mem.add(vec, runbook_source="postgresql_lock_timeout.md", label=1, service="postgresql", fingerprint=lock_fp)
+    mem.add(vec, runbook_source="postgresql_statement_timeout.md", label=1, service="postgresql", fingerprint=statement_fp)
+
+    lock_match = mem.match(vec, detected_service="postgresql", fingerprint=lock_fp)
+    assert lock_match is not None
+    assert lock_match.best_pos_source == "postgresql_lock_timeout.md"
+
+    statement_match = mem.match(vec, detected_service="postgresql", fingerprint=statement_fp)
+    assert statement_match is not None
+    assert statement_match.best_pos_source == "postgresql_statement_timeout.md"
+
+    # Legacy exemplars without a fingerprint remain compatible.
+    legacy = ExemplarMemory(path=tmp_path / "legacy.json")
+    legacy.add(vec, runbook_source="postgresql_legacy.md", label=1, service="postgresql")
+    legacy_match = legacy.match(vec, detected_service="postgresql", fingerprint=lock_fp)
+    assert legacy_match is not None
+    assert legacy_match.best_pos_source == "postgresql_legacy.md"
+
+
+def test_feedback_endpoint_persists_incident_fingerprint(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "allow_unauthenticated", True)
+    monkeypatch.setattr(settings, "api_key", "")
+    monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
+    monkeypatch.setattr(settings, "jev_feedback_path", str(tmp_path / "feedback.jsonl"))
+
+    temp_mem = ExemplarMemory(path=tmp_path / "exemplars.json")
+
+    class _FakeStore:
+        def generate_embeddings(self, texts, is_query: bool = False):
+            return [_unit_vec(34).tolist() for _ in texts]
+
+    from src.api.routes import feedback as fb_route
+
+    monkeypatch.setattr(fb_route.jev_arbiter, "_exemplar_memory", temp_mem)
+    app.dependency_overrides[get_shared_vector_store] = lambda: _FakeStore()
+    try:
+        client = TestClient(app)
+        resp = client.post(
+            "/api/v1/feedback",
+            json={
+                "cleaned_log": "FATAL: LockNotAvailable: canceling statement due to lock timeout on relation items",
+                "service_name": "postgresql",
+                "error_signature": "LockNotAvailable",
+                "root_cause": "lock_timeout drifted",
+                "remediation_steps": ["Reset lock_timeout"],
+                "fix_commands": [],
+                "helpful": False,
+                "synthesize_runbook": False,
+            },
+        )
+        assert resp.status_code == 201
+        assert len(temp_mem) == 1
+        saved = json.loads((tmp_path / "exemplars.json").read_text(encoding="utf-8"))
+        fp = saved["exemplars"][0]["fingerprint"]
+        assert fp["service"] == "postgresql"
+        assert fp["config_key"] == "lock_timeout"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_eval_script_fixture_modes_and_metrics(tmp_path: Path) -> None:
+    module = _load_eval_module()
+    rows = module.load_jsonl(FIXTURE_DIR / "episodes.jsonl")
+    runbooks_dir = FIXTURE_DIR / "runbooks"
+
+    baseline = module.evaluate_rows(rows, runbooks_dir, mode="baseline")
+    assert baseline["total"] == 5
+    assert baseline["fast_path_count"] == 5
+    assert baseline["correct_fast_path_count"] == 3
+    assert baseline["false_fast_path_count"] == 2
+    assert baseline["sibling_errors"] == 1
+    assert baseline["precision"] == 0.6
+    assert baseline["recall"] == 0.75
+
+    fp_only = module.evaluate_rows(rows, runbooks_dir, mode="fingerprint_only")
+    assert fp_only["fast_path_count"] < baseline["fast_path_count"]
+    assert fp_only["false_fast_path_count"] <= baseline["false_fast_path_count"]
+    assert fp_only["lost_correct_answers"] >= 0
+    assert "fingerprint_status_counts" in fp_only
+
+    gated = module.evaluate_rows(rows, runbooks_dir, mode="fingerprint+probe")
+    assert gated["fast_path_count"] <= fp_only["fast_path_count"]
+    assert gated["probe_status_counts"]
+    assert "not_declared" in gated["probe_status_counts"]
+    assert "confirmed" in gated["probe_status_counts"]
+    assert gated["probe_not_declared_share"] >= 0.0
+    assert gated["probe_unavailable_share"] >= 0.0
+
+    report = module.evaluate_datasets({"fixture": rows}, runbooks_dir)
+    assert set(report["datasets"]["fixture"]["modes"]) == {"baseline", "fingerprint_only", "fingerprint+probe"}
+    assert report["policies"]["fingerprint_policy"] == "lenient"
+
+
+def test_eval_script_annotated_probe_fixture_confirms_and_contradicts() -> None:
+    module = _load_eval_module()
+    runbooks_dir = Path(__file__).resolve().parent.parent / "data" / "runbooks_annotated"
+    if not runbooks_dir.exists():
+        pytest.skip("data/runbooks_annotated is not present")
+    rows = module.load_jsonl(FIXTURE_DIR / "annotated_probe_episodes.jsonl")
+    assert len(rows) == 40
+
+    baseline = module.evaluate_rows(rows, runbooks_dir, mode="baseline")
+    assert baseline["fast_path_count"] == 40
+    assert baseline["correct_fast_path_count"] == 40
+
+    fp_only = module.evaluate_rows(rows, runbooks_dir, mode="fingerprint_only")
+    assert fp_only["fast_path_count"] == 40
+    assert fp_only["blocked_by_fingerprint_count"] == 0
+
+    gated = module.evaluate_rows(rows, runbooks_dir, mode="fingerprint+probe")
+    assert gated["fast_path_count"] == 20
+    assert gated["correct_fast_path_count"] == 20
+    assert gated["blocked_by_probe_count"] == 20
+    assert gated["probe_status_counts"]["confirmed"] == 20
+    assert gated["probe_status_counts"]["contradicted"] == 20
+
+
+def test_eval_script_cli_writes_report_and_refuses_overwrite(tmp_path: Path) -> None:
+    module = _load_eval_module()
+    output = tmp_path / "report.json"
+    argv = [
+        "--dataset",
+        f"fixture={FIXTURE_DIR / 'episodes.jsonl'}",
+        "--runbooks-dir",
+        str(FIXTURE_DIR / "runbooks"),
+        "--output",
+        str(output),
+    ]
+    assert module.main(argv) == 0
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert "fixture" in payload["datasets"]
+    assert "baseline" in payload["datasets"]["fixture"]["modes"]
+
+    try:
+        module.main(argv)
+    except SystemExit as exc:
+        assert exc.code == 2
+    else:  # pragma: no cover
+        raise AssertionError("expected overwrite refusal")

@@ -1,11 +1,13 @@
 """Operator feedback and SRE-Jev router status endpoints."""
 
+import inspect
 import logging
 from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
 
+from src.agent.incident_fingerprint import extract_incident_fingerprint
 from src.agent.tools.log_parser import extract_high_signal_query, strip_transport_wrappers
 from src.api.dependencies import get_shared_vector_store, verify_api_key
 from src.core.config import settings
@@ -57,17 +59,26 @@ def submit_incident_feedback(
     safe_root_cause = sanitize_log(payload.root_cause)
     safe_steps = [sanitize_log(step) for step in payload.remediation_steps]
     safe_commands = [sanitize_log(cmd) for cmd in payload.fix_commands]
+    incident_fp = extract_incident_fingerprint(safe_log, service=safe_service)
+    fingerprint_payload = incident_fp.to_dict()
 
     runbook_file: str | None = None
     if payload.helpful and payload.synthesize_runbook:
-        runbook_file = runbook_synthesizer.synthesize_and_index(
-            service_name=safe_service,
-            error_signature=safe_signature,
-            root_cause=safe_root_cause,
-            remediation_steps=safe_steps,
-            fix_commands=safe_commands,
-            store=store,
-        )
+        synth_kwargs: dict[str, object] = {
+            "service_name": safe_service,
+            "error_signature": safe_signature,
+            "root_cause": safe_root_cause,
+            "remediation_steps": safe_steps,
+            "fix_commands": safe_commands,
+            "store": store,
+        }
+        try:
+            synth_params = inspect.signature(runbook_synthesizer.synthesize_and_index).parameters
+        except (TypeError, ValueError):
+            synth_params = {}
+        if "fingerprint" in synth_params:
+            synth_kwargs["fingerprint"] = fingerprint_payload
+        runbook_file = runbook_synthesizer.synthesize_and_index(**synth_kwargs)
 
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -79,6 +90,7 @@ def submit_incident_feedback(
         "runbook_file": runbook_file,
         "sample_weight": _HUMAN_SAMPLE_WEIGHT,
         "source": "human_feedback",
+        "incident_fingerprint": fingerprint_payload,
     }
     append_feedback_jsonl(settings.jev_feedback_path, record)
 
@@ -98,6 +110,7 @@ def submit_incident_feedback(
                 service=safe_service,
                 signature=safe_signature,
                 source="human_feedback",
+                fingerprint=fingerprint_payload,
             )
         except (RuntimeError, ValueError, TypeError, OSError) as exc:
             logger.warning("Skipping exemplar memory registration: %s", exc)

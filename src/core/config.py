@@ -115,6 +115,26 @@ class Settings(BaseSettings):
     jev_exemplar_sim_threshold: float = 0.80
     jev_exemplar_margin: float = 0.05
 
+    # Structural incident fingerprint gate before FAST_PATH.
+    # lenient: allow incomplete fingerprints with a note; strict: abstain; off: disable gate.
+    jev_fingerprint_policy: str = "lenient"
+
+    # Verification-probe gate before FAST_PATH.
+    # abstain: unavailable probe blocks FAST_PATH; allow_unverified: allow with a note.
+    jev_probe_policy: str = "abstain"
+    # allow: runbooks without a verification-probe block remain eligible for FAST_PATH.
+    jev_probe_missing_policy: str = "allow"
+    jev_probe_enabled: bool = True
+    jev_probe_timeout_seconds: float = 3.0
+    # Comma-separated service=container mapping, e.g. "postgresql=pg-main,redis=cache-main".
+    jev_probe_docker_containers: str = ""
+    jev_probe_pg_dsn: str = Field(default="", repr=False)
+    jev_probe_pg_user: str = "app"
+    jev_probe_pg_database: str = "shop"
+    jev_probe_redis_url: str = Field(default="", repr=False)
+    jev_probe_k8s_namespace: str = "default"
+    jev_probe_prometheus_url: str = ""
+
     # API CORS Origins & Bot HTTP Client Target
     api_base_url: str = ""
     cors_origins: list[str] = [

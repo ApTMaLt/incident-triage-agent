@@ -92,7 +92,18 @@ class CommandRiskGuardrail:
         re.compile(r"^\s*show\s+[a-z0-9_.]+", re.IGNORECASE),
         re.compile(r"^\s*kubectl\s+(?:get|describe|logs|top)\b", re.IGNORECASE),
         re.compile(r"^\s*docker\s+(?:ps|logs|inspect|stats|info)\b", re.IGNORECASE),
-        re.compile(r"^\s*redis-cli\b.*\binfo\b", re.IGNORECASE),
+        re.compile(
+            r"^\s*(?:sudo\s+-u\s+\S+\s+)?psql\b.*\s-c\s+['\"]?\s*(?:select|show|explain|with)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"^\s*redis-cli\b.*\b(?:info|config\s+get|get|mget|scan|ttl|pttl|type|llen|lrange|"
+            r"hget|hgetall|hmget|hkeys|hvals|hlen|smembers|scard|sismember|zcard|zrange|zscore|"
+            r"dbsize|ping|exists|strlen|memory\s+usage|client\s+list|slowlog\s+get)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(r"^\s*nginx\s+(?:-[TtvV])(?:\s+-[TtvV])*\s*$", re.IGNORECASE),
+        re.compile(r"^\s*pg_isready\b", re.IGNORECASE),
         re.compile(r"^\s*curl\s+-[a-zA-Z]*I\b", re.IGNORECASE),
     )
 

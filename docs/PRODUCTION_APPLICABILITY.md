@@ -62,6 +62,19 @@
     3. **Негативные эталоны (`label=0`) и `margin`** (`max_pos_sim - max_neg_sim >= neg_margin`), откалиброванные на отложенных sibling-парах — не на тестовых кейсах.
 - **Когда всё равно идём в Teacher LLM:** при любой коллизии соседей, отсутствии ранбука или новом параметре `config_drift`. В продакшене честный `SAFE_ABSTAIN` + передача фактов инженеру/LLM ценнее ложного `FAST_PATH`.
 
+## 3a. Структурный отпечаток и verification probe перед `FAST_PATH`
+
+Чтобы идея «Teacher → локальное замыкание» работала без доступа к реальному продакшену, перед выдачей ранбука без LLM добавлен двухступенчатый гейт:
+
+1. **Структурный отпечаток** `(service, dependency, error_class, http_code, config_key, log_template)` сравнивает инцидент с кандидатом-ранбуком. Он отделён от эмбеддингов и ловит sibling-ошибки одного сервиса (`lock_timeout` vs `statement_timeout`). `mismatch` блокирует `FAST_PATH` всегда; `incomplete` зависит от `JEV_FINGERPRINT_POLICY` (`lenient` по умолчанию — пропустить с пометкой, `strict` — блокировать, `off` — выключить гейт).
+2. **Verification probe** — необязательный fenced-блок `verification-probe` в ранбуке с read-only пробой (`docker_exec`, `postgresql`, `redis`, `kubernetes_exec`, `prometheus`) и структурированными условиями `confirm`/`contradict` без `eval`. `contradicted` и `invalid` блокируют всегда; `unavailable` при `JEV_PROBE_POLICY=abstain` (дефолт) блокирует, при `allow_unverified` пропускает с пометкой; ранбуки без блока управляются `JEV_PROBE_MISSING_POLICY=allow` (дефолт, обратная совместимость) или `abstain`.
+
+**Откат без изменения кода:** `JEV_FINGERPRINT_POLICY=off` и `JEV_PROBE_MISSING_POLICY=allow` (или `JEV_PROBE_POLICY=allow_unverified`) возвращают прежнее поведение. Все исходы видны в `IncidentReport` (`incident_fingerprint`, `fingerprint_status`, `probe_status`, `probe_reason`) и метриках `fingerprint_gate_total` / `verification_probe_gate_total`.
+
+**Память примеров и обратная связь:** `ExemplarRecord` хранит опциональный `fingerprint` (JSON и SQLite-колонка `fingerprint_json` с идемпотентной миграцией). `ExemplarMemory.match`/`lookup` отфильтровывает несовместимые sibling-примеры, если у обоих есть отпечаток; старые примеры без отпечатка остаются совместимыми. `POST /api/v1/feedback` считает отпечаток из лога и сохраняет его в примере и `feedback_dataset.jsonl`, а синтезируемый черновик получает блок `incident-fingerprint`.
+
+**Офлайн-оценка:** `scripts/eval_verified_fast_path.py` сравнивает режимы `baseline`, `fingerprint_only`, `fingerprint+probe` на замороженных JSONL-наборах без живых адаптеров. Запуск и интерпретация: [VERIFIED_FAST_PATH_EVAL.md](VERIFIED_FAST_PATH_EVAL.md).
+
 ## 4. Что ещё нужно для настоящего продакшена (roadmap)
 
 1. ~~**Обобщённый `z-score` скорер сервисных метрик**~~ — **DONE (`0ae104d`, `eb48052`)**: `sum(log1p(z))` (3σ, без хардкода) дал **`127/165 (77.0%) T1 / 154/165 (93.3%) T3`** на `RE1 + unseen RE2` (`6/6` наборов выше бейзлайна).

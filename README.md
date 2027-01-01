@@ -179,6 +179,16 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `JEV_MODEL_PATH` | Путь к JSON-артефакту роутера (`router_model.json` = `v7.1_prod`, `router_model_v9_lora.json` = opt-in `v9`) | `./data/jev_models/router_model.json` |
 | `JEV_EXEMPLAR_PATH` | Путь к общей памяти эталонов `ExemplarMemory` (`.db` включает SQLite WAL, `.json` — legacy JSON) | *(см. `.env.example`)* |
 | `JEV_EXEMPLAR_SIM_THRESHOLD` | Порог косинусного сходства 1-shot `ExemplarMemory` (`0.80` для base, **`0.90`** для LoRA `v9`) | `0.80` |
+| `JEV_FINGERPRINT_POLICY` | Политика структурного отпечатка перед `FAST_PATH`: `lenient` (неполный отпечаток пропускается с пометкой), `strict` (неполный блокируется), `off` (гейт выключен) | `lenient` |
+| `JEV_PROBE_POLICY` | Политика verification probe перед `FAST_PATH`: `abstain` (недоступная проба блокирует), `allow_unverified` (пропускает с пометкой `unverified`) | `abstain` |
+| `JEV_PROBE_MISSING_POLICY` | Ранбуки без блока `verification-probe`: `allow` (как раньше) или `abstain` (блокировать `FAST_PATH`) | `allow` |
+| `JEV_PROBE_ENABLED` | Включает live-адаптеры verification probe | `true` |
+| `JEV_PROBE_TIMEOUT_SECONDS` | Таймаут выполнения read-only пробы (сек.) | `3.0` |
+| `JEV_PROBE_DOCKER_CONTAINERS` | Соответствие `service=container` через запятую для `docker_exec`/`postgresql`/`redis` | *(пусто)* |
+| `JEV_PROBE_PG_DSN` / `JEV_PROBE_PG_USER` / `JEV_PROBE_PG_DATABASE` | Подключение read-only PostgreSQL-пробы (DSN маскируется в логах) | *(пусто)* / `app` / `shop` |
+| `JEV_PROBE_REDIS_URL` | URL read-only Redis-пробы (маскируется в логах) | *(пусто)* |
+| `JEV_PROBE_K8S_NAMESPACE` | Namespace по умолчанию для `kubernetes_exec` | `default` |
+| `JEV_PROBE_PROMETHEUS_URL` | URL Prometheus для `prometheus`-адаптера | *(пусто)* |
 | `JEV_CONFIDENCE_THRESHOLD` | Fallback-порог вероятности для `FAST_PATH` (перекрывается `tau_hi` внутри JSON-артефакта) | `0.90` |
 | `TELEGRAM_BOT_TOKEN` | Токен Telegram-бота (маскируется в логах) | *(пусто)* |
 | `ALLOWED_TELEGRAM_CHAT_IDS` | Опциональный allowlist chat ID через запятую | *(пусто)* |
@@ -195,6 +205,8 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 - `inference_duration_by_route_seconds_{bucket,sum,count}{route="FAST_JEV"|"SLOW_REACT_PM"}` — гистограмма задержек по маршруту (плюс общие `inference_duration_seconds_sum` / `_count`)
 - `runbook_abstentions_total` — отказы LLM от нерелевантных кандидатов RAG (`runbook_relevant=False`)
 - `dangerous_commands_flagged_total` — срабатывания `CommandRiskGuardrail`
+- `fingerprint_gate_total{status="match"|"mismatch"|"incomplete"|"invalid"|"off"}` — исходы структурного отпечатка перед `FAST_PATH`
+- `verification_probe_gate_total{status="confirmed"|"contradicted"|"unavailable"|"unverified"|"not_declared"|"invalid"}` — исходы verification probe перед `FAST_PATH`
 - `alertmanager_alerts_total{outcome="analyzed"|"deduplicated"|"ignored"|"error"}` — статистика входящих алертов
 
 ### Alertmanager Webhook и персистентное состояние (`SQLiteStateStore`)
@@ -218,7 +230,8 @@ docker compose --profile monitoring up --build -d
 ### Каскадный роутер `SRE-Jev`, Process Mining и самообучение
 - **`SRE-Jev` (`src/jev/`):** главный компонент проекта — калиброванный 3-зонный CPU-роутер (`FAST_PATH` / `SLOW_PATH` / `SAFE_ABSTAIN`, 0 MB VRAM, безопасные JSON-веса без `pickle`):
   - **Жёсткий предохранитель:** при `service_mismatch == 1` кандидат сразу блокируется в `SAFE_ABSTAIN` (не попадает ни в `FAST_PATH`, ни как якорная подсказка в LLM).
-  - **Слой 1 — `ExemplarMemory` (1-shot kNN, SQLite WAL):** ловит подтверждённые повторы и переводы с 1-го примера за `<1 ms` (требует совпадения `embedding_model`, `best_pos_source == top_source` и победы над негативными эталонами).
+  - **Слой 1 — `ExemplarMemory` (1-shot kNN, SQLite WAL):** ловит подтверждённые повторы и переводы с 1-го примера за `<1 ms` (требует совпадения `embedding_model`, `best_pos_source == top_source` и победы над негативными эталонами). В `ExemplarRecord` и SQLite-колонке `fingerprint_json` хранится структурный отпечаток; несовместимые sibling-примеры (`lock_timeout` vs `statement_timeout`) не смешиваются, старые примеры без отпечатка остаются совместимыми.
+  - **Гейт перед `FAST_PATH` — структурный отпечаток + verification probe:** перед выдачей ранбука без LLM проверяются `(service, dependency, error_class, http_code, config_key, log_template)` и read-only проба из блока `verification-probe` в ранбуке. `mismatch`, `contradicted` и `invalid` всегда блокируют `FAST_PATH`; неполный отпечаток и недоступная проба управляются `JEV_FINGERPRINT_POLICY` / `JEV_PROBE_POLICY` / `JEV_PROBE_MISSING_POLICY`. Дефолты (`lenient` / `abstain` / `allow`) сохраняют прежнее поведение для ранбуков без метаданных. Авторство блоков: [docs/RUNBOOK_AUTHORING.md](docs/RUNBOOK_AUTHORING.md); офлайн-оценка: [docs/VERIFIED_FAST_PATH_EVAL.md](docs/VERIFIED_FAST_PATH_EVAL.md).
   - **Слой 2 — параметрический `SRE-Jev` (строго холодный `(0,0,0)` вход без `exemplar_*`):** свёрнутый линейный JSON поверх **`[q, q * d, |q - d|, x12]` (`3,084` веса, `0 ms MiniLM`)** с Platt- и конформной калибровкой `tau_hi/tau_lo`.
   - **Дефолт в git:** `data/jev_models/router_model.json` = **`v7.1_meta_s12_fq_no_rr@0.000`** (`107.2 KB`, `tau=0.93`, `R6: 15/70, 1 FP`, `Real240: 4/18, 0 FP`, `SO_625: 3/625 = 0.48%`).
   - **Opt-in `v4.0.0` (`LoRA` + цельные ранбуки):** `data/jev_models/router_model_v9_lora.json` (`113.6 KB`, `tau=0.74`, **`Real240 PR-AUC = 0.885`**, топ-10 = `10/10, 0 FP`, **`R6: 23/70, 1 FP`**, `SO_625: 4/625 = 0.64%`), защищён **двойным замком** (`embedding_model = "Qwen/Qwen3-Embedding-0.6B-LoRA-v1"` + `requires_onnx = true`). Подробная история `v1 → v9`: [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
@@ -250,7 +263,7 @@ docker compose --profile monitoring up --build -d
 - **`3` (`2.3%`)** — сработала защита `service_mismatch` (напр. алиасы сервисов).
 - **`0` (`0.0%`)** — `agreement_gate` (`BM25/RRF/dense_margin`) не потерял ни одного кейса.
 - **Process Mining — *experimental / prototype* (`src/mining/process_miner.py`):** обход `depends_on` из `config/services.json` + DFG-выжимка из `data/event_logs/historical_traces.csv` (`113` строк: `29` демо + `84` реальных Loghub-сессий, кэш по `st_mtime_ns`) на `networkx.DiGraph` (инструмент агента и MCP: `discover_process_trace`).
-- **Draft-first Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/runbooks/drafts`, `POST /api/v1/runbooks/drafts/{name}/promote`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и сохраняет черновики в `data/runbooks_drafts/` (`verified: false`) — в боевую ChromaDB они попадают только после явного `promote`. Переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback --save` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap**). Живой замкнутый цикл «cold Teacher → human approve → promote + feedback → SRE-Jev replay» на `unseen_v3`: [docs/LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md).
+- **Draft-first Feedback и Shadow Swap (`POST /api/v1/feedback`, `GET /api/v1/runbooks/drafts`, `POST /api/v1/runbooks/drafts/{name}/promote`, `GET /api/v1/jev/status`):** `RunbookSynthesizer` санитизирует текст (`sanitize_log()`), комментирует `DESTRUCTIVE_BLOCKED` команды и сохраняет черновики в `data/runbooks_drafts/` (`verified: false`) — в боевую ChromaDB они попадают только после явного `promote`. `POST /api/v1/feedback` считает и сохраняет структурный отпечаток инцидента в `ExemplarMemory` и `feedback_dataset.jsonl`; синтезируемый черновик получает блок `incident-fingerprint`. Переобучение с фидбеком доступно через `python -m scripts.run_jev_ablation --with-feedback --save` (`sample_weight=2.0`) и `SREJevTrainer` (**Atomic Shadow Swap**). Живой замкнутый цикл «cold Teacher → human approve → promote + feedback → SRE-Jev replay» на `unseen_v3`: [docs/LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md).
 
 ### MCP-сервер (Model Context Protocol)
 Файл `src/mcp_server.py` реализует stdio JSON-RPC 2.0 сервер (`initialize`, `tools/list`, `tools/call`) поверх тех же инструментов (`search_knowledge_base`, `check_service_health`, `parse_log_stacktrace`) без внешних зависимостей.

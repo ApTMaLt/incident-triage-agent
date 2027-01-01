@@ -162,6 +162,22 @@ class IncidentReport(BaseModel):
         default=None,
         description="LLM model that produced the report, or None when no LLM was called",
     )
+    incident_fingerprint: dict[str, Any] | None = Field(
+        default=None,
+        description="Canonical structural incident fingerprint used by the FAST_PATH gate",
+    )
+    fingerprint_status: str | None = Field(
+        default=None,
+        description="Fingerprint gate status: match, mismatch, incomplete, invalid, or off",
+    )
+    probe_status: str | None = Field(
+        default=None,
+        description="Verification probe status: confirmed, contradicted, unavailable, not_declared, invalid, or unverified",
+    )
+    probe_reason: str | None = Field(
+        default=None,
+        description="Short redacted reason for the verification probe outcome",
+    )
 
 
 class AnalyzeRequest(BaseModel):
