@@ -399,6 +399,33 @@ def test_full_pipeline_smoke_with_fixture_runbook_and_fake_adapter(monkeypatch) 
     assert report.probe_reason
 
 
+def test_gate_reads_metadata_from_runbook_file_when_retrieved_content_lacks_it(monkeypatch, tmp_path) -> None:
+    """Metadata blocks live in the Source chunk; the gate must load them from the runbook file."""
+    from src.rag.runbook_service import runbook_service
+
+    runbook = _lock_runbook()
+    # Simulate retriever output: matched Symptoms + Remediation only, no metadata blocks.
+    retrieved_without_metadata = runbook.split("```incident-fingerprint")[0]
+    assert "incident-fingerprint" not in retrieved_without_metadata
+    assert "verification-probe" not in retrieved_without_metadata
+
+    (tmp_path / "postgresql_lock_timeout.md").write_text(runbook, encoding="utf-8")
+    monkeypatch.setattr(runbook_service, "runbooks_dir", tmp_path)
+
+    report, _, route, gate_info = _run_fast_path(
+        monkeypatch,
+        runbook_content=retrieved_without_metadata,
+        source_file="postgresql_lock_timeout.md",
+        log=LOCK_LOG,
+        service="postgresql",
+        probe_facts={"pg_settings": {"lock_timeout": "50"}},
+    )
+    assert route == "FAST_PATH"
+    assert report is not None
+    assert gate_info["fingerprint_status"] == "match"
+    assert gate_info["probe_status"] == "confirmed"
+
+
 def test_probe_policy_defaults_are_documented_values() -> None:
     assert settings.jev_fingerprint_policy == "strict"
     assert settings.jev_probe_policy == "abstain"

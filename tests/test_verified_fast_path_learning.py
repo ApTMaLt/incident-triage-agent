@@ -576,6 +576,127 @@ def test_ood_questions_are_blocked_by_probe_or_fingerprint() -> None:
     assert compare_fingerprints(logout_incident, keycloak_fp).status == "match"
 
 
+def _load_e2e_module():
+    script_path = Path(__file__).resolve().parent.parent / "scripts" / "eval_verified_fast_path_e2e.py"
+    spec = importlib.util.spec_from_file_location("eval_verified_fast_path_e2e", script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_e2e_probe_sensitivity_selection_and_aggregation() -> None:
+    module = _load_e2e_module()
+    rows = module.load_jsonl(FIXTURE_DIR / "episodes.jsonl")
+    runbooks_dir = FIXTURE_DIR / "runbooks"
+
+    available = module.compute_probe_decided_cases(
+        rows, runbooks_dir, probe_availability=1.0, availability_seed=0
+    )
+    unavailable = module.compute_probe_decided_cases(
+        rows, runbooks_dir, probe_availability=0.0, availability_seed=0
+    )
+    assert {case["id"] for case in available} == {"lock-1", "statement-1"}
+    assert {case["id"] for case in unavailable} == {"lock-1", "statement-1"}
+    assert all(case["probe_available"] is True for case in available)
+    assert all(case["probe_facts"] for case in available)
+    assert all(case["probe_available"] is False for case in unavailable)
+    assert all(case["probe_facts"] is None for case in unavailable)
+
+    results = [
+        {
+            "id": "a",
+            "verdict": "EXACT_MATCH",
+            "expected_runbook": "postgresql_lock_timeout.md",
+            "judged_runbook": "postgresql_lock_timeout.md",
+            "execution_route": "FAST_JEV",
+            "runbook_source": "postgresql_lock_timeout.md",
+            "runbook_relevant": True,
+            "probe_available": True,
+            "latency_seconds": 0.1,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "estimated_llm_cost_usd": 0.0,
+            "error": None,
+        },
+        {
+            "id": "b",
+            "verdict": "EXACT_MATCH",
+            "expected_runbook": "postgresql_statement_timeout.md",
+            "judged_runbook": "postgresql_statement_timeout.md",
+            "execution_route": "SLOW_REACT_PM",
+            "runbook_source": "postgresql_statement_timeout.md [Раздел: Remediation]",
+            "runbook_relevant": True,
+            "probe_available": False,
+            "latency_seconds": 2.0,
+            "prompt_tokens": 100,
+            "completion_tokens": 50,
+            "estimated_llm_cost_usd": 0.001,
+            "error": None,
+        },
+        {
+            "id": "c",
+            "verdict": "OOD",
+            "expected_runbook": None,
+            "judged_runbook": None,
+            "execution_route": "SLOW_REACT_PM",
+            "runbook_source": "Не найден в базе знаний (эвристический анализ)",
+            "runbook_relevant": False,
+            "probe_available": False,
+            "latency_seconds": 1.0,
+            "prompt_tokens": 50,
+            "completion_tokens": 20,
+            "estimated_llm_cost_usd": 0.0005,
+            "error": None,
+        },
+    ]
+    metrics = module.aggregate_results(results)
+    assert metrics["executed"] == 3
+    assert metrics["route_counts"] == {"FAST_JEV": 1, "SLOW_REACT_PM": 2}
+    assert metrics["probe_available_count"] == 1
+    assert metrics["probe_unavailable_count"] == 2
+    assert metrics["available_fast_path_count"] == 1
+    assert metrics["unavailable_slow_path_count"] == 2
+    assert metrics["exact_match_cases"] == 2
+    assert metrics["pickup_count"] == 2
+    assert metrics["pickup_rate"] == 1.0
+    assert metrics["ood_cases"] == 1
+    assert metrics["ood_abstention_count"] == 1
+    assert metrics["ood_abstention_rate"] == 1.0
+    assert metrics["total_cost_usd"] == 0.0015
+
+
+def test_e2e_baseline_arbiter_forces_recorded_fast_path() -> None:
+    module = _load_e2e_module()
+    from types import SimpleNamespace
+
+    class _RealArbiter:
+        active_model = object()
+        exemplar_memory = None
+
+        def route(self, embedding, signals, **kwargs):
+            return SimpleNamespace(
+                route="SLOW_PATH",
+                confidence=0.4,
+                reason="low_confidence",
+                agreement_passed=True,
+            )
+
+        def build_fast_path_report(self, *args, **kwargs):
+            return "report"
+
+    real = _RealArbiter()
+    forced = module._BaselineArbiter(real, force_fast_path=True)
+    decision = forced.route([0.0], None)
+    assert decision.route == "FAST_PATH"
+    assert decision.reason == "baseline_recorded_fast_path"
+    assert forced.real_decision.route == "SLOW_PATH"
+    assert forced.build_fast_path_report() == "report"
+
+    passthrough = module._BaselineArbiter(real, force_fast_path=False)
+    assert passthrough.route([0.0], None).route == "SLOW_PATH"
+
+
 def test_eval_script_cli_writes_report_and_refuses_overwrite(tmp_path: Path) -> None:
     module = _load_eval_module()
     output = tmp_path / "report.json"

@@ -17,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from collections import Counter
@@ -159,6 +160,109 @@ def _probe_observation_from_row(row: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _set_nested_fact(facts: dict[str, Any], path: str, value: Any) -> None:
+    parts = [part for part in str(path or "").split(".") if part]
+    if not parts:
+        return
+    cursor = facts
+    for part in parts[:-1]:
+        child = cursor.get(part)
+        if not isinstance(child, dict):
+            child = {}
+            cursor[part] = child
+        cursor = child
+    cursor[parts[-1]] = value
+
+
+def _numeric_confirm_value(value: Any, op: str) -> Any:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return value
+    if op == ">":
+        return number + 1
+    if op == ">=":
+        return number
+    if op == "<":
+        return number - 1
+    if op == "<=":
+        return number
+    return value
+
+
+def _different_value(value: Any) -> Any:
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, (int, float)):
+        return value + 1
+    if isinstance(value, str):
+        return f"{value}_other"
+    return "__other__"
+
+
+def synthetic_confirming_facts(spec: dict[str, Any] | None) -> dict[str, Any]:
+    """Build synthetic facts that satisfy a probe's ``confirm`` condition.
+
+    This is used only for probe-availability sensitivity: it models an available
+    probe that confirms the candidate hypothesis. It does not model probe
+    accuracy or real system state.
+    """
+    if not isinstance(spec, dict):
+        return {}
+    confirm = spec.get("confirm")
+    if not isinstance(confirm, dict):
+        contradict = spec.get("contradict")
+        if isinstance(contradict, dict):
+            # Only a contradict condition: make it false.
+            path = str(contradict.get("path") or "")
+            op = str(contradict.get("op") or "")
+            value = contradict.get("value")
+            facts: dict[str, Any] = {}
+            if op == "contains":
+                _set_nested_fact(facts, path, "synthetic unrelated output")
+            elif op == "exists":
+                # Cannot make exists false while keeping the path present; omit it.
+                pass
+            elif op == "==":
+                _set_nested_fact(facts, path, _different_value(value))
+            elif op == "!=":
+                _set_nested_fact(facts, path, value)
+            elif op in {">", ">=", "<", "<="}:
+                _set_nested_fact(facts, path, _numeric_confirm_value(value, "<" if op in {">", ">="} else ">"))
+            elif op == "in":
+                _set_nested_fact(facts, path, "__not_in__")
+            elif op == "not_in":
+                _set_nested_fact(facts, path, value[0] if isinstance(value, list) and value else value)
+            return facts
+        return {}
+    path = str(confirm.get("path") or "")
+    op = str(confirm.get("op") or "")
+    value = confirm.get("value")
+    facts = {}
+    if op == "contains":
+        _set_nested_fact(facts, path, f"synthetic {value}")
+    elif op == "exists":
+        _set_nested_fact(facts, path, "present")
+    elif op == "not_exists":
+        pass
+    elif op == "==":
+        _set_nested_fact(facts, path, value)
+    elif op == "!=":
+        _set_nested_fact(facts, path, _different_value(value))
+    elif op in {">", ">=", "<", "<="}:
+        _set_nested_fact(facts, path, _numeric_confirm_value(value, op))
+    elif op == "in":
+        _set_nested_fact(facts, path, value[0] if isinstance(value, list) and value else value)
+    elif op == "not_in":
+        _set_nested_fact(facts, path, _different_value(value))
+    return facts
+
+
+def _availability_bucket(seed: int, row_id: str) -> float:
+    digest = hashlib.sha256(f"{seed}:{row_id}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") / float(1 << 64)
+
+
 def _load_runbook(runbooks_dir: Path, filename: str | None, cache: dict[str, str]) -> str:
     if not filename:
         return ""
@@ -198,6 +302,11 @@ def _empty_metrics() -> dict[str, Any]:
         "probe_unavailable_share": 0.0,
         "probe_timeout_share": 0.0,
         "probe_error_share": 0.0,
+        "probe_availability_target": None,
+        "probe_synthetic_available_count": 0,
+        "probe_synthetic_unavailable_count": 0,
+        "probe_synthetic_confirmed_count": 0,
+        "probe_synthetic_contradicted_count": 0,
         "fingerprint_mismatch_fields": {},
     }
 
@@ -231,10 +340,14 @@ def evaluate_rows(
     fingerprint_policy: str = "strict",
     probe_policy: str = "abstain",
     probe_missing_policy: str = "allow",
+    probe_availability: float | None = None,
+    availability_seed: int = 0,
 ) -> dict[str, Any]:
     """Evaluate one dataset in one mode and return aggregate metrics."""
     if mode not in MODES:
         raise ValueError(f"Unsupported mode: {mode}")
+    if probe_availability is not None and not 0.0 <= probe_availability <= 1.0:
+        raise ValueError("probe_availability must be between 0.0 and 1.0")
     runbooks_path = Path(runbooks_dir)
     cache: dict[str, str] = {}
     gate = VerificationProbeGate(adapters={})
@@ -264,6 +377,7 @@ def evaluate_rows(
     metrics = _empty_metrics()
     metrics["baseline_fast_path_count"] = baseline_fast_path_count
     metrics["baseline_correct_count"] = len(baseline_correct_ids)
+    metrics["probe_availability_target"] = probe_availability
     fp_counts: Counter[str] = Counter()
     probe_counts: Counter[str] = Counter()
     probe_scenario_counts: Counter[str] = Counter()
@@ -349,12 +463,31 @@ def evaluate_rows(
                                 f"{observation.get('summary') or ''}".strip(),
                             )
                     else:
+                        row_facts = _probe_facts_from_row(row)
+                        synthetic_used = False
+                        if (
+                            probe_availability is not None
+                            and row_facts is None
+                            and metadata.probe_declared
+                            and metadata.verification_probe
+                        ):
+                            if _availability_bucket(availability_seed, row_id) < probe_availability:
+                                row_facts = synthetic_confirming_facts(metadata.verification_probe)
+                                metrics["probe_synthetic_available_count"] += 1
+                                synthetic_used = True
+                            else:
+                                metrics["probe_synthetic_unavailable_count"] += 1
                         probe_result = gate.evaluate(
                             metadata.verification_probe,
-                            facts=_probe_facts_from_row(row),
+                            facts=row_facts,
                             probe_declared=metadata.probe_declared,
                             metadata_errors=metadata.errors,
                         )
+                        if synthetic_used:
+                            if probe_result.status == "confirmed":
+                                metrics["probe_synthetic_confirmed_count"] += 1
+                            elif probe_result.status == "contradicted":
+                                metrics["probe_synthetic_contradicted_count"] += 1
                     probe_allowed, probe_status, _probe_reason = apply_probe_policy(
                         probe_result,
                         policy=probe_policy,
@@ -398,6 +531,8 @@ def evaluate_datasets(
     fingerprint_policy: str = "strict",
     probe_policy: str = "abstain",
     probe_missing_policy: str = "allow",
+    probe_availability: float | None = None,
+    availability_seed: int = 0,
 ) -> dict[str, Any]:
     """Evaluate all datasets in all requested modes."""
     report: dict[str, Any] = {
@@ -407,6 +542,8 @@ def evaluate_datasets(
             "fingerprint_policy": fingerprint_policy,
             "probe_policy": probe_policy,
             "probe_missing_policy": probe_missing_policy,
+            "probe_availability": probe_availability,
+            "availability_seed": availability_seed,
         },
         "metric_definitions": {
             "precision": "correct_fast_path_count / fast_path_count",
@@ -431,6 +568,21 @@ def evaluate_datasets(
             "probe_unavailable_share": "probe unavailable count / total",
             "probe_timeout_share": "probe timeout count / total",
             "probe_error_share": "probe error count / total",
+            "probe_availability_target": (
+                "configured synthetic probe availability fraction (0..1); None means disabled"
+            ),
+            "probe_synthetic_available_count": (
+                "rows where synthetic confirming probe facts were injected for availability sensitivity"
+            ),
+            "probe_synthetic_unavailable_count": (
+                "rows where the probe was left unavailable by the availability sensitivity"
+            ),
+            "probe_synthetic_confirmed_count": (
+                "synthetic-facts rows whose probe evaluated to confirmed"
+            ),
+            "probe_synthetic_contradicted_count": (
+                "synthetic-facts rows whose probe evaluated to contradicted (should be 0)"
+            ),
         },
         "datasets": {},
     }
@@ -445,6 +597,8 @@ def evaluate_datasets(
                     fingerprint_policy=fingerprint_policy,
                     probe_policy=probe_policy,
                     probe_missing_policy=probe_missing_policy,
+                    probe_availability=probe_availability,
+                    availability_seed=availability_seed,
                 )
                 for mode in modes
             },
@@ -478,6 +632,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fingerprint-policy", default="strict")
     parser.add_argument("--probe-policy", default="abstain")
     parser.add_argument("--probe-missing-policy", default="allow")
+    parser.add_argument(
+        "--probe-availability",
+        type=float,
+        default=None,
+        help=(
+            "Synthetic probe availability fraction (0..1) for sensitivity analysis. "
+            "Injects confirming probe facts for a deterministic fraction of rows and "
+            "leaves the rest unavailable. Tests availability mechanics, not probe accuracy."
+        ),
+    )
+    parser.add_argument("--availability-seed", type=int, default=0)
     parser.add_argument("--split", default="", help="Optional dataset split filter (e.g. test or cal).")
     parser.add_argument("--force", action="store_true", help="Overwrite an existing output file.")
     args = parser.parse_args(argv)
@@ -504,6 +669,8 @@ def main(argv: list[str] | None = None) -> int:
         fingerprint_policy=args.fingerprint_policy,
         probe_policy=args.probe_policy,
         probe_missing_policy=args.probe_missing_policy,
+        probe_availability=args.probe_availability,
+        availability_seed=args.availability_seed,
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

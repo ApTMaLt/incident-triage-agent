@@ -79,6 +79,24 @@ logger = logging.getLogger(__name__)
 _inference_semaphore = threading.Semaphore(max(1, settings.max_concurrent_inferences))
 
 
+def _load_runbook_metadata_content(source_file: str, fallback_content: str) -> str:
+    """Load full runbook text for metadata parsing, falling back to retrieved content.
+
+    Metadata blocks (``incident-fingerprint`` / ``verification-probe``) are appended
+    to the end of a runbook and may live in a chunk that is not part of the
+    retrieved ``runbook_content`` (matched section + remediation). Reading the
+    runbook file by ``source_file`` keeps the gate independent of chunk layout.
+    """
+    if source_file:
+        try:
+            path = runbook_service.runbooks_dir / source_file
+            if path.is_file():
+                return path.read_text(encoding="utf-8")
+        except OSError:
+            pass
+    return fallback_content
+
+
 class AgentOrchestrator:
     """Orchestrates incident triage reasoning and tool execution loop."""
 
@@ -376,10 +394,11 @@ class AgentOrchestrator:
                 or top_match.get("matched_content")
                 or ""
             )
-            metadata = parse_runbook_metadata(candidate_content)
+            metadata_content = _load_runbook_metadata_content(top_source, candidate_content)
+            metadata = parse_runbook_metadata(metadata_content)
             candidate_fp = fingerprint_from_runbook_metadata(
                 metadata.fingerprint,
-                candidate_content,
+                metadata_content,
                 source_file=top_source,
                 title=str(top_match.get("title") or ""),
             )
@@ -397,11 +416,12 @@ class AgentOrchestrator:
                 )
                 if not other_content:
                     continue
-                other_metadata = parse_runbook_metadata(other_content)
+                other_metadata_content = _load_runbook_metadata_content(other_source, other_content)
+                other_metadata = parse_runbook_metadata(other_metadata_content)
                 other_fingerprints.append(
                     fingerprint_from_runbook_metadata(
                         other_metadata.fingerprint,
-                        other_content,
+                        other_metadata_content,
                         source_file=other_source,
                         title=str(other_match.get("title") or ""),
                     )

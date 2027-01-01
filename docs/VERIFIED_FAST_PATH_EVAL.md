@@ -159,6 +159,157 @@ python scripts/eval_verified_fast_path.py \
 `probe_facts` в датасете, либо live-адаптеры; синтетический пример с фактами —
 `tests/fixtures/verified_fast_path/annotated_probe_episodes.jsonl`.
 
+### Чувствительность к доступности проб (40% / 60% / 80%)
+
+Скрипт `scripts/eval_verified_fast_path.py` поддерживает `--probe-availability`
+(0..1) и `--availability-seed`. Для детерминированной доли строк с проходящим
+отпечатком подставляются синтетические подтверждающие факты
+(`synthetic_confirming_facts`), остальные строки остаются без фактов
+(`unavailable`). Это проверяет механику доступности, а не точность проб:
+синтетические факты всегда `confirmed`, поэтому `contradicted = 0` во всех
+прогонах. Отчёты:
+`benchmarks/results/verified_fast_path_eval_annotated_availability_0.4.json`,
+`..._0.6.json`, `..._0.8.json`.
+
+Режим `fingerprint+probe`, политика `abstain`, размеченные ранбуки:
+
+| Доступность | Набор | FAST_PATH | Верных | Ложных | Precision | Потеряно из FAST_PATH → SLOW_PATH |
+|---:|---|---:|---:|---:|---:|---:|
+| 40% | `real_v5` | 2 | 1 | 1 | 0.5000 | 10 |
+| 40% | `real_v6` | 51 | 50 | 1 | 0.9804 | 179 |
+| 40% | `real_v8_al` | 9 | 9 | 0 | 1.0000 | 23 |
+| 40% | `so_clean` | 10 | 10 | 0 | 1.0000 | 37 |
+| 60% | `real_v5` | 3 | 2 | 1 | 0.6667 | 9 |
+| 60% | `real_v6` | 65 | 64 | 1 | 0.9846 | 165 |
+| 60% | `real_v8_al` | 14 | 14 | 0 | 1.0000 | 18 |
+| 60% | `so_clean` | 16 | 16 | 0 | 1.0000 | 31 |
+| 80% | `real_v5` | 3 | 2 | 1 | 0.6667 | 9 |
+| 80% | `real_v6` | 88 | 86 | 2 | 0.9773 | 143 |
+| 80% | `real_v8_al` | 18 | 18 | 0 | 1.0000 | 14 |
+| 80% | `so_clean` | 24 | 24 | 0 | 1.0000 | 23 |
+
+Рост доступности проб увеличивает число `FAST_PATH` и снижает
+`lost_from_fast_path_count`; ложные срабатывания остаются на уровне 1–2 на
+`real_v5`/`real_v6` (OOD-строки без `expected_runbook` и sibling-кейсы), а на
+`real_v8_al`/`so_clean` их нет. Это ожидаемая цена более высокой пропускной
+способности: подтверждённая проба не гарантирует правильность ранбука, если
+отпечаток совпал с OOD-строкой.
+
+### Сквозная оценка (E2E): гейт → teacher
+
+Скрипт `scripts/eval_verified_fast_path_e2e.py` запускает реальный
+`AgentOrchestrator.analyze_incident` (fingerprint gate + verification probe +
+SRE-Jev + ExemplarMemory + teacher LLM) на случаях, которые офлайн-оценка
+блокирует из `FAST_PATH` в `SLOW_PATH`.
+
+Важные оговорки:
+
+- `--route-mode recorded` (по умолчанию): офлайн blocked set определён
+  записанным baseline-решением (`resolve_baseline_fast_path`). Продакшн-модель
+  Jev консервативнее и на этих кейсах часто возвращает `SLOW_PATH`/`SAFE_ABSTAIN`
+  ещё до гейта. Чтобы гейт действительно сработал на офлайн blocked set, harness
+  вызывает реальный Jev, записывает его решение (`real_jev_route`) и форсирует
+  `FAST_PATH` для записанного baseline. `--route-mode jev` оставляет маршрут Jev
+  как есть. В диагностической выборке 20 blocked-кейсов `real_v6` реальный Jev
+  вернул 0 `FAST_PATH` (10 `SLOW_PATH`, 10 `SAFE_ABSTAIN`), поэтому без
+  `--route-mode recorded` гейт на этих кейсах не достигается.
+- `ExemplarMemory` в продакшене пуст; для оценки он засевается из
+  `data/external/jev_training_pool.jsonl` (200 записей: по одному позитиву на
+  ранбук + негативы; точных пересечений логов с замороженными наборами нет).
+  Это seed для оценки, а не продакшн-память.
+- `--agent-mode react` для blocked-кейсов: в дефолтном `single_turn` гейт
+  возвращает `SAFE_ABSTAIN`, который пропускает pre-fetch кандидата, и teacher
+  часто возвращает abstain. В `react` teacher может вызвать `search_knowledge_base`.
+- В замороженных наборах нет `probe_facts`; для probe-sensitivity E2E
+  синтетические подтверждающие факты подставляются для доли строк. Это проверяет
+  механику доступности, а не точность проб.
+- Это не shadow-mode на реальных системах.
+
+#### Blocked-кейсы: `react`, `route-mode recorded`
+
+Отчёт `benchmarks/results/verified_fast_path_e2e_blocked_react.json` (163 кейса:
+объединение blocked-множеств размеченных и исходных ранбуков; `strict`,
+`abstain`, `ExemplarMemory` 200 записей, `react`, `max_turns=5`):
+
+| Набор | Заблокировано | Выполнено | EXACT | Pickup | Pickup rate | Ложный abstain | Не тот ранбук | OOD | OOD abstain | PARTIAL | UNCOVERED | Стоимость, $ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `real_v5` | 6 | 6 | 6 | 3 | 0.5000 | 0 | 3 | 0 | 0 | 0 | 0 | 0.0098 |
+| `real_v6` | 127 | 127 | 65 | 62 | 0.9538 | 1 | 2 | 31 | 19 | 24 | 7 | 0.2053 |
+| `real_v8_al` | 11 | 11 | 9 | 9 | 1.0000 | 0 | 0 | 1 | 0 | 1 | 0 | 0.0127 |
+| `so_clean` | 19 | 19 | 19 | 19 | 1.0000 | 0 | 0 | 0 | 0 | 0 | 0 | 0.0220 |
+| **Итого** | 163 | 163 | 99 | 93 | 0.9394 | 1 | 5 | 32 | 19 | 25 | 7 | 0.2498 |
+
+Все 163 кейса выполнены без ошибок; `fast_path_bypass_count = 0` — гейт не
+пропустил ни одного заблокированного кейса в `FAST_PATH`. В 148 из 163 кейсов
+реальный Jev вернул `SLOW_PATH`/`SAFE_ABSTAIN`, поэтому baseline-маршрут был
+форсирован для изоляции гейта; в 15 кейсах реальный Jev уже вернул `FAST_PATH`.
+`fingerprint_status_counts`: `mismatch` 55, `incomplete` 86, `ambiguous` 5,
+`match` 17 (последние заблокированы пробой `unavailable`).
+
+Учитель подхватил 93 из 99 `EXACT_MATCH`-кейсов (93.94%), но:
+
+- на `real_v5` pickup только 3/6: в трёх кейсах teacher выбрал sibling-ранбук
+  (`nginx_502_unix_socket_failed`, `kubernetes_debug_previous_logs`,
+  `consul_raft_leader_election_failed`) вместо ожидаемого;
+- на `real_v6` 62/65 pickup, 1 ложный abstain и 2 неверных ранбука;
+- OOD-abstention 19/32 (59.38%): в 13 OOD-кейсах teacher всё же назвал ранбук;
+- `PARTIAL` 25 и `UNCOVERED` 7 не входят в pickup rate и требуют отдельного
+  разбора.
+
+Средняя задержка на кейс: `real_v5` 154.5 с (медиана 151.7 с), `real_v6` 70.2 с
+(66.4 с), `real_v8_al` 59.0 с (57.9 с), `so_clean` 60.4 с (59.6 с). Суммарная
+стоимость teacher-вызовов — $0.2498. Это подтверждает, что заблокированные
+гейтом кейсы не теряются, но не гарантирует правильный ранбук на slow path:
+качество teacher и выбор sibling-ранбука остаются ограничением.
+
+#### Чувствительность к доступности проб: E2E (40% / 60% / 80%)
+
+Отчёты `benchmarks/results/verified_fast_path_e2e_probe_availability_0.4.json`,
+`..._0.6.json`, `..._0.8.json` (`single_turn`, `route-mode recorded`,
+`case-mode probe_sensitivity`, 157 кейсов: fingerprint проходит, пробa решает;
+для доступной доли подставлены синтетические подтверждающие факты). В этом
+режиме `fast_path_count` — число кейсов, прошедших гейт (проба `confirmed`), а
+не bypass; `fast_path_bypass_count` в отчёте равен ему как алиас.
+
+| Доступность | Набор | Кейсов | Доступно | FAST_PATH (доступно) | SLOW_PATH (доступно) | FAST_PATH (недоступно) | SLOW_PATH (недоступно) | EXACT | Pickup | Ложный abstain | OOD abstain | Стоимость, $ |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 40% | `real_v5` | 5 | 1 | 1 | 0 | 0 | 4 | 5 | 4 | 1 | 0/0 | 0.0087 |
+| 40% | `real_v6` | 103 | 50 | 45 | 5 | 0 | 53 | 58 | 37 | 21 | 14/31 | 0.0959 |
+| 40% | `real_v8_al` | 21 | 9 | 9 | 0 | 0 | 12 | 19 | 14 | 5 | 0/0 | 0.0165 |
+| 40% | `so_clean` | 28 | 10 | 5 | 5 | 0 | 18 | 28 | 16 | 12 | 0/0 | 0.0360 |
+| 40% | **Итого** | 157 | 70 | 60 | 10 | 0 | 87 | 110 | 71 | 39 | 14/31 | 0.1571 |
+| 60% | `real_v5` | 5 | 2 | 2 | 0 | 0 | 3 | 5 | 4 | 1 | 0/0 | 0.0042 |
+| 60% | `real_v6` | 103 | 64 | 57 | 7 | 0 | 39 | 58 | 42 | 16 | 10/31 | 0.0788 |
+| 60% | `real_v8_al` | 21 | 14 | 14 | 0 | 0 | 7 | 19 | 16 | 3 | 0/0 | 0.0097 |
+| 60% | `so_clean` | 28 | 16 | 10 | 6 | 0 | 12 | 28 | 16 | 12 | 0/0 | 0.0314 |
+| 60% | **Итого** | 157 | 96 | 83 | 13 | 0 | 61 | 110 | 78 | 32 | 10/31 | 0.1241 |
+| 80% | `real_v5` | 5 | 2 | 2 | 0 | 0 | 3 | 5 | 4 | 1 | 0/0 | 0.0048 |
+| 80% | `real_v6` | 103 | 86 | 75 | 11 | 0 | 17 | 58 | 48 | 10 | 8/31 | 0.0508 |
+| 80% | `real_v8_al` | 21 | 18 | 18 | 0 | 0 | 3 | 19 | 17 | 2 | 0/0 | 0.0039 |
+| 80% | `so_clean` | 28 | 24 | 16 | 8 | 0 | 4 | 28 | 19 | 9 | 0/0 | 0.0212 |
+| 80% | **Итого** | 157 | 130 | 111 | 19 | 0 | 27 | 110 | 88 | 22 | 8/31 | 0.0807 |
+
+Механика доступности работает как задумано: при росте доступности с 40% до 80%
+число `FAST_PATH` растёт с 60 до 111, `SLOW_PATH` падает с 97 до 46, а
+`unavailable_fast_path_count` остаётся 0 — недоступная проба никогда не
+пропускает в `FAST_PATH`. Pickup rate растёт с 0.6455 до 0.8000, стоимость
+падает с $0.1571 до $0.0807, потому что больше кейсов обслуживается без
+teacher. OOD-abstention при этом падает с 0.4516 до 0.2581: чем больше кейсов
+уходит в `FAST_PATH`, тем меньше OOD-кейсов доходит до teacher (в `FAST_PATH`
+OOD-кейсы не проверяются teacher-ом).
+
+Важное расхождение runtime и офлайн-оценки: часть доступных кейсов всё равно
+ушла в `SLOW_PATH` (10 из 70 при 40%, 13 из 96 при 60%, 19 из 130 при 80%).
+Во всех этих кейсах офлайн-отпечаток был `match`, но runtime-гейт получил
+`mismatch`/`ambiguous` и заблокировал `FAST_PATH` (fail-closed). Причина:
+`analyze_incident` передаёт в `extract_incident_fingerprint` сервис из
+`detect_target_service`, который может отличаться от log-based
+`_detect_service_from_log` (например, `postgresql` вместо `nginx` для лога с
+упоминанием PostgreSQL), тогда как офлайн-оценка для замороженных строк
+передаёт `service=None`. Это безопасное поведение (лишняя блокировка, не
+ложный `FAST_PATH`), но оно снижает пропускную способность относительно
+офлайн-таблиц `fingerprint_only`.
+
 ### Анализ ложных срабатываний `real_v5`
 
 При `strict` на `real_v5` остаётся 1 ложный `FAST_PATH` в `fingerprint_only` —
@@ -278,9 +429,11 @@ opt-in для окружений без probe-инфраструктуры; на
 - В замороженных наборах нет `probe_facts`, поэтому `fingerprint+probe` на них
   проверяет только ветку `unavailable` / `not_declared`, а не реальное
   подтверждение гипотез.
-- Сквозная оценка (`fingerprint + probe + Jev + ExemplarMemory + teacher`) и
-  внешние бенчмарки (OpenRCA/ITBench/AIOpsLab, постмортемы, offline replay, pilot
-  kit) вынесены в отдельное изменение.
+- Сквозная оценка (`fingerprint + probe + Jev + ExemplarMemory + teacher`)
+  выполнена на замороженных наборах и описана в разделе «Сквозная оценка (E2E)»;
+  она не заменяет shadow-mode на реальных системах. Внешние бенчмарки
+  (OpenRCA/ITBench/AIOpsLab, постмортемы, offline replay, pilot kit) остаются
+  отдельным изменением.
 - Исторические отчёты ранних этапов (`verified_fast_path_eval_cleaned.json`,
   `verified_fast_path_eval_annotated_cleaned.json`,
   `verified_fast_path_eval_annotated_probe_fixture_cleaned.json`,
