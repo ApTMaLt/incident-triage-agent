@@ -299,7 +299,7 @@ def compute_z_col(
     if not bg_stats or not source_file:
         return 0.0
     key = source_file.strip().split("/")[-1].split("\\")[-1]
-    stats = bg_stats.get(key) or bg_stats.get(source_file)
+    stats = bg_stats.get(key) or bg_stats.get(source_file) or bg_stats.get("__global__")
     if not stats or len(stats) < 2:
         return 0.0
     mu = float(stats[0])

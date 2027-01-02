@@ -126,6 +126,10 @@ def submit_incident_feedback(
             synth_kwargs["fingerprint"] = fingerprint_payload
         runbook_file = runbook_synthesizer.synthesize_and_index(**synth_kwargs)
 
+    # Resolve and sanitize effective runbook before persisting so retrain_jev_3084.py sees confirmed runbooks.
+    effective_runbook = normalize_runbook_source(
+        runbook_file or (sanitize_log(payload.runbook_source) if payload.runbook_source else "")
+    )
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "cleaned_log": safe_log,
@@ -134,6 +138,7 @@ def submit_incident_feedback(
         "helpful": payload.helpful,
         "fix_commands": safe_commands,
         "runbook_file": runbook_file,
+        "runbook_source": effective_runbook or None,
         "sample_weight": _HUMAN_SAMPLE_WEIGHT,
         "source": "human_feedback",
         "incident_fingerprint": fingerprint_payload,
@@ -142,9 +147,6 @@ def submit_incident_feedback(
 
     # Register instant 1-shot exemplar in memory (zero retraining wait, zero dilution).
     # Support both newly synthesized runbooks AND operator confirmations of existing runbooks.
-    effective_runbook = normalize_runbook_source(
-        runbook_file or (sanitize_log(payload.runbook_source) if payload.runbook_source else "")
-    )
     exemplar_store = jev_arbiter.exemplar_memory
     if settings.jev_exemplar_enabled and exemplar_store is not None and (effective_runbook or not payload.helpful):
         try:

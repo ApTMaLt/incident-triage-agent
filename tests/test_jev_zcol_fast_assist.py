@@ -14,12 +14,13 @@ from scripts.retrain_jev_3084 import (
     compute_runbook_bg_stats,
     fit_zcol_gate,
     train_and_gate_3084,
+    vectorize_feedback_jsonl,
 )
 from src.agent.fast_path import run_fast_path
 from src.agent.service_detector import ServiceDetector
 from src.agent.telemetry_localizer import localize_from_telemetry
 from src.jev.arbiter import JevModelArtifact, SREJevArbiter
-from src.jev.features import AuxRoutingSignals, RetrievalSignals
+from src.jev.features import AuxRoutingSignals, RetrievalSignals, compute_z_col
 
 
 def _make_scalar_artifact(*, zcol_gate: dict[str, float] | None = None, tau_hi: float = 0.73) -> JevModelArtifact:
@@ -296,6 +297,79 @@ def test_retrain_bg_stats_zcol_gate_and_group_kfold(tmp_path: Path) -> None:
     assert res.metrics["platt_cv_mode"].startswith("group_kfold_")
     assert res.artifact.runbook_bg_stats is not None
     assert "postgresql_lock_timeout.md" in res.artifact.runbook_bg_stats
+    assert "__global__" in res.artifact.runbook_bg_stats
     if res.swapped:
         saved = json.loads(out_path.read_text(encoding="utf-8"))
         assert "runbook_bg_stats" in saved
+        assert "__global__" in saved["runbook_bg_stats"]
+
+
+def test_compute_z_col_falls_back_to_global_bg_stats() -> None:
+    bg = {"postgresql_lock_timeout.md": [0.40, 0.05], "__global__": [0.35, 0.08]}
+    # Unknown clean runbook uses __global__ instead of returning 0.0.
+    z_clean = compute_z_col(0.67, "vault_sealed.md", bg)
+    assert math.isclose(z_clean, (0.67 - 0.35) / 0.08, rel_tol=1e-4)
+    # Known runbook uses its own background.
+    z_known = compute_z_col(0.60, "postgresql_lock_timeout.md", bg)
+    assert math.isclose(z_known, (0.60 - 0.40) / 0.05, rel_tol=1e-4)
+    # Empty bg stats still returns 0.0.
+    assert compute_z_col(0.67, "vault_sealed.md", None) == 0.0
+
+
+def test_vectorize_feedback_jsonl_reads_api_schema_and_hybrid_rrf(tmp_path: Path) -> None:
+    rb_dir = tmp_path / "runbooks"
+    rb_dir.mkdir()
+    (rb_dir / "postgresql_lock_timeout.md").write_text(
+        "# PostgreSQL lock timeout\ncanceling statement due to lock timeout relation orders\n",
+        encoding="utf-8",
+    )
+    (rb_dir / "redis_timeout.md").write_text(
+        "# Redis timeout\nredis connection timed out pool exhausted\n",
+        encoding="utf-8",
+    )
+    fb_path = tmp_path / "feedback_dataset.jsonl"
+    fb_path.write_text(
+        json.dumps(
+            {
+                "cleaned_log": "ERROR: canceling statement due to lock timeout on relation orders",
+                "service_name": "postgresql",
+                "helpful": True,
+                "runbook_file": None,
+                "runbook_source": "postgresql_lock_timeout.md",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    class _StubEmbedder:
+        def embed(self, texts: list[str], batch_size: int = 8) -> list[np.ndarray]:
+            out: list[np.ndarray] = []
+            for text in texts:
+                low = text.lower()
+                if "lock timeout" in low:
+                    out.append(np.array([0.9, 0.1, 0.0, 0.0], dtype=np.float32))
+                else:
+                    out.append(np.array([0.1, 0.9, 0.0, 0.0], dtype=np.float32))
+            return out
+
+    vec = vectorize_feedback_jsonl(
+        fb_path,
+        onnx_path=tmp_path / "unused.onnx",
+        runbooks_dir=rb_dir,
+        embedding_dim=4,
+        embedder=_StubEmbedder(),
+    )
+    assert vec is not None
+    X_fb, y_fb, w_fb, fb_groups = vec
+    assert X_fb.shape == (1, 3 * 4 + 12)
+    assert y_fb.tolist() == [1]
+    assert w_fb.tolist() == [2.0]
+    assert fb_groups == ["postgresql_lock_timeout.md"]
+    # Tail layout: [top1_rrf, top2_rrf, rrf_margin, top1_dense_sim, bm25_hit, service_match, ...]
+    tail = X_fb[0, 3 * 4 :]
+    assert tail[0] > 0.03  # real sum_rrf (~1/61 + 1/61 = 0.0328), NOT 0.0 stub
+    assert tail[2] > 0.0  # non-zero rrf_margin vs second runbook
+    assert tail[4] == 1.0  # bm25_hit
+    assert tail[5] == 1.0  # service_match from service_name="postgresql"
+    assert tail[11] < tail[3]  # top1_top2_dense_margin < top1_dense_sim (real top2 subtracted)

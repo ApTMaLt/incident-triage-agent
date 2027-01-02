@@ -119,17 +119,26 @@ def compute_runbook_bg_stats(
         return {}
 
     buckets: dict[str, list[float]] = {}
+    all_neg_sims: list[float] = []
     for idx, label in enumerate(cal_split.labels):
         if int(label) != 0:
             continue
         raw_src = cal_split.top_sources[idx]
         key = normalize_runbook_source(raw_src) or Path(str(raw_src).strip()).name
         sim = float(dense_sims[idx])
-        if not key or not np.isfinite(sim):
+        if not np.isfinite(sim):
             continue
-        buckets.setdefault(key, []).append(sim)
+        all_neg_sims.append(sim)
+        if key:
+            buckets.setdefault(key, []).append(sim)
 
     stats: dict[str, list[float]] = {}
+    if len(all_neg_sims) >= min_count:
+        all_arr = np.asarray(all_neg_sims, dtype=np.float32)
+        stats["__global__"] = [
+            round(float(np.mean(all_arr)), 6),
+            round(float(max(sigma_floor, float(np.std(all_arr)))), 6),
+        ]
     for key, vals in sorted(buckets.items()):
         if len(vals) < min_count:
             continue
@@ -190,11 +199,12 @@ def vectorize_feedback_jsonl(
     embedding_dim: int = 1024,
     max_len: int = 384,
     sample_weight: float = 2.0,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-    """Embed usable feedback_dataset.jsonl rows directly into full_q_no_rr vectors via ONNX."""
+    embedder: Any | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]] | None:
+    """Embed usable feedback_dataset.jsonl rows into full_q_no_rr vectors with real hybrid RRF+BM25."""
     if not feedback_path.is_file():
         return None
-    if not onnx_path.is_file():
+    if embedder is None and not onnx_path.is_file():
         raise FileNotFoundError(f"ONNX model not found for feedback vectorization: {onnx_path}")
     if not runbooks_dir.is_dir():
         raise FileNotFoundError(f"Runbooks directory not found: {runbooks_dir}")
@@ -207,7 +217,7 @@ def vectorize_feedback_jsonl(
             row = json.loads(line)
         except json.JSONDecodeError:
             continue
-        raw_log = str(row.get("raw_log") or row.get("query") or "").strip()
+        raw_log = str(row.get("cleaned_log") or row.get("raw_log") or row.get("query") or "").strip()
         rb_name = normalize_runbook_source(row.get("runbook_source") or row.get("runbook_file"))
         if not raw_log or not rb_name:
             continue
@@ -215,60 +225,104 @@ def vectorize_feedback_jsonl(
         if not rb_path.is_file():
             continue
         label = 1 if bool(row.get("helpful", False)) else 0
-        det_svc = str(row.get("service") or row.get("detected_service") or "").strip() or None
+        det_svc = str(row.get("service_name") or row.get("service") or row.get("detected_service") or "").strip() or None
         rows.append((raw_log, rb_name, label, det_svc))
 
     if not rows:
         return None
 
-    from src.rag.vector_store import _OnnxTextEmbedder
+    from src.rag.bm25 import BM25Scorer
 
-    embedder = _OnnxTextEmbedder(onnx_path, max_len=max_len)
-    prefixed_queries: list[str] = []
+    if embedder is None:
+        from src.rag.vector_store import _OnnxTextEmbedder
+
+        embedder = _OnnxTextEmbedder(onnx_path, max_len=max_len)
+
+    # Index all runbooks once so feedback features match live hybrid RRF + BM25 retrieval (zero skew).
+    rb_paths = sorted(runbooks_dir.glob("*.md"))
+    doc_names: list[str] = []
+    doc_titles: list[str] = []
     doc_texts: list[str] = []
-    rb_cache: dict[str, str] = {}
-    for raw_log, rb_name, _label, _svc in rows:
-        clean_q = strip_transport_wrappers(extract_high_signal_query(raw_log))
-        prefixed_queries.append(clean_q if clean_q.startswith("Instruct:") else f"{_QUERY_PREFIX}{clean_q}")
-        if rb_name not in rb_cache:
-            rb_cache[rb_name] = (runbooks_dir / rb_name).read_text(encoding="utf-8")[:1600]
-        doc_texts.append(rb_cache[rb_name])
+    bm25_chunks: list[dict[str, Any]] = []
+    for path in rb_paths:
+        text = path.read_text(encoding="utf-8")[:1600]
+        name = path.name
+        title = name.replace(".md", "").replace("_", " ")
+        doc_names.append(name)
+        doc_titles.append(title)
+        doc_texts.append(text)
+        bm25_chunks.append({"id": name, "document": text, "metadata": {"title": title}})
 
-    q_embs = np.vstack(embedder.embed(prefixed_queries, batch_size=8))
-    d_embs = np.vstack(embedder.embed(doc_texts, batch_size=8))
+    src_to_idx = {name: i for i, name in enumerate(doc_names)}
+    bm25 = BM25Scorer()
+    bm25.fit(bm25_chunks)
+
+    raw_doc_embs = np.vstack(embedder.embed(doc_texts, batch_size=8)).astype(np.float32)
+    doc_norms = np.maximum(np.linalg.norm(raw_doc_embs, axis=1, keepdims=True), 1e-8)
+    doc_embs = raw_doc_embs / doc_norms
+
+    clean_queries = [strip_transport_wrappers(extract_high_signal_query(raw_log)) for raw_log, _rb, _y, _s in rows]
+    prefixed_queries = [q if q.startswith("Instruct:") else f"{_QUERY_PREFIX}{q}" for q in clean_queries]
+    raw_q_embs = np.vstack(embedder.embed(prefixed_queries, batch_size=8)).astype(np.float32)
 
     feats: list[np.ndarray] = []
     labels: list[int] = []
-    for idx, (raw_log, rb_name, label, det_svc) in enumerate(rows):
-        qe = np.asarray(q_embs[idx], dtype=np.float32)
-        de = np.asarray(d_embs[idx], dtype=np.float32)
-        if qe.size != embedding_dim or de.size != embedding_dim:
+    fb_groups: list[str] = []
+    for idx, (_raw_log, rb_name, label, det_svc) in enumerate(rows):
+        qe = np.asarray(raw_q_embs[idx], dtype=np.float32)
+        if qe.size != embedding_dim or doc_embs.shape[1] != embedding_dim:
             raise ValueError(
-                f"Feedback embedding dim mismatch: expected {embedding_dim}, got query={qe.size}, doc={de.size}"
+                f"Feedback embedding dim mismatch: expected {embedding_dim}, "
+                f"got query={qe.size}, doc={doc_embs.shape[1]}"
             )
         qn = qe / max(float(np.linalg.norm(qe)), 1e-8)
-        dn = de / max(float(np.linalg.norm(de)), 1e-8)
-        sim = max(0.0, min(1.0, float(np.dot(qn, dn))))
-        match_stub = {
-            "source_file": rb_name,
-            "title": rb_name.replace(".md", "").replace("_", " "),
-            "relevance_distance": 1.0 - sim,
-            "rrf_score": 0.0,
-            "bm25_rank": None,
+        sims = doc_embs @ qn
+        dense_order = [int(x) for x in np.argsort(-sims)[:20]]
+        dense_rank_map = {di: rank for rank, di in enumerate(dense_order, start=1)}
+
+        q_clean = clean_queries[idx]
+        bm25_hits = bm25.score(q_clean)
+        bm25_rank_map = {
+            src_to_idx[str(h["id"])]: rank
+            for rank, h in enumerate(bm25_hits[:20], start=1)
+            if str(h["id"]) in src_to_idx
         }
+
+        all_cand = sorted(set(dense_rank_map) | set(bm25_rank_map))
+        rrf_scores: dict[int, float] = {}
+        for di in all_cand:
+            score = 0.0
+            if di in dense_rank_map:
+                score += 1.0 / (60.0 + dense_rank_map[di])
+            if di in bm25_rank_map:
+                score += 1.0 / (60.0 + bm25_rank_map[di])
+            rrf_scores[di] = score
+        top5_indices = sorted(rrf_scores.keys(), key=lambda di: (-rrf_scores[di], -float(sims[di]), di))[:5]
+        matches = [
+            {
+                "source_file": doc_names[di],
+                "title": doc_titles[di],
+                "relevance_distance": max(0.0, 1.0 - max(0.0, min(1.0, float(sims[di])))),
+                "rrf_score": rrf_scores[di],
+                "bm25_rank": bm25_rank_map.get(di),
+            }
+            for di in top5_indices
+        ]
+        de = doc_embs[src_to_idx[rb_name]]
         sig: RetrievalSignals = extract_retrieval_signals(
-            strip_transport_wrappers(extract_high_signal_query(raw_log)),
-            [match_stub],
+            q_clean,
+            matches,
             detected_service=det_svc,
             telemetry_grounded=False,
         )
         feats.append(build_pair_feature_vector(qe, de, sig, "full_q_no_rr"))
         labels.append(label)
+        fb_groups.append(rb_name)
 
     X_fb = np.vstack(feats).astype(np.float32)
     y_fb = np.asarray(labels, dtype=int)
     w_fb = np.full(len(y_fb), float(sample_weight), dtype=np.float32)
-    return X_fb, y_fb, w_fb
+    return X_fb, y_fb, w_fb, fb_groups
 
 
 def _count_wrb(split: GateSplit, preds: np.ndarray) -> int:
@@ -626,7 +680,7 @@ def main() -> int:
                     embedding_dim=args.embedding_dim,
                 )
                 if vec is not None:
-                    fb_x, fb_y, fb_w = vec
+                    fb_x, fb_y, fb_w, fb_groups = vec
                     print(f"Inline-vectorized {len(fb_y)} feedback rows from {args.feedback_jsonl}")
             else:
                 raise ValueError(
