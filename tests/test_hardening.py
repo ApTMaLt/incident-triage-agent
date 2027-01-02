@@ -117,7 +117,7 @@ def test_api_returns_503_and_sanitized_error_on_model_inference_failure():
     """ModelInferenceError must return HTTP 503 without leaking internal host details."""
 
     class _DownOrchestrator:
-        def analyze_incident(self, raw_log: str, service: str | None = None):
+        def analyze_incident(self, raw_log: str, service: str | None = None, force_slow_path: bool = False):
             raise ModelInferenceError(
                 message="Connection refused to internal-ollama:11434",
                 details={"ollama_host": "http://internal-ollama:11434"},

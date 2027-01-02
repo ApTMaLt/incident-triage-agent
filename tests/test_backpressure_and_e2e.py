@@ -32,7 +32,7 @@ def test_api_returns_429_with_retry_after_when_model_busy():
     """REST API maps ModelBusyError to HTTP 429 Too Many Requests with Retry-After header."""
 
     class _BusyOrchestrator:
-        def analyze_incident(self, raw_log: str, service: str | None = None):
+        def analyze_incident(self, raw_log: str, service: str | None = None, force_slow_path: bool = False):
             raise ModelBusyError(message="Queue full")
 
     app.dependency_overrides[get_agent_orchestrator] = lambda: _BusyOrchestrator()
