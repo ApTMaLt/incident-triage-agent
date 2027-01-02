@@ -201,6 +201,9 @@ _ERROR_CLASS_ALIASES: dict[str, str] = {
     "ssl_error": "ssl_error",
     "eaddrinuse": "address_in_use",
     "address_in_use": "address_in_use",
+    "23505": "duplicate_key",
+    "uniqueviolation": "duplicate_key",
+    "duplicate_key": "duplicate_key",
     "eacces": "permission_denied",
     "permission_denied": "permission_denied",
     "e11000": "E11000",
@@ -261,6 +264,8 @@ _ERROR_CLASS_KEYWORDS: tuple[tuple[re.Pattern[str], str], ...] = (
         "connection_refused",
     ),
     (re.compile(r"\bdeadlock\b|deadlockdetected", re.IGNORECASE), "deadlock"),
+    (re.compile(r"duplicate key value violates unique constraint|\b23505\b|\buniqueviolation\b|duplicate key on insert", re.IGNORECASE), "duplicate_key"),
+    (re.compile(r"\baddress (?:already )?in use\b|\beaddrinuse\b|\bbind\(\).{0,40}failed", re.IGNORECASE), "address_in_use"),
     (re.compile(r"connection reset|econnreset", re.IGNORECASE), "connection_reset"),
     (re.compile(r"no space left|enospc|disk full", re.IGNORECASE), "disk_full"),
     (
@@ -352,7 +357,7 @@ _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 
 _ERROR_LINE_RE = re.compile(
     r"\b(?:FATAL|CRITICAL|ERROR|PANIC|EXCEPTION|OOM|TIMEOUT|TIMED OUT|REFUSED|RESET|"
-    r"DENIED|FAILED|FAILURE|DEADLOCK|TRACEBACK|CAUSED BY|WRONGTYPE|NOAUTH|MISCONF|"
+    r"DENIED|FAILED|FAILURE|DEADLOCK|DUPLICATE KEY|ADDRESS (?:ALREADY )?IN USE|TRACEBACK|CAUSED BY|WRONGTYPE|NOAUTH|MISCONF|"
     r"OUTOFMEMORYERROR|OUTOFMEMORY|SERVICE UNAVAILABLE|UNAVAILABLE|GATEWAY TIME-?OUT|"
     r"PERMISSION DENIED|ACCESS DENIED|NO SPACE LEFT|TOO MANY OPEN FILES|"
     r"CONNECTION REFUSED|CONNECTION RESET|ADDRESS ALREADY IN USE|"
@@ -443,17 +448,14 @@ def _canonical_error_class(value: str | None) -> str | None:
     return _ERROR_CLASS_ALIASES.get(cleaned.lower(), cleaned)
 
 
-_GENERIC_CONTAINER_SERVICES = frozenset(
-    {"app", "api", "backend", "web", "frontend", "service", "server", "unknown", "none"}
-)
-
-
 def _canonical_fingerprint_service(name: str | None) -> str | None:
     """Canonicalize a service name using the fingerprint service vocabulary."""
+    from src.jev.features import GENERIC_APP_SERVICES
+
     if not name or not name.strip():
         return None
     low = name.strip().lower()
-    if low in _GENERIC_CONTAINER_SERVICES:
+    if low in GENERIC_APP_SERVICES:
         return None
     for canon, aliases in _FINGERPRINT_SERVICE_ALIASES.items():
         if low == canon or low in aliases:
