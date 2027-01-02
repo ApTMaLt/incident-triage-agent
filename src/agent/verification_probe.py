@@ -811,7 +811,7 @@ class PostgresqlAdapter:
             if not container:
                 return ProbeObservation("unavailable", {}, "postgresql probe has no DSN or container target")
             user = str(spec.get("user") or settings.jev_probe_pg_user)
-            database = str(spec.get("database") or spec.get("target") or settings.jev_probe_pg_database)
+            database = str(spec.get("database") or settings.jev_probe_pg_database or spec.get("target"))
             inner_argv = ["psql", "-U", user, "-d", database, "-At", "-c", query]
             validate_readonly_argv(inner_argv)
             argv = [
