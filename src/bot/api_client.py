@@ -95,6 +95,7 @@ class IncidentApiClient:
         fix_commands: list[str] | None = None,
         runbook_source: str | None = None,
         synthesize_runbook: bool = False,
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         """Submit human-verified resolution feedback via POST /api/v1/feedback."""
         payload: dict[str, Any] = {
@@ -106,6 +107,8 @@ class IncidentApiClient:
         }
         if runbook_source:
             payload["runbook_source"] = runbook_source
+        if operator_id:
+            payload["operator_id"] = operator_id
         return await self._request("POST", "/api/v1/feedback", payload)
 
 

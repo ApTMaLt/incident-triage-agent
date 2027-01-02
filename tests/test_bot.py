@@ -64,6 +64,7 @@ def test_bot_feedback_forwards_runbook_source():
         fix_commands=["systemctl status postgresql"],
         runbook_source="postgresql_pool_exhaustion.md [Раздел: Symptoms]",
         synthesize_runbook=False,
+        operator_id=None,
     )
 
 

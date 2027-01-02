@@ -967,6 +967,41 @@ class ExemplarMemory:
 
         if best_pos_sim < 0.0 and best_neg_sim < 0.0:
             return None
+
+        # Aggregate two-tier quorum across ALL matching human_verified positives in the cluster
+        # (sim >= sim_thr, same runbook) so shifted repeats (e.g. 0.92-0.96 from /billing vs /checkout)
+        # approved by a second operator still promote the cluster from FAST_ASSIST to FAST_PATH.
+        target_pos_src = normalize_runbook_source(best_pos_source) if best_pos_source else ""
+        if best_pos_origin != "teacher_expanded" and target_pos_src and best_pos_sim >= sim_thr:
+            distinct_ops: set[str] = set()
+            anon_approvals = 0
+            cluster_verified = bool(best_pos_verified)
+            cluster_demotions = best_pos_demotions
+            for idx, rec in enumerate(records):
+                if rec.label != 1 or rec.origin == "teacher_expanded" or self._is_record_expired(rec):
+                    continue
+                if canon_svc is not None and rec.service is not None and rec.service != canon_svc:
+                    continue
+                if query_fp is not None and rec.fingerprint is not None:
+                    rec_fp = IncidentFingerprint.from_dict(rec.fingerprint)
+                    if rec_fp is not None and compare_fingerprints(query_fp, rec_fp).status == "mismatch":
+                        continue
+                if float(sims[idx]) < sim_thr:
+                    continue
+                if normalize_runbook_source(rec.runbook_source) != target_pos_src:
+                    continue
+                if rec.approved_by:
+                    distinct_ops.update(rec.approved_by)
+                else:
+                    anon_approvals += max(1, int(rec.approvals))
+                if rec.verified_for_fast_path:
+                    cluster_verified = True
+                if rec.demotions > cluster_demotions:
+                    cluster_demotions = rec.demotions
+            best_pos_approvals = max(best_pos_approvals, len(distinct_ops) + anon_approvals)
+            best_pos_verified = cluster_verified
+            best_pos_demotions = cluster_demotions
+
         return ExemplarMatch(
             best_pos_sim=max(0.0, best_pos_sim),
             best_pos_source=best_pos_source,

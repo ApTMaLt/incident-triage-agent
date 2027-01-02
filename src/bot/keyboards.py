@@ -29,7 +29,8 @@ class KeyboardFactory:
             rows.append(2)
         if include_feedback:
             builder.button(text="👍 Помогло", callback_data=f"fb_ok_{message_id}")
-            rows.append(1)
+            builder.button(text="📝 + Черновик", callback_data=f"fb_draft_{message_id}")
+            rows.append(2)
         builder.adjust(*rows)
         return builder.as_markup()
 

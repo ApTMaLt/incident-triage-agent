@@ -49,7 +49,7 @@ def test_loki_enrichment_dry_vs_rich_and_logql_injection_guard(monkeypatch) -> N
     class _FakeLoki:
         def query_range(self, logql, limit=20, lookback_minutes=15):
             calls.append({"logql": logql, "limit": limit, "lookback_minutes": lookback_minutes})
-            return {"status": "ok", "entries": [{"line": "ERROR: connection refused to postgres:5432"}]}
+            return {"status": "ok", "logs": [{"line": "ERROR: connection refused to postgres:5432"}]}
 
     # Dry alert gets enriched.
     assert is_dry_alert_log("HighErrorRate on billing-svc") is True
@@ -121,6 +121,36 @@ def test_two_tier_exemplar_trust_distinct_operators_demotion_and_defaults(tmp_pa
     )
     dec_lead = arbiter.route(vec, RetrievalSignals(service_match=1.0), top_source="pg_pool.md", detected_service="postgresql")
     assert dec_lead.route == "FAST_PATH"
+
+
+def test_cluster_quorum_promotes_shifted_repeats_across_operators(tmp_path: Path, monkeypatch) -> None:
+    """Two distinct operators approving shifted repeats (sim=0.94, < 0.98) promote the cluster to FAST_PATH."""
+    monkeypatch.setattr(settings, "jev_enabled", True)
+    monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
+    monkeypatch.setattr(settings, "jev_exemplar_sim_threshold", 0.90)
+    monkeypatch.setattr(settings, "jev_exemplar_margin", 0.05)
+    monkeypatch.setattr(settings, "jev_exemplar_min_approvals", 2)
+
+    mem = ExemplarMemory(path=tmp_path / "cluster.db")
+    v1 = _unit_vec(101)
+    orth = _unit_vec(102)
+    orth = orth - float(np.dot(orth, v1)) * v1
+    orth = orth / float(np.linalg.norm(orth))
+    # Shifted repeat: cos(v1, v2) = 0.94 (>= 0.90, < 0.98 so it creates a separate row).
+    v2 = 0.94 * v1 + float(np.sqrt(1.0 - 0.94**2)) * orth
+
+    arbiter = SREJevArbiter(model_path=tmp_path / "model.json", exemplar_memory=mem)
+    arbiter.swap_model(_low_lr_artifact())
+
+    mem.add(v1, runbook_source="nginx_504.md", label=1, service="nginx", signature="checkout 504", operator_id="alice")
+    dec1 = arbiter.route(v2, RetrievalSignals(service_match=1.0), top_source="nginx_504.md", detected_service="nginx")
+    assert dec1.route == "FAST_ASSIST"
+
+    mem.add(v2, runbook_source="nginx_504.md", label=1, service="nginx", signature="billing 504", operator_id="bob")
+    assert len(mem) == 2
+    dec2 = arbiter.route(v2, RetrievalSignals(service_match=1.0), top_source="nginx_504.md", detected_service="nginx")
+    assert dec2.route == "FAST_PATH"
+    assert dec2.reason == "exemplar_memory_match"
 
 
 def test_draft_feedback_defers_exemplar_until_promote(tmp_path: Path, monkeypatch) -> None:
