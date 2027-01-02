@@ -218,7 +218,15 @@ def compute_probe_decided_cases(
     selected: list[dict[str, Any]] = []
     for idx, row in enumerate(rows):
         row_id = str(row.get("id") or row.get("episode_id") or idx)
-        expected = resolve_expected_runbook(row)
+        # Use the judged verdict when available. Prepared rows (for example
+        # real_v6) lack ``verdict``, so ``resolve_expected_runbook`` would fall
+        # back to ``search_runbook`` and treat OOD/PARTIAL rows as baseline-correct.
+        # Injecting synthetic confirming facts on those rows would let OOD cases
+        # pass FAST_PATH and make OOD abstention fall as availability rises.
+        verdict = str(row.get("_verdict") or row.get("verdict") or "").upper()
+        if verdict and verdict != "EXACT_MATCH":
+            continue
+        expected = row.get("_judged_runbook") or resolve_expected_runbook(row)
         candidate = resolve_candidate_runbook(row)
         if not resolve_baseline_fast_path(row):
             continue
@@ -259,7 +267,7 @@ def compute_probe_decided_cases(
                 "row": row,
                 "expected_runbook": expected,
                 "candidate_runbook": candidate,
-                "verdict": row.get("_verdict"),
+                "verdict": row.get("_verdict") or row.get("verdict"),
                 "judged_runbook": row.get("_judged_runbook"),
                 "fingerprint_status": fp_status,
                 "fingerprint_reason": fp_reason,

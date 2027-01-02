@@ -666,6 +666,24 @@ def test_e2e_probe_sensitivity_selection_and_aggregation() -> None:
     assert metrics["total_cost_usd"] == 0.0015
 
 
+def test_e2e_probe_sensitivity_excludes_ood_rows_with_judged_verdict() -> None:
+    module = _load_e2e_module()
+    rows = module.load_jsonl(FIXTURE_DIR / "episodes.jsonl")
+    runbooks_dir = FIXTURE_DIR / "runbooks"
+    base = next(row for row in rows if row.get("id") == "lock-1")
+    ood_row = {
+        **base,
+        "id": "ood-with-fallback",
+        "_verdict": "OOD",
+        "_judged_runbook": None,
+    }
+    selected = module.compute_probe_decided_cases(
+        rows + [ood_row], runbooks_dir, probe_availability=1.0, availability_seed=0
+    )
+    assert "ood-with-fallback" not in {case["id"] for case in selected}
+    assert {case["id"] for case in selected} == {"lock-1", "statement-1"}
+
+
 def test_e2e_baseline_arbiter_forces_recorded_fast_path() -> None:
     module = _load_e2e_module()
     from types import SimpleNamespace
