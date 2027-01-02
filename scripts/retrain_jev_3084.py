@@ -308,7 +308,11 @@ def vectorize_feedback_jsonl(
             }
             for di in top5_indices
         ]
-        de = doc_embs[src_to_idx[rb_name]]
+        if not top5_indices:
+            continue
+        top1_idx = top5_indices[0]
+        de = doc_embs[top1_idx]
+        eff_label = 1 if (label == 1 and doc_names[top1_idx] == rb_name) else 0
         sig: RetrievalSignals = extract_retrieval_signals(
             q_clean,
             matches,
@@ -316,8 +320,8 @@ def vectorize_feedback_jsonl(
             telemetry_grounded=False,
         )
         feats.append(build_pair_feature_vector(qe, de, sig, "full_q_no_rr"))
-        labels.append(label)
-        fb_groups.append(rb_name)
+        labels.append(eff_label)
+        fb_groups.append(doc_names[top1_idx])
 
     X_fb = np.vstack(feats).astype(np.float32)
     y_fb = np.asarray(labels, dtype=int)

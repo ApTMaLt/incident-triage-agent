@@ -373,3 +373,29 @@ def test_vectorize_feedback_jsonl_reads_api_schema_and_hybrid_rrf(tmp_path: Path
     assert tail[4] == 1.0  # bm25_hit
     assert tail[5] == 1.0  # service_match from service_name="postgresql"
     assert tail[11] < tail[3]  # top1_top2_dense_margin < top1_dense_sim (real top2 subtracted)
+
+    # Retriever miss: helpful=True for redis_timeout.md when top-1 is postgresql_lock_timeout.md -> eff_label=0.
+    miss_fb = tmp_path / "feedback_miss.jsonl"
+    miss_fb.write_text(
+        json.dumps(
+            {
+                "cleaned_log": "ERROR: canceling statement due to lock timeout on relation orders",
+                "service_name": "postgresql",
+                "helpful": True,
+                "runbook_source": "redis_timeout.md",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    miss_vec = vectorize_feedback_jsonl(
+        miss_fb,
+        onnx_path=tmp_path / "unused.onnx",
+        runbooks_dir=rb_dir,
+        embedding_dim=4,
+        embedder=_StubEmbedder(),
+    )
+    assert miss_vec is not None
+    _xm, ym, _wm, gm = miss_vec
+    assert ym.tolist() == [0]
+    assert gm == ["postgresql_lock_timeout.md"]
