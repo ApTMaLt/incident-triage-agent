@@ -150,8 +150,10 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `EMBEDDING_ONNX_PATH` / `EMBEDDING_WHOLE_RUNBOOK` | Opt-in локальный `model_fp16.onnx` + 1 документ на ранбук | *(пусто)* / `false` |
 | `JEV_MODEL_PATH` | JSON-артефакт роутера (`router_model.json` или `router_model_v9_lora.json`) | `./data/jev_models/router_model.json` |
 | `JEV_SHADOW_MODE` | Тихий сбор решений в `shadow_decisions.jsonl` (всегда `SLOW_PATH`, `0%` риска) | `false` |
+| `JEV_PROFILE` | Единый пресет: `default`, `lora` (`v10.2 + LoRA v1 + --whole + FAST_ASSIST`), `shadow` (`JEV_SHADOW_MODE=true`), `strict` | `default` |
 | `JEV_EXEMPLAR_PATH` / `JEV_EXEMPLAR_SIM_THRESHOLD` | `ExemplarMemory` (SQLite WAL `.db`) и порог 1-shot | `exemplar_memory.db` / `0.90` |
-| `JEV_EXEMPLAR_TTL_DAYS` / `JEV_EXEMPLAR_NORMALIZE_ENTITIES` | TTL эталонов (`0` = без истечения) и плейсхолдер-нормализация (`false`, т.к. `-7.9 pp` на `LoRA v1`) | `0` / `false` |
+| `JEV_EXEMPLAR_TTL_DAYS` / `JEV_EXEMPLAR_MIN_APPROVALS` | TTL эталонов (автопродление при повторном `👍`) и порог подтверждений (`1-й 👍 → FAST_ASSIST`, `2-й → FAST_PATH`) | `90` / `2` |
+| `JEV_EXEMPLAR_NORMALIZE_ENTITIES` | Плейсхолдер-нормализация (`false`, т.к. `-7.9 pp` на `LoRA v1`) | `false` |
 | `JEV_ASSIST_ENABLED` / `JEV_ASSIST_THRESHOLD` | Opt-in `FAST_ASSIST` в серой зоне (`zcol_gate`, только `SAFE_READONLY` команды) | `false` / `0.55` |
 | `JEV_STAGE15_ENABLED` / `JEV_AUDIT_SAMPLE_RATE` | Opt-in Stage-1.5 cross-encoder (`jina-reranker-v2`) и доля аудит-лога `FAST_PATH` | `false` / `0.05` |
 | `RUNBOOKS_DIR` | Директория ранбуков (`data/runbooks` или `data/runbooks_annotated` с 100 `verification-probe`) | `./data/runbooks` |
