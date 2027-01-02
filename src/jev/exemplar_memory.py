@@ -418,6 +418,11 @@ class ExemplarMemory:
             )
             conn.execute("COMMIT")
             self._loaded_version = next_version
+            # Flush committed writes into the main DB file so bind-mounted readers (e.g. Docker Desktop) stay consistent.
+            try:
+                conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+            except sqlite3.Error:
+                pass
         except Exception:
             conn.execute("ROLLBACK")
             raise
@@ -487,6 +492,10 @@ class ExemplarMemory:
                             (str(next_version),),
                         )
                     conn.execute("COMMIT")
+                    try:
+                        conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                    except sqlite3.Error:
+                        pass
                 except Exception:
                     conn.execute("ROLLBACK")
                     raise

@@ -15,6 +15,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY config/ config/
 COPY prompts/ prompts/
 COPY data/runbooks/ data/runbooks/
+COPY data/runbooks_annotated/ data/runbooks_annotated/
 COPY data/jev_models/ data/jev_models/
 COPY data/event_logs/ data/event_logs/
 COPY scripts/ scripts/

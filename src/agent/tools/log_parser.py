@@ -26,7 +26,10 @@ _HIGH_SIGNAL_RE = re.compile(
     re.IGNORECASE,
 )
 _HTTP_PROBE_PREFIX_RE = re.compile(r"^HTTP\s+\S+\s*\([^)]*\):\s*", re.IGNORECASE)
-_JSON_ERR_RE = re.compile(r'"error"\s*:\s*"((?:\\.|[^"\\])*)"')
+_JSON_ERR_RE = re.compile(r'"(?:error|msg|message|err|detail)"\s*:\s*"((?:\\.|[^"\\])+?)"', re.IGNORECASE)
+_JSON_TRUNC_ERR_RE = re.compile(r'"(?:error|msg|message|err|detail)"\s*:\s*"((?:\\.|[^"\\]){8,})', re.IGNORECASE)
+_LOGFMT_MSG_RE = re.compile(r'(?:^|\s)(?:msg|message|err|error|detail)="((?:\\.|[^"\\])+?)"', re.IGNORECASE)
+_STRUCTURED_KEYS = ("error", "msg", "message", "err", "detail")
 _HTML_TITLE_RE = re.compile(r"<title>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 _TS_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?\s*(?:\[[^\]]+\]\s*)?")
 _HTML_TAG_RE = re.compile(r"</?(?:html|head|body|hr|center|h1|h2|p|div)[^>]*>", re.IGNORECASE)
@@ -37,17 +40,56 @@ _ACCESS_LINE_RE = re.compile(
 )
 
 
+def _clean_json_val(raw_val: str) -> str:
+    return raw_val.replace("\\n", " ").replace("\\t", " ").replace('\\"', '"').replace("\\\\", "\\").strip()
+
+
+def _unwrap_structured_once(line: str) -> str | None:
+    """Extract payload from one JSON object or logfmt wrapper line, returning None if unchanged."""
+    stripped = line.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        try:
+            obj = json.loads(stripped)
+            if isinstance(obj, dict):
+                for key in _STRUCTURED_KEYS:
+                    val = obj.get(key)
+                    if isinstance(val, str) and len(val.strip()) >= 6:
+                        return val.strip()
+        except json.JSONDecodeError:
+            pass
+    # Only treat lines that look like structured key=val / JSON objects as wrappers (skip garbage < 6 chars).
+    if stripped.startswith("{"):
+        json_match = _JSON_ERR_RE.search(stripped)
+        if json_match:
+            cleaned = _clean_json_val(json_match.group(1))
+            if len(cleaned) >= 6:
+                return cleaned
+        trunc_match = _JSON_TRUNC_ERR_RE.search(stripped)
+        if trunc_match:
+            cleaned = _clean_json_val(trunc_match.group(1))
+            if len(cleaned) >= 6:
+                return cleaned
+    logfmt_match = _LOGFMT_MSG_RE.search(stripped)
+    if logfmt_match:
+        cleaned = _clean_json_val(logfmt_match.group(1))
+        if len(cleaned) >= 6:
+            return cleaned
+    return None
+
+
 def _strip_single_wrapper_line(raw_line: str) -> str:
     line = raw_line.strip()
     if not line:
         return ""
-    line = _HTTP_PROBE_PREFIX_RE.sub("", line)
-    html_match = _HTML_TITLE_RE.search(line)
-    if html_match:
-        return html_match.group(1).strip()
-    json_match = _JSON_ERR_RE.search(line)
-    if json_match:
-        return json_match.group(1).replace("\\n", " ").replace('\\"', '"').strip()
+    for _ in range(3):
+        line = _HTTP_PROBE_PREFIX_RE.sub("", line).strip()
+        html_match = _HTML_TITLE_RE.search(line)
+        if html_match:
+            return html_match.group(1).strip()
+        unwrapped = _unwrap_structured_once(line)
+        if unwrapped is None or unwrapped == line:
+            break
+        line = unwrapped
     line = _HTML_TAG_RE.sub(" ", line).strip()
     line = _TS_PREFIX_RE.sub("", line).strip()
     return " ".join(line.split())
