@@ -390,7 +390,9 @@ def test_v9_lora_artifact_embedding_and_onnx_safety_lock(monkeypatch) -> None:
     assert art.requires_onnx is True
     assert art.requires_reranker is False
     assert art.pair_mode == "full_q_no_rr"
-    assert art.version.startswith("v10_lora_v1_clean_cal")
+    assert art.version.startswith(("v10_lora_v1_clean_cal", "v10_2_lora_v1_sym_dense"))
+    assert art.runbook_bg_stats is not None and "__global__" in art.runbook_bg_stats
+    assert art.zcol_gate is not None
     assert art.tau_hi == 0.73
     # Regression guard against dense-only RRF train/serve skew (mean must reflect hybrid sum_rrf > 0.018).
     assert art.scaler_mean is not None and art.scaler_scale is not None

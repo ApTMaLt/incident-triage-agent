@@ -120,17 +120,22 @@ def evaluate_full_table(
 
 
 def _detect_lora_targets(model: Any) -> list[str]:
-    """Auto-detect attention linear projection module names on Jina/XLM-RoBERTa models."""
-    candidates = ("Wqkv", "out_proj", "query", "key", "value", "q_proj", "k_proj", "v_proj", "o_proj")
-    found: set[str] = set()
+    """Auto-detect exact encoder attention + MLP module names on Jina/XLM-RoBERTa (excl. classifier)."""
+    import torch.nn as nn  # type: ignore[import-not-found]
+
+    candidates = ("Wqkv", "out_proj", "fc1", "fc2", "query", "key", "value", "q_proj", "k_proj", "v_proj", "o_proj")
+    found: list[str] = []
     for name, module in model.named_modules():
-        if module.__class__.__name__ == "Linear":
+        if "classifier" in name:
+            continue
+        # Require exact nn.Linear (LinearResidual Wqkv returns a tuple (qkv, x), incompatible with PEFT LoRA Linear).
+        if type(module) is nn.Linear:
             leaf = name.split(".")[-1]
             if leaf in candidates:
-                found.add(leaf)
+                found.append(name)
     if not found:
-        raise RuntimeError("Could not auto-detect attention Linear target modules for LoRA.")
-    return sorted(found)
+        raise RuntimeError("Could not auto-detect encoder Linear target modules for LoRA.")
+    return found
 
 
 def _score_pairs_pt(
@@ -204,6 +209,7 @@ def _export_and_verify_onnx(
         output_names=["logits"],
         dynamic_axes=dyn_axes,
         opset_version=17,
+        dynamo=False,
     )
     report: dict[str, Any] = {"fp32_mb": round(fp32_path.stat().st_size / (1024 * 1024), 1)}
 
@@ -299,10 +305,11 @@ def main() -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
     tokenizer = AutoTokenizer.from_pretrained(args.model_name, trust_remote_code=True)
+    # Load in default dtype (fp32) to avoid jina configuration_xlm_roberta.py string torch_dtype bug
+    # and keep master weights numerically stable under fp16 AMP training on T4.
     base_model = AutoModelForSequenceClassification.from_pretrained(
         args.model_name,
         trust_remote_code=True,
-        torch_dtype=torch.float16,
     ).to(device)
 
     print("=== Zero-shot Jina baseline (Symptom-Only docs) ===")
@@ -318,6 +325,7 @@ def main() -> int:
         lora_alpha=args.lora_r * 2,
         lora_dropout=0.05,
         target_modules=targets,
+        modules_to_save=["classifier"],
         bias="none",
         task_type="SEQ_CLS",
     )

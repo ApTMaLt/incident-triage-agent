@@ -85,7 +85,14 @@ def main() -> int:
     tokenizer = AutoTokenizer.from_pretrained(args.base_model, padding_side="left")
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-    base = AutoModel.from_pretrained(args.base_model, torch_dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16).to(device)
+    # Tesla T4 (sm_75) lacks native bf16 Tensor Cores; fp16 is ~5-6x faster with fp32 master weights in LoRA.
+    base = AutoModel.from_pretrained(
+        args.base_model,
+        dtype=torch.float16,
+    ).to(device)
+    base.config.use_cache = False
+    base.gradient_checkpointing_enable()
+    base.enable_input_require_grads()
     lora_cfg = LoraConfig(
         r=args.lora_r,
         lora_alpha=args.lora_r * 2,
@@ -107,7 +114,8 @@ def main() -> int:
 
     def _encode_batch(texts: list[str]) -> Any:
         enc = tokenizer(texts, padding=True, truncation=True, max_length=args.max_len, return_tensors="pt").to(device)
-        out = model(**enc)
+        with torch.amp.autocast("cuda", dtype=torch.float16):
+            out = model(**enc)
         return _last_token_pool(out.last_hidden_state, enc["attention_mask"])
 
     def _encode_eval(texts: list[str], bs: int = 32) -> np.ndarray:
@@ -183,7 +191,7 @@ def main() -> int:
                 scheduler.step()
                 optimizer.zero_grad()
 
-        print(f"Epoch {ep}/{args.epochs}: total_loss={running_loss/max(1,n_steps):.4f} ({time.perf_counter()-t0:.1f}s)")
+        print(f"Epoch {ep}/{args.epochs}: total_loss={running_loss/max(1,n_steps):.4f} ({time.perf_counter()-t0:.1f}s)", flush=True)
 
     # Save merged HF model + compute exact cosine metrics on holdout
     merged = model.merge_and_unload()
