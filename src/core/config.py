@@ -84,6 +84,8 @@ class Settings(BaseSettings):
     prometheus_token: str = Field(default="", repr=False)
     loki_url: str = ""
     loki_token: str = Field(default="", repr=False)
+    loki_service_label: str = "service"
+    loki_alert_enrichment_enabled: bool = True
     jaeger_url: str = ""
     jaeger_token: str = Field(default="", repr=False)
     k8s_api_url: str = ""
@@ -122,7 +124,8 @@ class Settings(BaseSettings):
     jev_exemplar_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "exemplar_memory.db")
     jev_exemplar_sim_threshold: float = 0.90
     jev_exemplar_margin: float = 0.05
-    jev_exemplar_ttl_days: int = Field(default=0, ge=0)
+    jev_exemplar_ttl_days: int = Field(default=90, ge=0)
+    jev_exemplar_min_approvals: int = Field(default=2, ge=1)
     jev_exemplar_normalize_entities: bool = False
     # Risk-tiered gray-zone routing (SAFE_READONLY diagnostics + escalation CTA).
     jev_assist_enabled: bool = False

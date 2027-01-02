@@ -433,10 +433,21 @@ class SREJevArbiter:
             )
         margin_ok = (match.best_pos_sim - match.best_neg_sim) >= margin_thr or neg_superseded_by_human_correction
         if match.best_pos_sim >= sim_thr and margin_ok and pos_name == top_name:
+            min_approvals = max(1, int(getattr(settings, "jev_exemplar_min_approvals", 2) or 2))
+            trusted_for_fast_path = (
+                match.best_pos_verified or match.best_pos_approvals >= min_approvals
+            ) and match.best_pos_demotions == 0
+            if trusted_for_fast_path:
+                return RouteDecision(
+                    route="FAST_PATH",
+                    confidence=round(match.best_pos_sim, 4),
+                    reason="exemplar_memory_match",
+                    agreement_passed=True,
+                )
             return RouteDecision(
-                route="FAST_PATH",
+                route="FAST_ASSIST",
                 confidence=round(match.best_pos_sim, 4),
-                reason="exemplar_memory_match",
+                reason="exemplar_pending_second_approval",
                 agreement_passed=True,
             )
         return None

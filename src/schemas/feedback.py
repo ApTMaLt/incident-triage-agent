@@ -21,6 +21,14 @@ class FeedbackRequest(BaseModel):
         default=False,
         description="When True and helpful=True, synthesize and index a new Markdown runbook",
     )
+    operator_id: str | None = Field(
+        default=None,
+        description="Optional operator identifier used for distinct multi-approval promotion in ExemplarMemory",
+    )
+    verified_for_fast_path: bool = Field(
+        default=False,
+        description="Explicit SRE-lead override promoting this exemplar directly to FAST_PATH",
+    )
 
 
 class FeedbackResponse(BaseModel):
@@ -29,6 +37,10 @@ class FeedbackResponse(BaseModel):
     status: str = Field(..., description="Feedback storage status")
     sample_weight: float = Field(..., description="Assigned training sample weight")
     runbook_file: str | None = Field(default=None, description="Synthesized runbook filename when created")
+    pending_promote: bool = Field(
+        default=False,
+        description="True when a draft runbook awaits human review before registering in ExemplarMemory",
+    )
 
 
 class JevStatusResponse(BaseModel):
@@ -53,6 +65,9 @@ class ExemplarItemDTO(BaseModel):
     timestamp: str = ""
     source: str = "human_feedback"
     expired: bool = False
+    approvals: int = 1
+    demotions: int = 0
+    verified_for_fast_path: bool = False
 
 
 class ExemplarListResponse(BaseModel):

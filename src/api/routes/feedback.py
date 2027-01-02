@@ -1,8 +1,10 @@
 """Operator feedback and SRE-Jev router status endpoints."""
 
 import inspect
+import json
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -145,15 +147,39 @@ def submit_incident_feedback(
     }
     append_feedback_jsonl(settings.jev_feedback_path, record)
 
-    # Register instant 1-shot exemplar in memory (zero retraining wait, zero dilution).
-    # Support both newly synthesized runbooks AND operator confirmations of existing runbooks.
+    # Register instant exemplar ONLY for already-indexed runbooks or negative feedback.
+    # For newly synthesized drafts (not yet promoted into ChromaDB), store a pending sidecar so
+    # POST /api/v1/runbooks/drafts/{filename}/promote registers the exemplar atomically after review.
+    pending_promote = False
+    query_text = strip_transport_wrappers(extract_high_signal_query(safe_log)) or safe_log
+    if settings.jev_exemplar_normalize_entities:
+        query_text = normalize_for_exemplar(query_text) or query_text
+    if payload.helpful and runbook_file:
+        draft_path = Path(settings.runbooks_drafts_dir) / Path(runbook_file).name
+        if draft_path.exists():
+            pending_promote = True
+            sidecar_path = draft_path.with_suffix(".md.pending_exemplar.json")
+            try:
+                sidecar_payload = {
+                    "query_text": query_text,
+                    "service": safe_service,
+                    "signature": safe_signature,
+                    "fingerprint": fingerprint_payload,
+                    "operator_id": sanitize_log(payload.operator_id or "")[:64] or None,
+                    "verified_for_fast_path": bool(payload.verified_for_fast_path),
+                }
+                sidecar_path.write_text(json.dumps(sidecar_payload, ensure_ascii=False), encoding="utf-8")
+            except OSError as exc:
+                logger.warning("Skipping pending exemplar sidecar for draft %s: %s", runbook_file, exc)
+
     exemplar_store = jev_arbiter.exemplar_memory
-    if settings.jev_exemplar_enabled and exemplar_store is not None and (effective_runbook or not payload.helpful):
+    if (
+        not pending_promote
+        and settings.jev_exemplar_enabled
+        and exemplar_store is not None
+        and (effective_runbook or not payload.helpful)
+    ):
         try:
-            # Use the exact same preprocessing pipeline as orchestrator._try_fast_path to avoid train/serve skew.
-            query_text = strip_transport_wrappers(extract_high_signal_query(safe_log)) or safe_log
-            if settings.jev_exemplar_normalize_entities:
-                query_text = normalize_for_exemplar(query_text) or query_text
             emb = store.generate_embeddings([query_text], is_query=True)[0]
             exemplar_store.add(
                 emb,
@@ -163,13 +189,16 @@ def submit_incident_feedback(
                 signature=safe_signature,
                 source="human_feedback",
                 fingerprint=fingerprint_payload,
+                operator_id=sanitize_log(payload.operator_id or "")[:64] or None,
+                verified_for_fast_path=bool(payload.verified_for_fast_path),
             )
         except (RuntimeError, ValueError, TypeError, OSError) as exc:
             logger.warning("Skipping exemplar memory registration: %s", exc)
 
-    logger.info("Stored human feedback for service=%s helpful=%s", safe_service, payload.helpful)
+    logger.info("Stored human feedback for service=%s helpful=%s pending_promote=%s", safe_service, payload.helpful, pending_promote)
     return FeedbackResponse(
         status="recorded",
         sample_weight=_HUMAN_SAMPLE_WEIGHT,
         runbook_file=runbook_file,
+        pending_promote=pending_promote,
     )

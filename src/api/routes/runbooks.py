@@ -163,6 +163,33 @@ def promote_draft_runbook(
         error_type=filename.removesuffix(".md"),
         content=cleaned_content,
     )
+    sidecar_path = draft_path.with_suffix(".md.pending_exemplar.json")
+    if sidecar_path.exists():
+        import json
+
+        from src.jev.arbiter import jev_arbiter
+
+        try:
+            pending = json.loads(sidecar_path.read_text(encoding="utf-8"))
+            exemplar_store = jev_arbiter.exemplar_memory
+            query_text = str(pending.get("query_text") or "").strip()
+            if settings.jev_exemplar_enabled and exemplar_store is not None and query_text:
+                emb = store.generate_embeddings([query_text], is_query=True)[0]
+                exemplar_store.add(
+                    emb,
+                    runbook_source=filename,
+                    label=1,
+                    service=pending.get("service"),
+                    signature=str(pending.get("signature") or ""),
+                    source="draft_promote",
+                    fingerprint=pending.get("fingerprint"),
+                    operator_id=pending.get("operator_id"),
+                    verified_for_fast_path=bool(pending.get("verified_for_fast_path", False)),
+                )
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
+            logger.warning("Skipping pending exemplar registration on promote of %s: %s", filename, exc)
+        finally:
+            sidecar_path.unlink(missing_ok=True)
     draft_path.unlink(missing_ok=True)
     return RunbookCreateResponse(
         status=res["status"],
