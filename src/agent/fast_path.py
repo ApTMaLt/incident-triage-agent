@@ -386,57 +386,72 @@ def run_fast_path(
                 gate_info["fingerprint_status"] = fp_status
                 gate_info["fingerprint_reason"] = fp_reason
             if not fp_allowed:
-                blocked = f"fingerprint gate blocked FAST_PATH ({fp_status}): {fp_reason}"
-                if gate_info is not None:
-                    gate_info["blocked_reason"] = blocked
-                logger.info("SRE-Jev fast path blocked: %s", blocked)
-                return None, decision.confidence, matches, "SAFE_ABSTAIN"
-
-            probe_gate = VerificationProbeGate()
-            probe_result = probe_gate.evaluate(
-                metadata.verification_probe,
-                facts=probe_facts,
-                probe_declared=metadata.probe_declared,
-                metadata_errors=metadata.errors,
-            )
-            probe_allowed, probe_status, probe_reason = apply_probe_policy(
-                probe_result,
-                policy=settings_obj.jev_probe_policy,
-                missing_policy=settings_obj.jev_probe_missing_policy,
-            )
-            metrics_registry.record_probe_status(probe_status)
-            if gate_info is not None:
-                gate_info["probe_status"] = probe_status
-                gate_info["probe_reason"] = probe_reason
-            if not probe_allowed:
-                blocked = f"verification probe blocked FAST_PATH ({probe_status}): {probe_reason}"
-                if gate_info is not None:
-                    gate_info["blocked_reason"] = blocked
-                logger.info("SRE-Jev fast path blocked: %s", blocked)
-                # A contradicted/invalid probe rejects the hypothesis (hard abstain).
-                # Unavailable/timeout/error/not_declared probes leave the candidate
-                # unconfirmed: degrade to the normal slow path instead of discarding it.
-                if probe_status in {"contradicted", "invalid"}:
+                norm_fp_policy = (settings_obj.jev_fingerprint_policy or "incomplete_to_assist").strip().lower()
+                if norm_fp_policy == "incomplete_to_assist" and fp_status == "incomplete":
+                    decision = RouteDecision(
+                        route="FAST_ASSIST",
+                        confidence=decision.confidence,
+                        reason=f"fingerprint_incomplete_assist:{fp_reason}",
+                        agreement_passed=decision.agreement_passed,
+                    )
+                    if gate_info is not None:
+                        gate_info["downgraded_from"] = "FAST_PATH"
+                        gate_info["downgraded_reason"] = fp_reason
+                    logger.info(
+                        "SRE-Jev FAST_PATH downgraded to FAST_ASSIST (incomplete fingerprint): %s",
+                        fp_reason,
+                    )
+                else:
+                    blocked = f"fingerprint gate blocked FAST_PATH ({fp_status}): {fp_reason}"
+                    if gate_info is not None:
+                        gate_info["blocked_reason"] = blocked
+                    logger.info("SRE-Jev fast path blocked: %s", blocked)
                     return None, decision.confidence, matches, "SAFE_ABSTAIN"
-                return None, decision.confidence, matches, "SLOW_PATH"
 
-            extra_steps = [
-                f"Fingerprint gate: {fp_status} ({fp_reason})",
-                f"Verification probe: {probe_status} ({probe_reason})",
-            ]
-            audit_rate = float(getattr(settings_obj, "jev_audit_sample_rate", 0.0) or 0.0)
-            if audit_rate > 0.0 and random.random() < audit_rate:
-                _record_shadow_decision(
-                    settings_obj,
-                    sanitized_log=sanitized_log,
-                    service=service,
-                    top_source=top_source,
-                    decision=decision,
-                    model_version=active_model.version if active_model is not None else None,
-                    audit_sample=True,
-                    stage15_score=stage15_score,
-                    stage15_latency_ms=stage15_latency_ms,
+            extra_steps = [f"Fingerprint gate: {fp_status} ({fp_reason})"]
+            if decision.route == "FAST_PATH":
+                probe_gate = VerificationProbeGate()
+                probe_result = probe_gate.evaluate(
+                    metadata.verification_probe,
+                    facts=probe_facts,
+                    probe_declared=metadata.probe_declared,
+                    metadata_errors=metadata.errors,
                 )
+                probe_allowed, probe_status, probe_reason = apply_probe_policy(
+                    probe_result,
+                    policy=settings_obj.jev_probe_policy,
+                    missing_policy=settings_obj.jev_probe_missing_policy,
+                )
+                metrics_registry.record_probe_status(probe_status)
+                if gate_info is not None:
+                    gate_info["probe_status"] = probe_status
+                    gate_info["probe_reason"] = probe_reason
+                if not probe_allowed:
+                    blocked = f"verification probe blocked FAST_PATH ({probe_status}): {probe_reason}"
+                    if gate_info is not None:
+                        gate_info["blocked_reason"] = blocked
+                    logger.info("SRE-Jev fast path blocked: %s", blocked)
+                    # A contradicted/invalid probe rejects the hypothesis (hard abstain).
+                    # Unavailable/timeout/error/not_declared probes leave the candidate
+                    # unconfirmed: degrade to the normal slow path instead of discarding it.
+                    if probe_status in {"contradicted", "invalid"}:
+                        return None, decision.confidence, matches, "SAFE_ABSTAIN"
+                    return None, decision.confidence, matches, "SLOW_PATH"
+
+                extra_steps.append(f"Verification probe: {probe_status} ({probe_reason})")
+                audit_rate = float(getattr(settings_obj, "jev_audit_sample_rate", 0.0) or 0.0)
+                if audit_rate > 0.0 and random.random() < audit_rate:
+                    _record_shadow_decision(
+                        settings_obj,
+                        sanitized_log=sanitized_log,
+                        service=service,
+                        top_source=top_source,
+                        decision=decision,
+                        model_version=active_model.version if active_model is not None else None,
+                        audit_sample=True,
+                        stage15_score=stage15_score,
+                        stage15_latency_ms=stage15_latency_ms,
+                    )
         health_badge = None
         if not telemetry_grounded:
             try:

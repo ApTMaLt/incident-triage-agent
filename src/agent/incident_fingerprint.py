@@ -1074,11 +1074,14 @@ def apply_fingerprint_policy(
 ) -> tuple[bool, str, str]:
     """Return ``(allowed, status, reason)`` for the configured fingerprint policy.
 
-    ``strict`` blocks any incomplete fingerprint. ``lenient`` blocks an incomplete
-    fingerprint when the other side is complete, but allows both sides to be
-    incomplete. ``veto`` blocks only explicit contradictions (``mismatch``,
-    ``ambiguous``, ``invalid``) and allows ``incomplete`` when paired with a
-    calibrated router/exemplar match. ``off`` disables the gate entirely.
+    ``incomplete_to_assist`` (default) keeps ``FAST_PATH`` gated on ``match``
+    (returning ``False, "incomplete", ...`` so ``fast_path.py`` can safely
+    downgrade to read-only ``FAST_ASSIST``). ``strict`` blocks any incomplete
+    fingerprint. ``lenient`` blocks an incomplete fingerprint when the other
+    side is complete, but allows both sides to be incomplete. ``veto`` blocks
+    only explicit contradictions (``mismatch``, ``ambiguous``, ``invalid``) and
+    allows ``incomplete`` when paired with a calibrated router/exemplar match.
+    ``off`` disables the gate entirely.
     """
     normalized = (policy or "strict").strip().lower()
     if normalized == "off":

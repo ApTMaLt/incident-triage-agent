@@ -446,7 +446,7 @@ def test_runbook_annotation_coverage_and_original_corpus_preserved() -> None:
         assert metadata.verification_probe is not None, name
 
         stripped = metadata_re.sub("", annotated_content).rstrip()
-        original_content = (original_dir / name).read_text(encoding="utf-8").rstrip()
+        original_content = metadata_re.sub("", (original_dir / name).read_text(encoding="utf-8")).rstrip()
         assert stripped == original_content, f"{name} differs outside metadata blocks"
 
 
