@@ -147,6 +147,8 @@ class ExemplarMatch:
     best_neg_timestamp: str = ""
     best_pos_origin: str = "human_verified"
     best_neg_origin: str = "human_verified"
+    same_source_neg_sim: float = 0.0
+    same_source_neg_timestamp: str = ""
 
     @property
     def margin(self) -> float:
@@ -638,6 +640,7 @@ class ExemplarMemory:
         *,
         detected_service: str | None = None,
         fingerprint: dict[str, Any] | IncidentFingerprint | None = None,
+        top_source: str | None = None,
     ) -> ExemplarMatch | None:
         """Return nearest positive/negative exemplar cosine similarities compatible with detected_service."""
         if self._use_sqlite:
@@ -649,11 +652,20 @@ class ExemplarMemory:
             return None
         canon_svc = _canonical_service(detected_service)
         query_fp = IncidentFingerprint.from_dict(coerce_fingerprint_dict(fingerprint))
+        top_name = normalize_runbook_source(top_source) if top_source else ""
         with self._lock:
             if self._matrix is None or not self._records:
                 return None
             sims = self._matrix @ vec
             records = self._records
+
+        def _is_better(sim: float, ts: str, cur_sim: float, cur_ts: str) -> bool:
+            if sim > cur_sim + 1e-6:
+                return True
+            if abs(sim - cur_sim) <= 1e-6 and cur_sim >= 0.0:
+                # On tied cosine similarity, prefer the newer record so a later 👎/👍 wins.
+                return ts >= cur_ts
+            return False
 
         h_pos_sim = -1.0
         h_pos_source: str | None = None
@@ -673,6 +685,8 @@ class ExemplarMemory:
         t_neg_source: str | None = None
         t_neg_ts = ""
         t_neg_origin = "teacher_expanded"
+        same_neg_sim = -1.0
+        same_neg_ts = ""
 
         for idx, rec in enumerate(records):
             if self._is_record_expired(rec):
@@ -687,17 +701,20 @@ class ExemplarMemory:
             sim = float(sims[idx])
             is_human = rec.origin != "teacher_expanded"
             if rec.label == 1:
-                if is_human and sim > h_pos_sim:
+                if is_human and _is_better(sim, rec.timestamp, h_pos_sim, h_pos_ts):
                     h_pos_sim, h_pos_source, h_pos_sig = sim, rec.runbook_source, rec.sanitized_signature
                     h_pos_ts, h_pos_origin = rec.timestamp, rec.origin
-                elif not is_human and sim > t_pos_sim:
+                elif not is_human and _is_better(sim, rec.timestamp, t_pos_sim, t_pos_ts):
                     t_pos_sim, t_pos_source, t_pos_sig = sim, rec.runbook_source, rec.sanitized_signature
                     t_pos_ts, t_pos_origin = rec.timestamp, rec.origin
             elif rec.label == 0:
-                if is_human and sim > h_neg_sim:
+                if top_name and normalize_runbook_source(rec.runbook_source) == top_name:
+                    if is_human and _is_better(sim, rec.timestamp, same_neg_sim, same_neg_ts):
+                        same_neg_sim, same_neg_ts = sim, rec.timestamp
+                if is_human and _is_better(sim, rec.timestamp, h_neg_sim, h_neg_ts):
                     h_neg_sim, h_neg_source = sim, rec.runbook_source
                     h_neg_ts, h_neg_origin = rec.timestamp, rec.origin
-                elif not is_human and sim > t_neg_sim:
+                elif not is_human and _is_better(sim, rec.timestamp, t_neg_sim, t_neg_ts):
                     t_neg_sim, t_neg_source = sim, rec.runbook_source
                     t_neg_ts, t_neg_origin = rec.timestamp, rec.origin
 
@@ -742,6 +759,8 @@ class ExemplarMemory:
             best_neg_timestamp=best_neg_ts,
             best_pos_origin=best_pos_origin,
             best_neg_origin=best_neg_origin,
+            same_source_neg_sim=max(0.0, same_neg_sim),
+            same_source_neg_timestamp=same_neg_ts,
         )
 
     def match(

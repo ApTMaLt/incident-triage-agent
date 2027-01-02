@@ -384,6 +384,7 @@ class SREJevArbiter:
             arr,
             detected_service=detected_service,
             fingerprint=fingerprint,
+            top_source=top_source,
         )
         if match is None:
             return None
@@ -393,8 +394,19 @@ class SREJevArbiter:
         pos_name = normalize_runbook_source(match.best_pos_source)
         neg_name = normalize_runbook_source(match.best_neg_source)
 
+        # Any human negative targeting THIS runbook (top_name) always blocks fail-closed,
+        # so an older 👎 on another runbook can never mask a newer 👎 on top_name.
+        if match.same_source_neg_sim >= sim_thr and (match.best_pos_sim - match.same_source_neg_sim) < margin_thr:
+            return RouteDecision(
+                route="SAFE_ABSTAIN",
+                confidence=round(match.same_source_neg_sim, 4),
+                reason="negative_exemplar_blocked",
+                agreement_passed=False,
+            )
+
         # Allow a newer human confirmation of a DIFFERENT runbook (top_name) to supersede an older
-        # human 👎 recorded against the wrong runbook (e.g. 👎 runbook_A -> 👍 runbook_B).
+        # human 👎 recorded against the wrong runbook (e.g. 👎 runbook_A -> 👍 runbook_B), even on
+        # slightly imperfect paraphrases (e.g. pos=0.94 vs old neg=0.96).
         # Same-runbook negatives, newer/equal sibling negatives, and closer teacher_expanded moats
         # always remain fail-closed.
         neg_superseded_by_human_correction = (
@@ -404,7 +416,6 @@ class SREJevArbiter:
             and match.best_pos_origin != "teacher_expanded"
             and match.best_neg_origin != "teacher_expanded"
             and match.best_pos_sim >= sim_thr
-            and match.best_pos_sim >= match.best_neg_sim
             and _is_strictly_newer(match.best_pos_timestamp, match.best_neg_timestamp)
         )
 

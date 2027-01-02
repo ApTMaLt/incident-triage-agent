@@ -116,7 +116,7 @@ sudo systemctl restart pgbouncer
     "path": "connection_utilization_pct",
     "value": 85
   },
-  "query": "SELECT concat('connection_utilization_pct=', round(count(*) * 100.0 / GREATEST(current_setting('max_connections')::int, 1), 1)) FROM pg_stat_activity WHERE state <> 'idle'",
+  "query": "SELECT concat('connection_utilization_pct=', round(count(*) * 100.0 / GREATEST(current_setting('max_connections')::int, 1), 1)) FROM pg_stat_activity WHERE backend_type = 'client backend'",
   "target": "shop"
 }
 ```
