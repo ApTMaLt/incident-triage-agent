@@ -184,14 +184,17 @@ class VectorStoreManager:
         ids: list[str],
         documents: list[str],
         metadatas: list[dict[str, Any]],
+        embeddings: list[list[float]] | None = None,
     ) -> None:
-        """Compute embeddings first, then cleanly replace all chunks for source_file."""
-        embeddings = self.generate_embeddings(documents, is_query=False)
+        """Compute embeddings (unless precomputed), then cleanly replace all chunks for source_file."""
+        resolved_embeddings = (
+            embeddings if embeddings is not None else self.generate_embeddings(documents, is_query=False)
+        )
         with self._lock:
             self.collection.delete(where={"source_file": source_file})
             self.collection.upsert(
                 ids=ids,
-                embeddings=cast(Any, embeddings),
+                embeddings=cast(Any, resolved_embeddings),
                 documents=documents,
                 metadatas=metadatas,
             )
