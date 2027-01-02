@@ -73,7 +73,8 @@ def _http_json(
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8"))
+            raw = resp.read().decode("utf-8", errors="ignore").strip()
+            return resp.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="ignore")
         try:
