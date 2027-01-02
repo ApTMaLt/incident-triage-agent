@@ -69,6 +69,28 @@ def test_compatible_maxmemory_keys_and_strict_sibling_mismatches() -> None:
     )
 
 
+def test_generic_app_service_does_not_mask_log_service_or_cause_mismatch() -> None:
+    fp_with_log_svc = extract_incident_fingerprint(
+        'nginx [error] HTTP 413 POST /billing client intended to send too large body: 3145728 bytes',
+        service="app",
+    )
+    assert fp_with_log_svc.service == "nginx"
+    assert fp_with_log_svc.http_code == 413
+
+    fp_no_svc = extract_incident_fingerprint(
+        "OperationalError: connection refused",
+        service="app",
+    )
+    assert fp_no_svc.service is None
+    assert (
+        compare_fingerprints(
+            IncidentFingerprint(service="app", http_code=413, error_class="request_entity_too_large"),
+            IncidentFingerprint(service="nginx", http_code=413, error_class="request_entity_too_large"),
+        ).status
+        == "mismatch"
+    )  # direct dataclass without normalization stays strict; extract_incident_fingerprint strips generic "app"
+
+
 def test_save_and_index_uses_whole_symptom_dense_when_enabled(tmp_path: Path, monkeypatch) -> None:
     captured: dict[str, object] = {}
 

@@ -443,11 +443,18 @@ def _canonical_error_class(value: str | None) -> str | None:
     return _ERROR_CLASS_ALIASES.get(cleaned.lower(), cleaned)
 
 
+_GENERIC_CONTAINER_SERVICES = frozenset(
+    {"app", "api", "backend", "web", "frontend", "service", "server", "unknown", "none"}
+)
+
+
 def _canonical_fingerprint_service(name: str | None) -> str | None:
     """Canonicalize a service name using the fingerprint service vocabulary."""
     if not name or not name.strip():
         return None
     low = name.strip().lower()
+    if low in _GENERIC_CONTAINER_SERVICES:
+        return None
     for canon, aliases in _FINGERPRINT_SERVICE_ALIASES.items():
         if low == canon or low in aliases:
             return canon
