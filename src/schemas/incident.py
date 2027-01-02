@@ -27,6 +27,7 @@ class ExecutionRoute(str, Enum):
     """Execution path selected by the SRE-Jev cascade orchestrator."""
 
     FAST_JEV = "FAST_JEV"
+    FAST_ASSIST = "FAST_ASSIST"
     FAST_NO_INCIDENT = "FAST_NO_INCIDENT"
     SLOW_REACT_PM = "SLOW_REACT_PM"
     FALLBACK = "FALLBACK"
@@ -190,6 +191,10 @@ class AnalyzeRequest(BaseModel):
         None,
         max_length=50,
         description="Optional target service name if known in advance",
+    )
+    force_slow_path: bool = Field(
+        default=False,
+        description="When True, bypass SRE-Jev FAST_PATH / FAST_ASSIST and run deep LLM triage",
     )
 
 

@@ -16,6 +16,16 @@ FEATURE_DIM = EMBEDDING_DIM + SCALAR_FEATURE_COUNT
 
 _FATAL_RE = re.compile(r"\b(?:FATAL|CRITICAL|OOMKilled|PANIC|ENOSPC|deadlock|refused|exhausted)\b", re.IGNORECASE)
 _EXC_RE = re.compile(r"\b[A-Za-z0-9_]+(?:Exception|Error|Timeout|Fault)\b")
+_EXACT_CODE_RE = re.compile(r"\b(?:[A-Z]{2,}[0-9]{2,}|[45][0-9]{2}|40P01|55P03|25P02|137|139|143|OOM|NOAUTH|ENOSPC)\b")
+_QA_PHRASE_RE = re.compile(
+    r"\b(?:how\s+(?:do|can|to|should)|what\s+is\s+the\s+difference|difference\s+between|best\s+practice|why\s+does|is\s+it\s+possible)\b",
+    re.IGNORECASE,
+)
+_INCIDENT_CUE_RE = re.compile(
+    r"(?:\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}|\b(?:FATAL|CRITICAL|ERROR|WARN|PANIC|TRACEBACK|EXIT\s+CODE)\b)",
+    re.IGNORECASE,
+)
+_MIN_BG_SIGMA = 1e-3
 
 _SERVICE_ALIASES: dict[str, tuple[str, ...]] = {
     "postgresql": ("postgresql", "postgres", "psql"),
@@ -249,3 +259,133 @@ def build_pair_feature_vector(
         tail = np.asarray([*signals.as_list_v4_no_exemplar(), float(signals.rerank_score)], dtype=np.float32)
         return np.concatenate([qn, prod, diff, tail]).astype(np.float32)
     raise ValueError(f"Unsupported pair_mode: {pair_mode}")
+
+
+@dataclass(frozen=True)
+class AuxRoutingSignals:
+    """Additional deterministic CPU signals and hard safety guards (orthogonal to legacy feature vectors)."""
+
+    z_row: float = 0.0
+    z_col: float = 0.0
+    signature_match: float = 0.0
+    exact_error_code_match: float = 0.0
+    qa_question_score: float = 0.0
+    has_unmatched_config_drift: float = 0.0
+    cascade_upstream_detected: float = 0.0
+    l1_source_type: int = 0  # 0=none/text, 1=metrics_red, 2=traces, 3=multimodal
+
+
+def compute_z_row(top1_sim: float, other_sims: list[float]) -> float:
+    """Return z-score of top-1 dense similarity relative to rank-2..K candidates (0.0 on fallback)."""
+    valid = [float(s) for s in other_sims if np.isfinite(float(s))]
+    if len(valid) < 2:
+        return 0.0
+    arr = np.asarray(valid, dtype=np.float32)
+    sigma = float(np.std(arr))
+    if sigma < _MIN_BG_SIGMA:
+        return 0.0
+    return float((float(top1_sim) - float(np.mean(arr))) / sigma)
+
+
+def compute_z_col(
+    top1_sim: float,
+    source_file: str,
+    bg_stats: dict[str, list[float]] | None,
+) -> float:
+    """Return z-score of top-1 similarity relative to per-runbook negative background (mu, sigma)."""
+    if not bg_stats or not source_file:
+        return 0.0
+    key = source_file.strip().split("/")[-1].split("\\")[-1]
+    stats = bg_stats.get(key) or bg_stats.get(source_file)
+    if not stats or len(stats) < 2:
+        return 0.0
+    mu = float(stats[0])
+    sigma = float(stats[1])
+    if not np.isfinite(mu) or not np.isfinite(sigma) or sigma < _MIN_BG_SIGMA:
+        return 0.0
+    return float((float(top1_sim) - mu) / sigma)
+
+
+def compute_qa_question_score(raw_log: str) -> float:
+    """Heuristic score in [0.0, 1.0] distinguishing Q&A questions from real incident logs."""
+    text = (raw_log or "").strip()
+    if not text:
+        return 0.0
+    score = 0.0
+    if "?" in text:
+        score += 0.45
+    if _QA_PHRASE_RE.search(text):
+        score += 0.45
+    if _INCIDENT_CUE_RE.search(text):
+        score -= 0.50
+    if _EXACT_CODE_RE.search(text):
+        score -= 0.15
+    return round(max(0.0, min(1.0, score)), 4)
+
+
+def extract_guard_and_aux_signals(
+    raw_log: str,
+    matches: list[dict[str, Any]],
+    *,
+    detected_service: str | None = None,
+    bg_stats: dict[str, list[float]] | None = None,
+    config_drift_keys: list[str] | set[str] | None = None,
+    cascade_upstream_detected: bool = False,
+    l1_source_type: int = 0,
+) -> AuxRoutingSignals:
+    """Extract z_row/z_col, signature/error-code/Q&A features, and hard drift/cascade guard flags."""
+    qa_score = compute_qa_question_score(raw_log)
+    cascade_flag = 1.0 if cascade_upstream_detected else 0.0
+    if not matches:
+        return AuxRoutingSignals(
+            qa_question_score=qa_score,
+            cascade_upstream_detected=cascade_flag,
+            l1_source_type=int(l1_source_type),
+        )
+
+    top1 = matches[0]
+    top1_source = str(top1.get("source_file") or "")
+    top1_sim = _dense_sim_from_match(top1)
+    other_sims = [_dense_sim_from_match(m) for m in matches[1:] if str(m.get("source_file") or "") != top1_source]
+    z_row = compute_z_row(top1_sim, other_sims)
+    z_col = compute_z_col(top1_sim, top1_source, bg_stats)
+
+    runbook_text = str(top1.get("runbook_content") or top1.get("matched_content") or "")
+    q_codes = set(_EXACT_CODE_RE.findall(raw_log or ""))
+    rb_codes = set(_EXACT_CODE_RE.findall(f"{top1_source} {runbook_text}"))
+    exact_code = 1.0 if (q_codes and rb_codes and (q_codes & rb_codes)) else 0.0
+
+    sig_match = 0.0
+    drift_list = [str(k).strip().lower() for k in (config_drift_keys or ()) if k and str(k).strip()]
+    unmatched_drift = 0.0
+    if runbook_text:
+        from src.agent.signature_matcher import match_distinctive_signature
+
+        hit = match_distinctive_signature(
+            raw_log,
+            runbook_text,
+            service=detected_service,
+            config_drift_keys=drift_list or None,
+        )
+        sig_match = 1.0 if hit else 0.0
+        if drift_list:
+            rb_low = runbook_text.lower()
+            matched_any_drift = any(
+                k in rb_low or (len(k) >= 6 and k.replace("_", " ") in rb_low)
+                for k in drift_list
+            )
+            if not matched_any_drift:
+                unmatched_drift = 1.0
+    elif drift_list:
+        unmatched_drift = 1.0
+
+    return AuxRoutingSignals(
+        z_row=round(z_row, 4),
+        z_col=round(z_col, 4),
+        signature_match=sig_match,
+        exact_error_code_match=exact_code,
+        qa_question_score=qa_score,
+        has_unmatched_config_drift=unmatched_drift,
+        cascade_upstream_detected=cascade_flag,
+        l1_source_type=int(l1_source_type),
+    )

@@ -337,6 +337,7 @@ class AgentOrchestrator:
         telemetry: dict[str, Any] | None = None,
         probe_facts: ProbeResult | dict[str, Any] | None = None,
         env_context: dict[str, Any] | None = None,
+        force_slow_path: bool = False,
     ) -> IncidentReport:
         """Run System-1 two-stage cascade (ExemplarMemory + SRE-Jev) -> System-2 LLM -> IncidentReport."""
         started_at = time.perf_counter()
@@ -365,16 +366,22 @@ class AgentOrchestrator:
             )
 
         telemetry_active_early = telemetry is not None and telemetry_loc.reason != "no_telemetry"
-        fast_report, jev_confidence, initial_matches, jev_route = self._try_fast_path(
-            sanitized_log,
-            resolved_service,
-            started_at,
-            telemetry_grounded=telemetry_active_early,
-            env_context=env_context,
-            probe_facts=probe_facts,
-        )
+        if force_slow_path:
+            fast_report, jev_confidence, initial_matches, jev_route = None, 0.0, [], "SLOW_PATH"
+        else:
+            fast_report, jev_confidence, initial_matches, jev_route = self._try_fast_path(
+                sanitized_log,
+                resolved_service,
+                started_at,
+                telemetry_grounded=telemetry_active_early,
+                env_context=env_context,
+                probe_facts=probe_facts,
+            )
         if fast_report is not None:
-            metrics_registry.record_inference_duration(time.perf_counter() - started_at, route="FAST_JEV")
+            metrics_registry.record_inference_duration(
+                time.perf_counter() - started_at,
+                route=fast_report.execution_route.value,
+            )
             return fast_report
 
         system_prompt = (

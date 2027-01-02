@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import random
 import threading
 import time
 from collections.abc import Callable
@@ -17,15 +18,18 @@ import numpy as np
 from src.agent.context_builder import format_socket_badge
 from src.agent.tools.log_parser import extract_high_signal_query, strip_transport_wrappers
 from src.core.sanitizer import sanitize_log
-from src.jev.arbiter import SREJevArbiter
+from src.jev.arbiter import RouteDecision, SREJevArbiter
+from src.jev.exemplar_normalizer import normalize_for_exemplar
 from src.jev.features import (
     SCALAR_FEATURE_COUNT,
     V3_SCALAR_FEATURE_COUNT,
     V4_NO_EXEMPLAR_FEATURE_COUNT,
     V4_RERANK_FEATURE_COUNT,
     V4_SCALAR_FEATURE_COUNT,
+    extract_guard_and_aux_signals,
     extract_retrieval_signals,
 )
+from src.jev.stage15_verifier import stage15_verifier as default_stage15_verifier
 from src.schemas.incident import IncidentReport
 
 logger = logging.getLogger(__name__)
@@ -50,8 +54,11 @@ def _record_shadow_decision(
     top_source: str,
     decision: Any,
     model_version: str | None,
+    audit_sample: bool = False,
+    stage15_score: float | None = None,
+    stage15_latency_ms: float | None = None,
 ) -> None:
-    """Append a secret-sanitized SRE-Jev shadow decision record (best-effort, never breaks triage)."""
+    """Append a secret-sanitized SRE-Jev shadow/audit decision record (best-effort, never breaks triage)."""
     try:
         log_path = Path(str(getattr(settings_obj, "jev_shadow_log_path", "")).strip())
         if not str(log_path):
@@ -67,9 +74,14 @@ def _record_shadow_decision(
             "reason": str(decision.reason),
             "model_version": model_version or "",
             "exemplar_hit": str(decision.reason) in {"exemplar_memory_match", "negative_exemplar_blocked"},
+            "audit_sample": bool(audit_sample),
             "query_sha256": hashlib.sha256(safe_excerpt.encode("utf-8", errors="ignore")).hexdigest()[:16],
             "query_excerpt": safe_excerpt,
         }
+        if stage15_score is not None:
+            record["stage15_score"] = float(stage15_score)
+        if stage15_latency_ms is not None:
+            record["stage15_latency_ms"] = float(stage15_latency_ms)
         with _SHADOW_LOG_LOCK:
             log_path.parent.mkdir(parents=True, exist_ok=True)
             with log_path.open("a", encoding="utf-8") as fh:
@@ -91,6 +103,9 @@ def run_fast_path(
     telemetry_grounded: bool = False,
     env_context: dict[str, Any] | None = None,
     probe_facts: Any = None,
+    cascade_upstream_detected: bool = False,
+    l1_source_type: int = 0,
+    s15_verifier: Any | None = None,
 ) -> tuple[IncidentReport | None, float, list[dict[str, Any]], str]:
     """Attempt System-1 SRE-Jev FAST_PATH routing before acquiring the GPU semaphore."""
     has_exemplars = (
@@ -103,6 +118,10 @@ def run_fast_path(
         return None, 0.0, [], "SLOW_PATH"
     try:
         retrieval_query = strip_transport_wrappers(extract_high_signal_query(sanitized_log))
+        if bool(getattr(settings_obj, "jev_exemplar_normalize_entities", False)):
+            embed_query = normalize_for_exemplar(retrieval_query) or retrieval_query
+        else:
+            embed_query = retrieval_query
         is_v4_model = active_model is not None and active_model.feature_dim >= V4_NO_EXEMPLAR_FEATURE_COUNT
         search_res = search_fn(
             query=retrieval_query,
@@ -123,7 +142,7 @@ def run_fast_path(
             from src.agent.tools import get_vector_store
 
             store = get_vector_store()
-            embedding = store.generate_embeddings([retrieval_query], is_query=True)[0]
+            embedding = store.generate_embeddings([embed_query], is_query=True)[0]
         else:
             embedding = np.zeros(0, dtype=np.float32)
         top_source = str(matches[0].get("source_file") or "")
@@ -155,13 +174,76 @@ def run_fast_path(
             exemplar_neg_sim=0.0,
             rerank_score=rerank_score,
         )
+        drift_keys: list[str] = []
+        if isinstance(probe_facts, dict):
+            raw_drift = probe_facts.get("config_drift")
+            if isinstance(raw_drift, dict):
+                drift_keys = [str(k) for k in raw_drift]
+        elif hasattr(probe_facts, "config_drift") and isinstance(probe_facts.config_drift, dict):
+            drift_keys = [str(k) for k in probe_facts.config_drift]
+        aux_signals = extract_guard_and_aux_signals(
+            retrieval_query,
+            matches,
+            detected_service=service,
+            bg_stats=getattr(active_model, "runbook_bg_stats", None) if active_model is not None else None,
+            config_drift_keys=drift_keys or None,
+            cascade_upstream_detected=cascade_upstream_detected,
+            l1_source_type=l1_source_type,
+        )
         route_kwargs: dict[str, Any] = {
             "top_source": top_source,
             "detected_service": service,
         }
+        if aux_signals.has_unmatched_config_drift >= 0.5 or aux_signals.cascade_upstream_detected >= 0.5:
+            route_kwargs["aux_signals"] = aux_signals
         if doc_embedding is not None:
             route_kwargs["doc_embedding"] = doc_embedding
         decision = arbiter.route(embedding, signals, **route_kwargs)
+        stage15_score: float | None = None
+        stage15_latency_ms: float | None = None
+        hard_blocked = (
+            signals.service_mismatch >= 0.5
+            or aux_signals.has_unmatched_config_drift >= 0.5
+            or aux_signals.cascade_upstream_detected >= 0.5
+        )
+        active_tau_hi = (
+            float(active_model.tau_hi)
+            if active_model is not None and getattr(active_model, "tau_hi", None) is not None
+            else float(getattr(settings_obj, "jev_confidence_threshold", 0.90))
+        )
+        s15_min_p = float(getattr(settings_obj, "jev_stage15_min_p", 0.30))
+        if (
+            bool(getattr(settings_obj, "jev_stage15_enabled", False))
+            and not hard_blocked
+            and decision.route in {"SLOW_PATH", "FAST_ASSIST"}
+            and s15_min_p <= float(decision.confidence) < active_tau_hi
+        ):
+            verifier = s15_verifier if s15_verifier is not None else default_stage15_verifier
+            s15_res = verifier.verify_pair(
+                retrieval_query,
+                matches[0],
+                reranker=reranker,
+                fast_threshold=float(getattr(settings_obj, "jev_stage15_fast_threshold", 0.85)),
+                abstain_threshold=float(getattr(settings_obj, "jev_stage15_abstain_threshold", 0.15)),
+                timeout_seconds=float(getattr(settings_obj, "jev_stage15_timeout_seconds", 0.8)),
+            )
+            if s15_res is not None:
+                stage15_score = s15_res.score
+                stage15_latency_ms = s15_res.latency_ms
+                if s15_res.verdict == "FAST_PATH":
+                    decision = RouteDecision(
+                        route="FAST_PATH",
+                        confidence=decision.confidence,
+                        reason=s15_res.reason,
+                        agreement_passed=True,
+                    )
+                elif s15_res.verdict == "SAFE_ABSTAIN":
+                    decision = RouteDecision(
+                        route="SAFE_ABSTAIN",
+                        confidence=decision.confidence,
+                        reason=s15_res.reason,
+                        agreement_passed=False,
+                    )
         if bool(getattr(settings_obj, "jev_shadow_mode", False)):
             _record_shadow_decision(
                 settings_obj,
@@ -170,10 +252,26 @@ def run_fast_path(
                 top_source=top_source,
                 decision=decision,
                 model_version=active_model.version if active_model is not None else None,
+                stage15_score=stage15_score,
+                stage15_latency_ms=stage15_latency_ms,
             )
             return None, decision.confidence, matches, "SLOW_PATH"
-        if decision.route != "FAST_PATH":
+        if decision.route not in {"FAST_PATH", "FAST_ASSIST"}:
             return None, decision.confidence, matches, decision.route
+        if decision.route == "FAST_PATH":
+            audit_rate = float(getattr(settings_obj, "jev_audit_sample_rate", 0.0) or 0.0)
+            if audit_rate > 0.0 and random.random() < audit_rate:
+                _record_shadow_decision(
+                    settings_obj,
+                    sanitized_log=sanitized_log,
+                    service=service,
+                    top_source=top_source,
+                    decision=decision,
+                    model_version=active_model.version if active_model is not None else None,
+                    audit_sample=True,
+                    stage15_score=stage15_score,
+                    stage15_latency_ms=stage15_latency_ms,
+                )
         target_service = service or str(matches[0].get("source_file", "unknown")).split("_")[0]
         health_badge = None
         if not telemetry_grounded:
@@ -182,6 +280,19 @@ def run_fast_path(
             except (RuntimeError, ValueError, OSError):
                 health_badge = None
         elapsed = time.perf_counter() - started_at
+        if decision.route == "FAST_ASSIST":
+            report = arbiter.build_fast_assist_report(
+                service_name=target_service,
+                error_signature=sanitized_log.splitlines()[0],
+                top_match=matches[0],
+                confidence=decision.confidence,
+                processing_time_sec=elapsed,
+                service_health=health_badge,
+                raw_log=sanitized_log[:2000],
+                env_context=env_context,
+                probe_facts=probe_facts,
+            )
+            return report, decision.confidence, matches, "FAST_ASSIST"
         report = arbiter.build_fast_path_report(
             service_name=target_service,
             error_signature=sanitized_log.splitlines()[0],

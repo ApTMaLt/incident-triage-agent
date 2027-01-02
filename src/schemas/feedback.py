@@ -39,3 +39,31 @@ class JevStatusResponse(BaseModel):
     model_version: str = Field(..., description="Loaded model artifact version string")
     feedback_count: int = Field(..., description="Number of recorded human feedback samples")
     confidence_threshold: float = Field(..., description="Active calibrated probability threshold for FAST_PATH")
+    exemplar_count: int = Field(default=0, description="Number of active (non-expired) exemplars in ExemplarMemory")
+
+
+class ExemplarItemDTO(BaseModel):
+    """Metadata view of a stored exemplar (raw embedding vectors omitted)."""
+
+    id: str
+    service: str | None = None
+    runbook_source: str = ""
+    label: int
+    sanitized_signature: str = ""
+    timestamp: str = ""
+    source: str = "human_feedback"
+    expired: bool = False
+
+
+class ExemplarListResponse(BaseModel):
+    """Paginated list of ExemplarMemory records."""
+
+    total: int
+    exemplars: list[ExemplarItemDTO]
+
+
+class ExemplarDeleteResponse(BaseModel):
+    """Deletion confirmation for an ExemplarMemory record."""
+
+    status: str = "deleted"
+    id: str

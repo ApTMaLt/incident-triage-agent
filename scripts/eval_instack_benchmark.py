@@ -30,6 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.agent.service_detector import detect_target_service  # noqa: E402
 from src.agent.signature_matcher import match_distinctive_signature  # noqa: E402
 from src.agent.tools.log_parser import extract_high_signal_query, strip_transport_wrappers  # noqa: E402
 from src.jev.arbiter import JevModelArtifact, SREJevArbiter  # noqa: E402
@@ -138,6 +139,23 @@ def _calibrate_tau(probs: np.ndarray, labels: np.ndarray, max_fpr: float = 0.01)
     return round(best_tau, 3)
 
 
+def resolve_service_hint(ep: dict[str, Any], service_source: str = "auto") -> str:
+    """Resolve service hint without leaking ground-truth root_service unless explicitly requested."""
+    if service_source == "none":
+        return ""
+    if service_source == "oracle":
+        return str(ep.get("root_service") or "")
+    # "auto": derive strictly from runtime localization output or log-based ServiceDetector (never ep["root_service"]).
+    tel_loc = ep.get("telemetry_localization")
+    if isinstance(tel_loc, dict) and tel_loc.get("root_service"):
+        return str(tel_loc["root_service"]).strip()
+    delta = ep.get("telemetry_delta")
+    if isinstance(delta, dict) and delta.get("localized_service"):
+        return str(delta["localized_service"]).strip()
+    detected = detect_target_service(str(ep.get("raw_log") or ""))
+    return str(detected or "")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate 5 modes on frozen in_stack_v1_episodes.jsonl.")
     parser.add_argument("--episodes", type=Path, default=DEFAULT_EPISODES)
@@ -145,6 +163,12 @@ def main() -> None:
     parser.add_argument("--tokenizer", type=Path, default=DEFAULT_TOK)
     parser.add_argument("--jev-model", type=Path, default=DEFAULT_MODEL)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument(
+        "--service-source",
+        choices=("auto", "none", "oracle"),
+        default="auto",
+        help="Source for service hint: auto (non-oracle runtime localization/detector), none, or oracle (upper bound)",
+    )
     parser.add_argument("--service-promo", action="store_true", help="Apply RunbookRetriever preferred_service promotion inside top-5 RRF pool")
     args = parser.parse_args()
 
@@ -213,7 +237,7 @@ def main() -> None:
                 score += 1.0 / (60.0 + bm25_rank_map[di])
             rrf[di] = score
         top_idx = sorted(rrf.keys(), key=lambda idx: (-rrf[idx], docs[idx]["source_file"]))[:5]
-        svc_hint = str(ep.get("root_service") or "")
+        svc_hint = resolve_service_hint(ep, args.service_source)
         if args.service_promo and svc_hint.strip():
             svc_key = svc_hint.strip().lower()
             top_idx = sorted(
@@ -282,6 +306,7 @@ def main() -> None:
     t1_hits = sum(1 for i in cov_te if top1_src[i] == eps[i]["gold_runbook"])
 
     results: dict[str, Any] = {
+        "service_source": args.service_source,
         "n_train": int(len(tr_idx)),
         "n_cal": int(len(ca_idx)),
         "n_test": int(len(te_idx)),
@@ -351,7 +376,7 @@ def main() -> None:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    print(f"\n=== IN-STACK BENCHMARK RESULTS (TEST n={len(te_idx)}, retriever top-1={t1_hits}/{len(cov_te)}) ===")
+    print(f"\n=== IN-STACK BENCHMARK RESULTS (service_source={args.service_source}, TEST n={len(te_idx)}, retriever top-1={t1_hits}/{len(cov_te)}) ===")
     print(f"{'Mode':30s} | {'Recall':16s} | {'Prec':6s} | {'OOD Abstain':14s} | {'WRB FP':6s} | {'tau':5s}")
     print("-" * 92)
     for name, m in results["modes"].items():

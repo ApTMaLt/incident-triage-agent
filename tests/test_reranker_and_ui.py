@@ -55,3 +55,13 @@ def test_ops_dashboard_ui_route_serves_html():
     assert "/api/v1/incidents" in body
     assert "/api/v1/jev/status" in body
     assert "/api/v1/runbooks" in body
+    assert "runbook_source" in body
+    assert "runbookSource" in body
+    assert "/api/v1/jev/exemplars" in body
+    assert "/api/v1/runbooks/drafts" in body
+    assert "deleteExemplar" in body
+    assert "promoteDraft" in body
+    assert "exemplar_count" in body
+    assert "force_slow_path" in body
+    assert "Run Deep LLM Triage" in body
+    assert "FAST_ASSIST" in body

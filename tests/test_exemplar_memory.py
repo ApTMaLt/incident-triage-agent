@@ -337,3 +337,204 @@ def test_sqlite_wal_exemplar_memory_multi_instance_sync_and_migration(tmp_path, 
     assert second["imported"] == 0
     assert second["total"] == 2
     assert json_src.exists()
+
+
+def test_normalize_runbook_source_and_safe_config_defaults():
+    """Suffix annotations are stripped cleanly and safe defaults (0.90, ttl=0, audit=0.05) apply."""
+    from src.core.config import Settings
+    from src.jev.exemplar_memory import normalize_runbook_source
+
+    assert normalize_runbook_source("postgresql_pool_exhaustion.md [Раздел: Symptoms] [+ Remediation]") == (
+        "postgresql_pool_exhaustion.md"
+    )
+    assert normalize_runbook_source("/app/data/runbooks/nginx_504.md [Section: Fix]") == "nginx_504.md"
+    assert normalize_runbook_source("redis_oom.md") == "redis_oom.md"
+    assert normalize_runbook_source("") == ""
+
+    fresh = Settings(_env_file=None)
+    assert fresh.jev_exemplar_sim_threshold == 0.90
+    assert fresh.jev_exemplar_ttl_days == 0
+    assert fresh.jev_audit_sample_rate == 0.05
+
+
+def test_exemplar_ttl_list_and_delete_sqlite_and_json(tmp_path, monkeypatch):
+    """TTL hides expired records without dropping them, list omits raw vectors, and delete syncs across workers."""
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setattr(settings, "jev_exemplar_ttl_days", 30)
+    old_ts = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
+
+    # JSON mode
+    jmem = ExemplarMemory(path=tmp_path / "ex.json")
+    rec_new = jmem.add(_unit_vec(51), runbook_source="nginx_504.md [Раздел: Symptoms]", label=1, service="nginx", signature="504")
+    rec_old = jmem.add(_unit_vec(52), runbook_source="nginx_502.md", label=1, service="nginx", signature="502")
+    assert rec_new is not None and rec_old is not None
+    assert rec_new.runbook_source == "nginx_504.md"
+
+    # Age rec_old directly to verify non-destructive TTL expiry filtering.
+    jmem._records[1] = jmem._records[1].__class__(**{**jmem._records[1].__dict__, "timestamp": old_ts})
+    assert len(jmem) == 1
+    assert jmem.lookup(_unit_vec(52), detected_service="nginx") is None
+    total_active, rows_active = jmem.list_records(limit=10, offset=0, include_expired=False)
+    total_all, rows_all = jmem.list_records(limit=10, offset=0, include_expired=True)
+    assert total_active == 1 and len(rows_active) == 1
+    assert total_all == 2 and len(rows_all) == 2
+    assert "embedding" not in rows_active[0]
+    assert jmem.delete(rec_new.id) is True
+    assert jmem.delete("does-not-exist") is False
+    assert len(jmem) == 0
+
+    # SQLite WAL mode + cross-connection delete sync
+    db_path = tmp_path / "ex.db"
+    wa = ExemplarMemory(path=db_path)
+    wb = ExemplarMemory(path=db_path)
+    try:
+        r1 = wa.add(_unit_vec(61), runbook_source="pg_lock.md", label=1, service="postgresql", signature="lock")
+        r2 = wa.add(_unit_vec(62), runbook_source="pg_old.md", label=1, service="postgresql", signature="old")
+        assert r1 is not None and r2 is not None
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("UPDATE exemplars SET timestamp = ? WHERE id = ?", (old_ts, r2.id))
+        conn.commit()
+        conn.close()
+        wa._init_sqlite_and_sync(force=True)
+        wb._init_sqlite_and_sync(force=True)
+        assert len(wb) == 1
+        assert wa.delete(r1.id) is True
+        assert len(wb) == 0
+        assert wb.delete(r1.id) is False
+    finally:
+        wa.close()
+        wb.close()
+
+
+def test_exemplar_crud_api_and_auth(tmp_path, monkeypatch):
+    """GET/DELETE /api/v1/jev/exemplars enforce API key auth, omit embeddings, and update /jev/status."""
+    monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
+    monkeypatch.setattr(settings, "jev_feedback_path", str(tmp_path / "fb.jsonl"))
+    monkeypatch.setattr(settings, "allow_unauthenticated", False)
+    monkeypatch.setattr(settings, "api_key", "secret-key")
+
+    mem = ExemplarMemory(path=tmp_path / "ex.db")
+    rec = mem.add(_unit_vec(71), runbook_source="redis_oom.md", label=1, service="redis", signature="OOM")
+    assert rec is not None
+
+    from src.api.routes import feedback as fb_route
+
+    monkeypatch.setattr(fb_route.jev_arbiter, "_exemplar_memory", mem)
+    try:
+        client = TestClient(app)
+        assert client.get("/api/v1/jev/exemplars").status_code == 401
+        assert client.delete(f"/api/v1/jev/exemplars/{rec.id}").status_code == 401
+
+        headers = {"X-API-Key": "secret-key"}
+        st = client.get("/api/v1/jev/status", headers=headers)
+        assert st.status_code == 200
+        assert st.json()["exemplar_count"] == 1
+
+        lst = client.get("/api/v1/jev/exemplars?limit=20&offset=0", headers=headers)
+        assert lst.status_code == 200
+        payload = lst.json()
+        assert payload["total"] == 1
+        assert payload["exemplars"][0]["id"] == rec.id
+        assert "embedding" not in payload["exemplars"][0]
+
+        assert client.delete("/api/v1/jev/exemplars/nonexistent", headers=headers).status_code == 404
+        assert client.delete(f"/api/v1/jev/exemplars/{rec.id}", headers=headers).status_code == 200
+        assert client.get("/api/v1/jev/status", headers=headers).json()["exemplar_count"] == 0
+    finally:
+        mem.close()
+
+
+def test_e2e_analyze_feedback_with_formatted_source_enables_fast_jev(tmp_path, monkeypatch):
+    """/api/v1/analyze -> positive /api/v1/feedback (suffixed runbook_source) -> repeat /api/v1/analyze hits FAST_JEV."""
+    from unittest.mock import patch
+
+    from src.agent.orchestrator import AgentOrchestrator
+    from src.api.dependencies import get_agent_orchestrator
+    from src.api.routes import feedback as fb_route
+
+    monkeypatch.setattr(settings, "allow_unauthenticated", True)
+    monkeypatch.setattr(settings, "api_key", "")
+    monkeypatch.setattr(settings, "jev_enabled", True)
+    monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
+    monkeypatch.setattr(settings, "jev_exemplar_sim_threshold", 0.90)
+    monkeypatch.setattr(settings, "jev_exemplar_margin", 0.05)
+    monkeypatch.setattr(settings, "jev_shadow_mode", False)
+    monkeypatch.setattr(settings, "jev_audit_sample_rate", 0.0)
+    monkeypatch.setattr(settings, "jev_feedback_path", str(tmp_path / "fb.jsonl"))
+
+    vec = _unit_vec(88)
+    mem = ExemplarMemory(path=tmp_path / "e2e_ex.db")
+    arbiter = SREJevArbiter(model_path=tmp_path / "none.json", exemplar_memory=mem)
+    orchestrator = AgentOrchestrator(arbiter=arbiter)
+
+    class _FakeVecStore:
+        def generate_embeddings(self, texts, is_query: bool = False):
+            return [vec.tolist() for _ in texts]
+
+    fake_match = {
+        "matches": [
+            {
+                "source_file": "postgresql_pool_exhaustion.md",
+                "title": "PostgreSQL Pool Exhaustion",
+                "formatted_source": "postgresql_pool_exhaustion.md [Раздел: Symptoms] [+ Remediation]",
+                "runbook_content": "## Remediation\n```bash\nsystemctl status postgresql\n```",
+                "remediation_content": "## Remediation\n```bash\nsystemctl status postgresql\n```",
+                "rrf_score": 0.03,
+                "bm25_rank": 1,
+                "relevance_distance": 0.08,
+            }
+        ]
+    }
+    slow_report_payload = {
+        "service_name": "postgresql",
+        "error_signature": "FATAL: sorry, too many clients already",
+        "root_cause": "Connection pool exhausted",
+        "severity": "CRITICAL",
+        "remediation_steps": ["Increase max_connections"],
+        "fix_commands": ["systemctl status postgresql"],
+        "runbook_relevant": True,
+    }
+
+    monkeypatch.setattr(fb_route, "jev_arbiter", arbiter)
+    app.dependency_overrides[get_shared_vector_store] = lambda: _FakeVecStore()
+    app.dependency_overrides[get_agent_orchestrator] = lambda: orchestrator
+    try:
+        client = TestClient(app)
+        with (
+            patch("src.agent.orchestrator.search_knowledge_base", return_value=fake_match),
+            patch("src.agent.orchestrator.check_service_health", return_value={"status": "HEALTHY", "host": "127.0.0.1", "port": 5432}),
+            patch("src.agent.tools.get_vector_store", return_value=_FakeVecStore()),
+            patch.object(orchestrator, "_request_structured_report", return_value=slow_report_payload),
+        ):
+            first = client.post(
+                "/api/v1/analyze",
+                json={"raw_log": "FATAL: sorry, too many clients already", "service": "postgresql"},
+            )
+            assert first.status_code == 200
+            first_data = first.json()
+            assert first_data["execution_route"] != "FAST_JEV"
+            assert "[Раздел:" in first_data["runbook_source"]
+
+            fb = client.post(
+                "/api/v1/feedback",
+                json={
+                    "cleaned_log": "FATAL: sorry, too many clients already",
+                    "service_name": "postgresql",
+                    "runbook_source": first_data["runbook_source"],
+                    "helpful": True,
+                    "synthesize_runbook": False,
+                },
+            )
+            assert fb.status_code == 201
+
+            second = client.post(
+                "/api/v1/analyze",
+                json={"raw_log": "FATAL: sorry, too many clients already", "service": "postgresql"},
+            )
+            assert second.status_code == 200
+            assert second.json()["execution_route"] == "FAST_JEV"
+    finally:
+        app.dependency_overrides.clear()
+        mem.close()
