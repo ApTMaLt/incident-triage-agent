@@ -39,11 +39,16 @@ class ReportFormatter:
             lines.append(f"🔌 <b>Сетевой сокет:</b> <code>{html.escape(str(report.service_health))}</code>")
 
         if report.execution_route:
-            route_badge = (
-                f"⚡ FAST_JEV ({report.processing_time_sec:.2f}s, conf={report.jev_confidence:.2f})"
-                if report.execution_route.value == "FAST_JEV"
-                else f"🧠 {report.execution_route.value} ({report.processing_time_sec:.1f}s)"
-            )
+            if report.execution_route.value == "FAST_JEV":
+                route_badge = f"⚡ FAST_JEV ({report.processing_time_sec:.2f}s, conf={report.jev_confidence:.2f})"
+            elif report.execution_route.value == "FAST_ASSIST":
+                route_badge = (
+                    f"🟡 FAST_ASSIST — предварительная SAFE_READONLY диагностика "
+                    f"({report.processing_time_sec:.2f}s, conf={report.jev_confidence:.2f}; "
+                    f"при необходимости запустите глубокий разбор LLM)"
+                )
+            else:
+                route_badge = f"🧠 {report.execution_route.value} ({report.processing_time_sec:.1f}s)"
             lines.append(f"🚦 <b>Маршрут:</b> <code>{html.escape(route_badge)}</code>")
 
         lines.extend(

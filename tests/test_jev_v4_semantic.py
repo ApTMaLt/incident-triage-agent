@@ -213,6 +213,7 @@ def test_orchestrator_try_fast_path_decouples_exemplar_from_mlp(monkeypatch, tmp
     )
     monkeypatch.setattr(orch_mod.settings, "jev_enabled", True)
     monkeypatch.setattr(orch_mod.settings, "jev_exemplar_enabled", True)
+    monkeypatch.setattr(orch_mod.settings, "jev_exemplar_sim_threshold", 0.80)
 
     orch = object.__new__(AgentOrchestrator)
     orch.arbiter = _FakeArbiter()
@@ -309,6 +310,7 @@ def test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut(monkeypatch, tmp_path)
     monkeypatch.setattr(orch_mod.runbook_reranker, "_get_scores", lambda q, docs: [-3.0])
     monkeypatch.setattr(orch_mod.settings, "jev_enabled", True)
     monkeypatch.setattr(orch_mod.settings, "jev_exemplar_enabled", True)
+    monkeypatch.setattr(orch_mod.settings, "jev_exemplar_sim_threshold", 0.80)
 
     monkeypatch.setattr(
         tools_mod,

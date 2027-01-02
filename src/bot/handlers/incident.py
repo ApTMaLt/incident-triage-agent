@@ -34,7 +34,7 @@ class IncidentBotService:
     def __init__(self) -> None:
         self._commands_cache: OrderedDict[int, list[str]] = OrderedDict()
         self._dangerous_cache: OrderedDict[int, list[str]] = OrderedDict()
-        self._feedback_context_cache: OrderedDict[int, tuple[str, str]] = OrderedDict()
+        self._feedback_context_cache: OrderedDict[int, tuple[str, str, str]] = OrderedDict()
 
     def cache_commands(self, message_id: int, commands: list[str]) -> None:
         """Store fix commands in a bounded LRU cache keyed by Telegram message_id."""
@@ -54,15 +54,25 @@ class IncidentBotService:
         while len(self._dangerous_cache) > self._MAX_CACHED_COMMANDS:
             self._dangerous_cache.popitem(last=False)
 
-    def cache_feedback_context(self, message_id: int, raw_log: str, service_name: str) -> None:
-        """Store original raw_log and detected service name for truthful positive feedback submission."""
-        self._feedback_context_cache[message_id] = (raw_log[:2000], service_name or "unknown")
+    def cache_feedback_context(
+        self,
+        message_id: int,
+        raw_log: str,
+        service_name: str,
+        runbook_source: str = "",
+    ) -> None:
+        """Store original raw_log, service name, and matched runbook_source for truthful positive feedback."""
+        self._feedback_context_cache[message_id] = (
+            raw_log[:2000],
+            service_name or "unknown",
+            runbook_source or "",
+        )
         self._feedback_context_cache.move_to_end(message_id)
         while len(self._feedback_context_cache) > self._MAX_CACHED_COMMANDS:
             self._feedback_context_cache.popitem(last=False)
 
-    def get_feedback_context(self, message_id: int) -> tuple[str, str] | None:
-        """Retrieve cached (raw_log, service_name) for a previously sent report message."""
+    def get_feedback_context(self, message_id: int) -> tuple[str, str, str] | None:
+        """Retrieve cached (raw_log, service_name, runbook_source) for a previously sent report message."""
         return self._feedback_context_cache.get(message_id)
 
     def get_cached_commands(self, message_id: int) -> list[str] | None:
@@ -168,7 +178,12 @@ class IncidentBotService:
             sent_msg = await self.send_safe_report(message, formatted_msg, keyboard)
             self.cache_commands(sent_msg.message_id, report.fix_commands)
             self.cache_dangerous_commands(sent_msg.message_id, review_commands)
-            self.cache_feedback_context(sent_msg.message_id, raw_log, report.service_name)
+            self.cache_feedback_context(
+                sent_msg.message_id,
+                raw_log,
+                report.service_name,
+                runbook_source=report.runbook_source,
+            )
         except (IncidentTriageError, RuntimeError, ValueError, KeyError, OSError, TelegramAPIError):
             logger.exception("Error processing user log")
             await message.answer("❌ Не удалось обработать инцидент. Попробуйте позже или проверьте /health.")
@@ -277,7 +292,7 @@ async def handle_positive_feedback(callback: types.CallbackQuery):
     if context is None:
         await callback.answer("Кэш исходного лога истёк (бот перезапускался).", show_alert=True)
         return
-    raw_log, service_name = context
+    raw_log, service_name, runbook_source = context
     commands = incident_bot_service.get_cached_commands(callback.message.message_id) or []
     try:
         await api_client.submit_feedback(
@@ -285,6 +300,7 @@ async def handle_positive_feedback(callback: types.CallbackQuery):
             service_name=service_name,
             helpful=True,
             fix_commands=commands,
+            runbook_source=runbook_source or None,
             synthesize_runbook=False,
         )
         await callback.answer("Спасибо! Кейс сохранён для дообучения.")

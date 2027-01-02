@@ -16,7 +16,7 @@ import numpy as np
 from src.agent.command_extractor import extract_fenced_commands
 from src.agent.report_builder import finalize_report
 from src.core.config import settings
-from src.jev.exemplar_memory import ExemplarMemory
+from src.jev.exemplar_memory import ExemplarMemory, normalize_runbook_source
 from src.jev.features import (
     EMBEDDING_DIM,
     SCALAR_FEATURE_COUNT,
@@ -24,11 +24,12 @@ from src.jev.features import (
     V4_NO_EXEMPLAR_FEATURE_COUNT,
     V4_RERANK_FEATURE_COUNT,
     V4_SCALAR_FEATURE_COUNT,
+    AuxRoutingSignals,
     RetrievalSignals,
     build_feature_vector,
     build_pair_feature_vector,
 )
-from src.schemas.incident import ExecutionRoute, IncidentReport
+from src.schemas.incident import ExecutionRoute, IncidentReport, RiskLevel
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,8 @@ class JevModelArtifact:
     uses_reranker: bool = False
     pair_mode: str | None = None
     requires_onnx: bool = False
+    runbook_bg_stats: dict[str, list[float]] | None = None
+    tau_assist: float | None = None
 
     @property
     def requires_reranker(self) -> bool:
@@ -184,6 +187,10 @@ class JevModelArtifact:
             payload["pair_mode"] = self.pair_mode
         if self.requires_onnx:
             payload["requires_onnx"] = True
+        if self.runbook_bg_stats is not None:
+            payload["runbook_bg_stats"] = self.runbook_bg_stats
+        if self.tau_assist is not None:
+            payload["tau_assist"] = self.tau_assist
         return payload
 
     @classmethod
@@ -222,6 +229,12 @@ class JevModelArtifact:
             uses_reranker=bool(payload.get("uses_reranker", False)),
             pair_mode=str(payload["pair_mode"]).strip() if payload.get("pair_mode") else None,
             requires_onnx=bool(payload.get("requires_onnx", False)),
+            runbook_bg_stats=(
+                {str(k): [float(v[0]), float(v[1])] for k, v in payload["runbook_bg_stats"].items() if isinstance(v, list) and len(v) >= 2}
+                if isinstance(payload.get("runbook_bg_stats"), dict)
+                else None
+            ),
+            tau_assist=float(payload["tau_assist"]) if payload.get("tau_assist") is not None else None,
         )
 
 
@@ -334,7 +347,7 @@ class SREJevArbiter:
             return None
         sim_thr = settings.jev_exemplar_sim_threshold
         margin_thr = settings.jev_exemplar_margin
-        top_name = Path(top_source).name
+        top_name = normalize_runbook_source(top_source)
 
         # Competing/stronger negative exemplar blocks FAST_PATH unconditionally.
         if match.best_neg_sim >= sim_thr and (match.best_pos_sim - match.best_neg_sim) < margin_thr:
@@ -347,7 +360,7 @@ class SREJevArbiter:
         if (
             match.best_pos_sim >= sim_thr
             and (match.best_pos_sim - match.best_neg_sim) >= margin_thr
-            and match.best_pos_source == top_name
+            and normalize_runbook_source(match.best_pos_source) == top_name
         ):
             return RouteDecision(
                 route="FAST_PATH",
@@ -365,9 +378,25 @@ class SREJevArbiter:
         top_source: str | None = None,
         detected_service: str | None = None,
         doc_embedding: list[float] | np.ndarray | None = None,
+        aux_signals: AuxRoutingSignals | None = None,
+        exemplar_embedding: list[float] | np.ndarray | None = None,
         fingerprint: dict[str, Any] | None = None,
     ) -> RouteDecision:
-        # Hard safety net: never auto-route a runbook whose service explicitly contradicts detected_service.
+        # Hard safety nets: never auto-route on service mismatch, unmatched config drift, or upstream cascade.
+        if aux_signals is not None and aux_signals.has_unmatched_config_drift >= 0.5:
+            return RouteDecision(
+                route="SAFE_ABSTAIN",
+                confidence=0.0,
+                reason="config_drift_unmatched_blocked",
+                agreement_passed=False,
+            )
+        if aux_signals is not None and aux_signals.cascade_upstream_detected >= 0.5:
+            return RouteDecision(
+                route="SAFE_ABSTAIN",
+                confidence=0.0,
+                reason="cascade_upstream_blocked",
+                agreement_passed=False,
+            )
         if signals.service_mismatch >= 0.5:
             confidence = 0.0
             with self._lock:
@@ -384,8 +413,9 @@ class SREJevArbiter:
             )
 
         # Layer 2: Instant 1-shot non-parametric Exemplar Memory (zero retraining, zero dilution).
+        ex_vec = exemplar_embedding if exemplar_embedding is not None else embedding
         exemplar_decision = self._check_exemplar_memory(
-            embedding,
+            ex_vec,
             signals,
             top_source=top_source,
             detected_service=detected_service,
@@ -446,6 +476,20 @@ class SREJevArbiter:
                 reason="calibrated_confidence_and_rrf_agreement",
                 agreement_passed=True,
             )
+        active_tau_assist = (
+            model.tau_assist if model.tau_assist is not None else float(getattr(settings, "jev_assist_threshold", 0.55))
+        )
+        if (
+            bool(getattr(settings, "jev_assist_enabled", False))
+            and agreement_passed
+            and active_tau_assist <= confidence < active_tau_hi
+        ):
+            return RouteDecision(
+                route="FAST_ASSIST",
+                confidence=round(confidence, 4),
+                reason="gray_zone_fast_assist",
+                agreement_passed=agreement_passed,
+            )
         if model.tau_lo is not None and confidence <= model.tau_lo:
             return RouteDecision(
                 route="SAFE_ABSTAIN",
@@ -470,6 +514,8 @@ class SREJevArbiter:
         top_source: str | None = None,
         detected_service: str | None = None,
         doc_embedding: list[float] | np.ndarray | None = None,
+        aux_signals: AuxRoutingSignals | None = None,
+        exemplar_embedding: list[float] | np.ndarray | None = None,
         fingerprint: dict[str, Any] | None = None,
     ) -> RouteDecision:
         """Evaluate routing decision under hard SLA timeout; fail safe to SLOW_PATH on error/timeout."""
@@ -482,12 +528,16 @@ class SREJevArbiter:
             top_source is not None
             or detected_service is not None
             or doc_embedding is not None
+            or aux_signals is not None
+            or exemplar_embedding is not None
             or fingerprint is not None
         ):
             call_kwargs = {
                 "top_source": top_source,
                 "detected_service": detected_service,
                 "doc_embedding": doc_embedding,
+                "aux_signals": aux_signals,
+                "exemplar_embedding": exemplar_embedding,
                 "fingerprint": fingerprint,
             }
         # Fast inline path for compact scalar (8/11d) and linear pair_mode (3084d dot product, <0.2ms)
@@ -589,6 +639,50 @@ class SREJevArbiter:
                 "fingerprint_status": fingerprint_status,
                 "probe_status": probe_status,
                 "probe_reason": probe_reason,
+            }
+        )
+
+    @staticmethod
+    def build_fast_assist_report(
+        service_name: str,
+        error_signature: str,
+        top_match: dict[str, Any],
+        confidence: float,
+        processing_time_sec: float,
+        service_health: str | None = None,
+        raw_log: str = "",
+        env_context: dict[str, Any] | None = None,
+        probe_facts: Any = None,
+    ) -> IncidentReport:
+        """Build a gray-zone FAST_ASSIST report exposing strictly SAFE_READONLY diagnostic commands."""
+        base = SREJevArbiter.build_fast_path_report(
+            service_name=service_name,
+            error_signature=error_signature,
+            top_match=top_match,
+            confidence=confidence,
+            processing_time_sec=processing_time_sec,
+            service_health=service_health,
+            raw_log=raw_log,
+            env_context=env_context,
+            probe_facts=probe_facts,
+        )
+        readonly_items = [item for item in base.evaluated_commands if item.risk_level == RiskLevel.SAFE_READONLY]
+        readonly_cmds = [item.command for item in readonly_items]
+        source = base.runbook_source or "runbook.md"
+        return base.model_copy(
+            update={
+                "execution_route": ExecutionRoute.FAST_ASSIST,
+                "root_cause": (
+                    f"[Preliminary FAST_ASSIST — verify with deep LLM if needed] "
+                    f"Probable match: {source} (conf={confidence:.2f})."
+                ),
+                "fix_commands": readonly_cmds,
+                "evaluated_commands": readonly_items,
+                "dangerous_commands": [],
+                "agent_steps": [
+                    f"SRE-Jev (System 1): FAST_ASSIST confidence={confidence:.3f} -> {source} "
+                    f"(SAFE_READONLY only; {len(readonly_cmds)} commands kept; run deep LLM triage if unresolved)"
+                ],
             }
         )
 

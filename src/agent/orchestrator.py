@@ -164,6 +164,8 @@ class AgentOrchestrator:
         telemetry_grounded: bool = False,
         env_context: dict[str, Any] | None = None,
         probe_facts: ProbeResult | dict[str, Any] | None = None,
+        cascade_upstream_detected: bool = False,
+        l1_source_type: int = 0,
         telemetry: dict[str, Any] | None = None,
         incident_fingerprint: IncidentFingerprint | None = None,
         gate_info: dict[str, Any] | None = None,
@@ -181,6 +183,8 @@ class AgentOrchestrator:
             telemetry_grounded=telemetry_grounded,
             env_context=env_context,
             probe_facts=probe_facts,
+            cascade_upstream_detected=cascade_upstream_detected,
+            l1_source_type=l1_source_type,
             telemetry=telemetry,
             incident_fingerprint=incident_fingerprint,
             gate_info=gate_info,
@@ -347,6 +351,7 @@ class AgentOrchestrator:
         telemetry: dict[str, Any] | None = None,
         probe_facts: ProbeResult | dict[str, Any] | None = None,
         env_context: dict[str, Any] | None = None,
+        force_slow_path: bool = False,
     ) -> IncidentReport:
         """Run System-1 two-stage cascade (ExemplarMemory + SRE-Jev) -> System-2 LLM -> IncidentReport."""
         started_at = time.perf_counter()
@@ -375,6 +380,23 @@ class AgentOrchestrator:
             )
 
         telemetry_active_early = telemetry is not None and telemetry_loc.reason != "no_telemetry"
+        loc_reason = str(telemetry_loc.reason or "")
+        if "multimodal" in loc_reason:
+            l1_source_type = 3
+        elif "trace" in loc_reason:
+            l1_source_type = 2
+        elif telemetry_active_early and loc_reason != "healthy_telemetry":
+            l1_source_type = 1
+        else:
+            l1_source_type = 0
+        cascade_upstream = telemetry_active_early and (
+            loc_reason == "cascade_earliest_onset"
+            or (
+                bool(telemetry_loc.root_service)
+                and bool(text_service)
+                and str(telemetry_loc.root_service).lower() != str(text_service).lower()
+            )
+        )
         incident_fp = extract_incident_fingerprint(
             sanitized_log,
             service=resolved_service,
@@ -382,19 +404,27 @@ class AgentOrchestrator:
             probe_facts=probe_facts,
         )
         gate_info: dict[str, Any] = {"incident_fingerprint": incident_fp.to_dict()}
-        fast_report, jev_confidence, initial_matches, jev_route = self._try_fast_path(
-            sanitized_log,
-            resolved_service,
-            started_at,
-            telemetry_grounded=telemetry_active_early,
-            env_context=env_context,
-            probe_facts=probe_facts,
-            telemetry=telemetry,
-            incident_fingerprint=incident_fp,
-            gate_info=gate_info,
-        )
+        if force_slow_path:
+            fast_report, jev_confidence, initial_matches, jev_route = None, 0.0, [], "SLOW_PATH"
+        else:
+            fast_report, jev_confidence, initial_matches, jev_route = self._try_fast_path(
+                sanitized_log,
+                resolved_service,
+                started_at,
+                telemetry_grounded=telemetry_active_early,
+                env_context=env_context,
+                probe_facts=probe_facts,
+                cascade_upstream_detected=cascade_upstream,
+                l1_source_type=l1_source_type,
+                telemetry=telemetry,
+                incident_fingerprint=incident_fp,
+                gate_info=gate_info,
+            )
         if fast_report is not None:
-            metrics_registry.record_inference_duration(time.perf_counter() - started_at, route="FAST_JEV")
+            metrics_registry.record_inference_duration(
+                time.perf_counter() - started_at,
+                route=fast_report.execution_route.value,
+            )
             return fast_report
 
         system_prompt = (

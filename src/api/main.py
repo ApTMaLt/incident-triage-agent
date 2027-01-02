@@ -86,6 +86,10 @@ async def lifespan(_application: FastAPI):
 
     worker = threading.Thread(target=_alert_queue_worker, name="alert_queue_worker", daemon=True)
     worker.start()
+    from src.jev.stage15_verifier import stage15_verifier
+
+    if settings.jev_stage15_enabled:
+        stage15_verifier.warmup()
     logger.info("AIOps Triage API is ready to accept requests.")
     yield
     stop_event.set()
@@ -96,6 +100,7 @@ async def lifespan(_application: FastAPI):
     from src.jev.arbiter import jev_arbiter
 
     jev_arbiter.close()
+    stage15_verifier.close()
     logger.info("Shutting down AIOps Triage API.")
 
 

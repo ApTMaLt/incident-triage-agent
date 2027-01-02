@@ -77,6 +77,7 @@ def analyze_incident_log(
         report = orchestrator.analyze_incident(
             raw_log=payload.raw_log,
             service=payload.service,
+            force_slow_path=payload.force_slow_path,
         )
         try:
             store.record_incident(report, source="api")

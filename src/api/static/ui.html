@@ -100,6 +100,28 @@
       </div>
     </div>
 
+    <div class="grid">
+      <div class="card">
+        <h2>Exemplar Memory (<span id="exemplar-count">0</span>)</h2>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Service</th><th>Label</th><th>Runbook</th><th>Action</th></tr></thead>
+            <tbody id="exemplars-body"><tr><td colspan="4" class="muted">Loading...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Draft Runbooks (<span id="draft-count">0</span>)</h2>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>File</th><th>Preview</th><th>Action</th></tr></thead>
+            <tbody id="drafts-body"><tr><td colspan="3" class="muted">Loading...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
     <div class="card" style="margin-bottom: 16px;">
       <h2>HITL Approval Audit</h2>
       <div class="scroll">
@@ -150,6 +172,7 @@
           <div>Version: <code>${esc(data.model_version)}</code></div>
           <div>Threshold: <code>${esc(data.confidence_threshold)}</code></div>
           <div>Human feedback samples: <code>${esc(data.feedback_count)}</code></div>
+          <div>Active exemplars: <code>${esc(data.exemplar_count ?? 0)}</code></div>
         `;
       } catch (err) {
         box.textContent = "Failed to load status: " + err;
@@ -263,6 +286,7 @@
             error_signature: lastAnalyzeContext.errorSignature,
             root_cause: lastAnalyzeContext.rootCause,
             fix_commands: lastAnalyzeContext.fixCommands,
+            runbook_source: lastAnalyzeContext.runbookSource || null,
             helpful,
             synthesize_runbook: false
           })
@@ -274,6 +298,7 @@
         }
         fbOut.innerHTML = `<span class="badge b-ok">Feedback recorded (${helpful ? "helpful" : "needs LLM"})</span>`;
         loadJevStatus();
+        loadExemplars();
       } catch (err) {
         fbOut.innerHTML = `<span class="badge b-err">${esc(err)}</span>`;
       }
@@ -302,7 +327,7 @@
       }
     }
 
-    async function runAnalyze() {
+    async function runAnalyze(forceSlowPath = false) {
       const btn = document.getElementById("analyze-btn");
       const out = document.getElementById("analyze-output");
       const rawLog = document.getElementById("log-input").value.trim();
@@ -313,14 +338,14 @@
         return;
       }
       btn.disabled = true;
-      out.innerHTML = `<span class="muted">Analyzing...</span>`;
+      out.innerHTML = `<span class="muted">${forceSlowPath ? "Running deep LLM triage..." : "Analyzing..."}</span>`;
       try {
         const headers = { "Content-Type": "application/json" };
         if (apiKey) headers["X-API-Key"] = apiKey;
         const resp = await fetch("/api/v1/analyze", {
           method: "POST",
           headers,
-          body: JSON.stringify({ raw_log: rawLog, service })
+          body: JSON.stringify({ raw_log: rawLog, service, force_slow_path: Boolean(forceSlowPath) })
         });
         const data = await resp.json();
         if (!resp.ok) {
@@ -330,23 +355,30 @@
         const cmdsHtml = (data.evaluated_commands || []).map(item =>
           `<div>${riskBadge(item.risk_level)} <code>${esc(item.command)}</code></div>`
         ).join("");
+        const isAssist = data.execution_route === "FAST_ASSIST";
+        const routeBadgeClass = isAssist ? "b-warn" : "b-ok";
+        const deepBtnHtml = isAssist
+          ? `<button type="button" onclick="runAnalyze(true)" style="background:#f59e0b;color:#0b1220;">Run Deep LLM Triage</button>`
+          : "";
         lastAnalyzeContext = {
           rawLog,
           serviceName: data.service_name || service || "unknown",
           errorSignature: data.error_signature || "",
           rootCause: data.root_cause || "",
-          fixCommands: data.fix_commands || []
+          fixCommands: data.fix_commands || [],
+          runbookSource: data.runbook_source || ""
         };
         out.innerHTML = `
           <div>
-            <span class="badge b-ok">${esc(data.execution_route)}</span>
+            <span class="badge ${routeBadgeClass}">${esc(data.execution_route)}</span>
             <span class="badge b-warn">${esc(data.severity)}</span>
             <span class="muted">${esc(data.processing_time_sec)}s | conf=${esc(data.jev_confidence)}</span>
           </div>
           <p><strong>${esc(data.service_name)}</strong>: ${esc(data.root_cause)}</p>
           <div class="muted">Runbook: <code>${esc(data.runbook_source)}</code></div>
           <div style="margin-top:8px;">${cmdsHtml}</div>
-          <div style="margin-top:10px; display:flex; gap:8px; align-items:center;">
+          <div style="margin-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            ${deepBtnHtml}
             <button type="button" onclick="sendFeedback(true)">&#x1F44D; Helpful</button>
             <button type="button" onclick="sendFeedback(false)" style="background:#334155;color:#e2e8f0;">&#x1F44E; Not Helpful</button>
             <span id="feedback-output"></span>
@@ -361,10 +393,101 @@
       }
     }
 
+    async function loadExemplars() {
+      const tbody = document.getElementById("exemplars-body");
+      const countEl = document.getElementById("exemplar-count");
+      if (!tbody) return;
+      try {
+        const resp = await fetch("/api/v1/jev/exemplars?limit=50", { headers: apiHeaders() });
+        const data = await resp.json();
+        if (!resp.ok) {
+          tbody.innerHTML = `<tr><td colspan="4" class="muted">HTTP ${resp.status}: ${esc(data.message || data.detail)}</td></tr>`;
+          return;
+        }
+        if (countEl) countEl.textContent = data.total ?? 0;
+        const rows = data.exemplars || [];
+        if (!rows.length) {
+          tbody.innerHTML = `<tr><td colspan="4" class="muted">No exemplars stored yet.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = rows.map(item => `
+          <tr>
+            <td><code>${esc(item.service || "-")}</code></td>
+            <td><span class="badge ${item.label === 1 ? "b-ok" : "b-err"}">${item.label === 1 ? "+1" : "0"}</span></td>
+            <td><code>${esc(item.runbook_source || "-")}</code></td>
+            <td><button type="button" data-id="${esc(item.id)}" onclick="deleteExemplar(this.dataset.id)" style="background:#334155;color:#e2e8f0;padding:4px 8px;font-size:0.75rem;">Delete</button></td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="4" class="muted">Failed: ${esc(err)}</td></tr>`;
+      }
+    }
+
+    async function deleteExemplar(exemplarId) {
+      if (!exemplarId) return;
+      try {
+        const resp = await fetch(`/api/v1/jev/exemplars/${encodeURIComponent(exemplarId)}`, {
+          method: "DELETE",
+          headers: apiHeaders()
+        });
+        if (!resp.ok) return;
+        loadExemplars();
+        loadJevStatus();
+      } catch (err) {
+        console.error("Failed to delete exemplar:", err);
+      }
+    }
+
+    async function loadDrafts() {
+      const tbody = document.getElementById("drafts-body");
+      const countEl = document.getElementById("draft-count");
+      if (!tbody) return;
+      try {
+        const resp = await fetch("/api/v1/runbooks/drafts", { headers: apiHeaders() });
+        const data = await resp.json();
+        if (!resp.ok) {
+          tbody.innerHTML = `<tr><td colspan="3" class="muted">HTTP ${resp.status}: ${esc(data.message || data.detail)}</td></tr>`;
+          return;
+        }
+        if (countEl) countEl.textContent = data.total ?? 0;
+        const rows = data.drafts || [];
+        if (!rows.length) {
+          tbody.innerHTML = `<tr><td colspan="3" class="muted">No draft runbooks awaiting review.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = rows.map(item => `
+          <tr>
+            <td><code>${esc(item.filename)}</code></td>
+            <td class="muted">${esc((item.preview || "").slice(0, 120))}</td>
+            <td><button type="button" data-filename="${esc(item.filename)}" onclick="promoteDraft(this.dataset.filename)" style="padding:4px 8px;font-size:0.75rem;">Promote</button></td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="3" class="muted">Failed: ${esc(err)}</td></tr>`;
+      }
+    }
+
+    async function promoteDraft(filename) {
+      if (!filename) return;
+      try {
+        const resp = await fetch(`/api/v1/runbooks/drafts/${encodeURIComponent(filename)}/promote`, {
+          method: "POST",
+          headers: apiHeaders()
+        });
+        if (!resp.ok) return;
+        loadDrafts();
+        loadRunbooks();
+      } catch (err) {
+        console.error("Failed to promote draft:", err);
+      }
+    }
+
     function refreshAll() {
       loadJevStatus();
       loadIncidents();
       loadRunbooks();
+      loadExemplars();
+      loadDrafts();
       loadApprovals();
       loadTopology();
     }

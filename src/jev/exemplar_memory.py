@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,39 @@ from src.core.sanitizer import sanitize_log
 from src.jev.features import EMBEDDING_DIM, _canonical_service
 
 logger = logging.getLogger(__name__)
+
+_SOURCE_ANNOTATION_RE = re.compile(r"\s*\[[^\]]*\].*$")
+_VALID_RUNBOOK_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.md$", re.IGNORECASE)
+
+
+def normalize_runbook_source(raw: str | None) -> str:
+    """Strip bracketed section/annotation suffixes and return a valid .md basename (or '' if invalid)."""
+    if not raw:
+        return ""
+    cleaned = _SOURCE_ANNOTATION_RE.sub("", str(raw).strip()).strip()
+    if not cleaned:
+        return ""
+    basename = Path(cleaned.replace("\\", "/")).name
+    if not _VALID_RUNBOOK_NAME_RE.fullmatch(basename):
+        return ""
+    return basename
+
+
+def _is_exemplar_expired(timestamp: str, ttl_days: int) -> bool:
+    """Return True when ttl_days > 0 and an ISO-8601 timestamp predates the cutoff."""
+    if ttl_days <= 0 or not timestamp:
+        return False
+    try:
+        raw_ts = timestamp.strip()
+        if raw_ts.endswith("Z"):
+            raw_ts = raw_ts[:-1] + "+00:00"
+        parsed = datetime.fromisoformat(raw_ts)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=ttl_days)
+        return parsed < cutoff
+    except ValueError:
+        return False
 
 
 def _normalize_vector(embedding: list[float] | np.ndarray, expected_dim: int | None = None) -> np.ndarray | None:
@@ -51,6 +85,7 @@ class ExemplarRecord:
     embedding: list[float]
     timestamp: str
     source: str = "human_feedback"
+    origin: str = "human_verified"
     fingerprint: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -63,6 +98,7 @@ class ExemplarRecord:
             "embedding": [round(float(v), 6) for v in self.embedding],
             "timestamp": self.timestamp,
             "source": self.source,
+            "origin": self.origin,
             "fingerprint": self.fingerprint,
         }
 
@@ -80,6 +116,8 @@ class ExemplarRecord:
         runbook_source = str(payload.get("runbook_source") or "").strip()
         if not runbook_source and label == 1:
             return None
+        raw_origin = str(payload.get("origin") or "human_verified").strip()
+        origin = raw_origin if raw_origin in {"human_verified", "teacher_expanded"} else "human_verified"
         raw_fp = payload.get("fingerprint")
         fingerprint = coerce_fingerprint_dict(raw_fp) if isinstance(raw_fp, dict) else None
         return cls(
@@ -91,6 +129,7 @@ class ExemplarRecord:
             embedding=[float(v) for v in vec],
             timestamp=str(payload.get("timestamp") or ""),
             source=str(payload.get("source") or "human_feedback"),
+            origin=origin,
             fingerprint=fingerprint,
         )
 
@@ -123,6 +162,7 @@ class ExemplarMemory:
         *,
         embedding_model: str | None = None,
         embedding_dim: int | None = None,
+        ttl_days: int | None = None,
     ) -> None:
         self._lock = threading.RLock()
         self._path = Path(path) if path is not None else None
@@ -130,6 +170,7 @@ class ExemplarMemory:
         self._conn: sqlite3.Connection | None = None
         self._loaded_version: int = -1
         self._max_exemplars = max(1, int(max_exemplars))
+        self._ttl_days = ttl_days
         self._embedding_model = embedding_model or settings.embedding_model
         self._embedding_dim: int | None = embedding_dim
         self._model_mismatch: bool = False
@@ -140,6 +181,14 @@ class ExemplarMemory:
                 self._init_sqlite_and_sync(force=True)
             else:
                 self._load_if_exists()
+
+    def _effective_record_ttl(self, origin: str) -> int:
+        if origin == "teacher_expanded":
+            return max(0, int(getattr(settings, "jev_teacher_expansion_ttl_days", 30)))
+        return self._effective_ttl_days()
+
+    def _is_record_expired(self, rec: ExemplarRecord) -> bool:
+        return _is_exemplar_expired(rec.timestamp, self._effective_record_ttl(rec.origin))
 
     @property
     def embedding_model(self) -> str:
@@ -193,11 +242,14 @@ class ExemplarMemory:
                     dim INTEGER NOT NULL,
                     timestamp TEXT NOT NULL,
                     source TEXT NOT NULL,
+                    origin TEXT NOT NULL DEFAULT 'human_verified',
                     fingerprint_json TEXT
                 );
                 """
             )
             columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(exemplars)").fetchall()}
+            if "origin" not in columns:
+                conn.execute("ALTER TABLE exemplars ADD COLUMN origin TEXT NOT NULL DEFAULT 'human_verified'")
             if "fingerprint_json" not in columns:
                 conn.execute("ALTER TABLE exemplars ADD COLUMN fingerprint_json TEXT")
             self._conn = conn
@@ -245,7 +297,7 @@ class ExemplarMemory:
             rows = conn.execute(
                 """
                 SELECT id, service, runbook_source, label, sanitized_signature,
-                       embedding_blob, dim, timestamp, source, fingerprint_json
+                       embedding_blob, dim, timestamp, source, origin, fingerprint_json
                 FROM exemplars
                 ORDER BY seq ASC
                 """
@@ -285,6 +337,7 @@ class ExemplarMemory:
                         embedding=[float(v) for v in vec],
                         timestamp=str(row["timestamp"]),
                         source=str(row["source"]),
+                        origin=str(row["origin"] or "human_verified"),
                         fingerprint=fingerprint,
                     )
                 )
@@ -324,8 +377,8 @@ class ExemplarMemory:
                 """
                 INSERT OR IGNORE INTO exemplars
                     (id, service, runbook_source, label, sanitized_signature,
-                     embedding_blob, dim, timestamp, source, fingerprint_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     embedding_blob, dim, timestamp, source, origin, fingerprint_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     rec.id,
@@ -337,6 +390,7 @@ class ExemplarMemory:
                     int(vec.size),
                     rec.timestamp,
                     rec.source,
+                    rec.origin,
                     json.dumps(rec.fingerprint, ensure_ascii=False, sort_keys=True) if rec.fingerprint else None,
                 ),
             )
@@ -368,11 +422,86 @@ class ExemplarMemory:
             conn.execute("ROLLBACK")
             raise
 
+    def _effective_ttl_days(self) -> int:
+        if self._ttl_days is not None:
+            return max(0, int(self._ttl_days))
+        return max(0, int(getattr(settings, "jev_exemplar_ttl_days", 0)))
+
     def __len__(self) -> int:
         with self._lock:
             if self._use_sqlite:
                 self._init_sqlite_and_sync()
-            return len(self._records)
+            return sum(1 for r in self._records if not self._is_record_expired(r))
+
+    def list_records(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        include_expired: bool = False,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """Return (total, page_items) metadata rows without raw embedding vectors (newest first)."""
+        with self._lock:
+            if self._use_sqlite:
+                self._init_sqlite_and_sync()
+            rows: list[dict[str, Any]] = []
+            for rec in reversed(self._records):
+                expired = self._is_record_expired(rec)
+                if expired and not include_expired:
+                    continue
+                rows.append(
+                    {
+                        "id": rec.id,
+                        "service": rec.service,
+                        "runbook_source": rec.runbook_source,
+                        "label": int(rec.label),
+                        "sanitized_signature": rec.sanitized_signature,
+                        "timestamp": rec.timestamp,
+                        "source": rec.source,
+                        "origin": rec.origin,
+                        "expired": expired,
+                    }
+                )
+        total = len(rows)
+        safe_offset = max(0, int(offset))
+        safe_limit = max(1, int(limit))
+        return total, rows[safe_offset : safe_offset + safe_limit]
+
+    def delete(self, exemplar_id: str) -> bool:
+        """Atomically remove an exemplar by id from SQLite WAL or JSON storage."""
+        target_id = str(exemplar_id or "").strip()
+        if not target_id:
+            return False
+        with self._lock:
+            if self._use_sqlite:
+                conn = self._get_sqlite_conn()
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    cur = conn.execute("DELETE FROM exemplars WHERE id = ?", (target_id,))
+                    deleted = int(cur.rowcount or 0) > 0
+                    if deleted:
+                        meta = self._read_sqlite_meta(conn)
+                        next_version = int(meta.get("version", "0")) + 1
+                        conn.execute(
+                            "INSERT OR REPLACE INTO exemplar_meta (key, value) VALUES ('version', ?)",
+                            (str(next_version),),
+                        )
+                    conn.execute("COMMIT")
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
+                if deleted:
+                    self._init_sqlite_and_sync(force=True)
+                return deleted
+
+            before = len(self._records)
+            self._records = [r for r in self._records if r.id != target_id]
+            deleted = len(self._records) < before
+            if deleted:
+                self._rebuild_matrix()
+                if self._path is not None:
+                    self._save_atomic()
+            return deleted
 
     def _rebuild_matrix(self) -> None:
         if not self._records:
@@ -449,6 +578,7 @@ class ExemplarMemory:
         service: str | None = None,
         signature: str = "",
         source: str = "human_feedback",
+        origin: str = "human_verified",
         persist: bool = True,
         fingerprint: dict[str, Any] | IncidentFingerprint | None = None,
     ) -> ExemplarRecord | None:
@@ -458,9 +588,10 @@ class ExemplarMemory:
             return None
         if self._embedding_dim is None:
             self._embedding_dim = int(vec.size)
-        clean_source = Path(str(runbook_source or "").strip()).name
+        clean_source = normalize_runbook_source(runbook_source)
         if label == 1 and not clean_source:
             return None
+        clean_origin = origin if origin in {"human_verified", "teacher_expanded"} else "human_verified"
         rec = ExemplarRecord(
             id=uuid.uuid4().hex[:12],
             service=_canonical_service(service),
@@ -470,6 +601,7 @@ class ExemplarMemory:
             embedding=[float(v) for v in vec],
             timestamp=datetime.now(timezone.utc).isoformat(),
             source=sanitize_log(source)[:64] or "human_feedback",
+            origin=clean_origin,
             fingerprint=coerce_fingerprint_dict(fingerprint),
         )
         with self._lock:
@@ -510,13 +642,20 @@ class ExemplarMemory:
             sims = self._matrix @ vec
             records = self._records
 
-        best_pos_sim = -1.0
-        best_pos_source: str | None = None
-        best_pos_sig: str | None = None
-        best_neg_sim = -1.0
-        best_neg_source: str | None = None
+        h_pos_sim = -1.0
+        h_pos_source: str | None = None
+        h_pos_sig: str | None = None
+        h_neg_sim = -1.0
+        h_neg_source: str | None = None
+        t_pos_sim = -1.0
+        t_pos_source: str | None = None
+        t_pos_sig: str | None = None
+        t_neg_sim = -1.0
+        t_neg_source: str | None = None
 
         for idx, rec in enumerate(records):
+            if self._is_record_expired(rec):
+                continue
             # Service compatibility: when detected_service is known, never match an exemplar from another service.
             if canon_svc is not None and rec.service is not None and rec.service != canon_svc:
                 continue
@@ -525,13 +664,39 @@ class ExemplarMemory:
                 if rec_fp is not None and compare_fingerprints(query_fp, rec_fp).status == "mismatch":
                     continue
             sim = float(sims[idx])
-            if rec.label == 1 and sim > best_pos_sim:
-                best_pos_sim = sim
-                best_pos_source = rec.runbook_source
-                best_pos_sig = rec.sanitized_signature
-            elif rec.label == 0 and sim > best_neg_sim:
-                best_neg_sim = sim
-                best_neg_source = rec.runbook_source
+            is_human = rec.origin != "teacher_expanded"
+            if rec.label == 1:
+                if is_human and sim > h_pos_sim:
+                    h_pos_sim, h_pos_source, h_pos_sig = sim, rec.runbook_source, rec.sanitized_signature
+                elif not is_human and sim > t_pos_sim:
+                    t_pos_sim, t_pos_source, t_pos_sig = sim, rec.runbook_source, rec.sanitized_signature
+            elif rec.label == 0:
+                if is_human and sim > h_neg_sim:
+                    h_neg_sim, h_neg_source = sim, rec.runbook_source
+                elif not is_human and sim > t_neg_sim:
+                    t_neg_sim, t_neg_source = sim, rec.runbook_source
+
+        # Precedence:
+        # - A human_verified positive always beats a tied/weaker teacher_expanded negative.
+        # - A strictly closer teacher_expanded negative moat (t_neg_sim > h_pos_sim) CAN still
+        #   block a weaker human_verified positive (e.g. sibling statement_timeout=0.96 vs lock_timeout=0.91).
+        # - A human_verified negative always beats a teacher_expanded positive.
+        sim_thr = float(getattr(settings, "jev_exemplar_sim_threshold", 0.90))
+        if h_pos_sim >= sim_thr or h_neg_sim >= sim_thr:
+            best_pos_sim, best_pos_source, best_pos_sig = h_pos_sim, h_pos_source, h_pos_sig
+            if t_neg_sim > h_pos_sim and t_neg_sim > h_neg_sim:
+                best_neg_sim, best_neg_source = t_neg_sim, t_neg_source
+            else:
+                best_neg_sim, best_neg_source = h_neg_sim, h_neg_source
+        else:
+            if h_pos_sim >= t_pos_sim:
+                best_pos_sim, best_pos_source, best_pos_sig = h_pos_sim, h_pos_source, h_pos_sig
+            else:
+                best_pos_sim, best_pos_source, best_pos_sig = t_pos_sim, t_pos_source, t_pos_sig
+            if h_neg_sim >= t_neg_sim:
+                best_neg_sim, best_neg_source = h_neg_sim, h_neg_source
+            else:
+                best_neg_sim, best_neg_source = t_neg_sim, t_neg_source
 
         if best_pos_sim < 0.0 and best_neg_sim < 0.0:
             return None
@@ -605,8 +770,8 @@ def migrate_json_to_sqlite(
                     """
                     INSERT OR IGNORE INTO exemplars
                         (id, service, runbook_source, label, sanitized_signature,
-                         embedding_blob, dim, timestamp, source, fingerprint_json)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         embedding_blob, dim, timestamp, source, origin, fingerprint_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         rec.id,
@@ -618,6 +783,7 @@ def migrate_json_to_sqlite(
                         int(vec.size),
                         rec.timestamp,
                         rec.source,
+                        rec.origin,
                         json.dumps(rec.fingerprint, ensure_ascii=False, sort_keys=True) if rec.fingerprint else None,
                     ),
                 )

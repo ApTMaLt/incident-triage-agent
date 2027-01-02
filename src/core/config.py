@@ -120,8 +120,26 @@ class Settings(BaseSettings):
     # Non-parametric Exemplar Memory (cosine kNN over verified feedback embeddings).
     jev_exemplar_enabled: bool = True
     jev_exemplar_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "exemplar_memory.db")
-    jev_exemplar_sim_threshold: float = 0.80
+    jev_exemplar_sim_threshold: float = 0.90
     jev_exemplar_margin: float = 0.05
+    jev_exemplar_ttl_days: int = Field(default=0, ge=0)
+    jev_exemplar_normalize_entities: bool = False
+    # Risk-tiered gray-zone routing (SAFE_READONLY diagnostics + escalation CTA).
+    jev_assist_enabled: bool = False
+    jev_assist_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
+    # Opt-in Stage-1.5 single-pair CPU cross-encoder verifier for gray-zone candidates
+    # (only multilingual model supported out of the box by fastembed 0.8.x).
+    jev_stage15_enabled: bool = False
+    jev_stage15_model: str = "jinaai/jina-reranker-v2-base-multilingual"
+    jev_stage15_min_p: float = Field(default=0.30, ge=0.0, le=1.0)
+    jev_stage15_fast_threshold: float = 0.85
+    jev_stage15_abstain_threshold: float = 0.15
+    jev_stage15_timeout_seconds: float = Field(default=0.8, gt=0.0)
+    # Opt-in bounded Teacher-LLM exemplar cluster expansion (shorter TTL, never overrides human_verified).
+    jev_teacher_expansion_enabled: bool = False
+    jev_teacher_expansion_ttl_days: int = Field(default=30, ge=0)
+    # Fraction of live FAST_PATH decisions sampled into jev_shadow_log_path for blind-spot auditing.
+    jev_audit_sample_rate: float = Field(default=0.05, ge=0.0, le=1.0)
 
     # Structural incident fingerprint gate before FAST_PATH.
     # strict: any incomplete fingerprint blocks FAST_PATH (fail-closed default);
