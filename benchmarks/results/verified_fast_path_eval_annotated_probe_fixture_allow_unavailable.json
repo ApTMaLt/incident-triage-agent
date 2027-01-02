@@ -1,0 +1,135 @@
+{
+  "generated_at": "2027-01-01T17:24:58.877001+00:00",
+  "runbooks_dir": "data/runbooks_annotated",
+  "policies": {
+    "fingerprint_policy": "strict",
+    "probe_policy": "allow_unavailable",
+    "probe_missing_policy": "allow"
+  },
+  "metric_definitions": {
+    "precision": "correct_fast_path_count / fast_path_count",
+    "fast_path_correct_share": "correct_fast_path_count / labeled (all labeled rows, including OOD rows without expected_runbook)",
+    "recall_labeled": "deprecated alias of fast_path_correct_share",
+    "recall": "deprecated alias of fast_path_correct_share",
+    "recall_baseline_correct": "correct_fast_path_count / baseline_correct_count",
+    "lost_from_fast_path_count": "baseline-correct FAST_PATH episodes blocked by the gate; they degrade from FAST_PATH to SLOW_PATH, not lost from the system",
+    "lost_correct_answers": "deprecated alias of lost_from_fast_path_count",
+    "probe_confirmed_fast_path_count": "FAST_PATH episodes with probe status confirmed",
+    "unconfirmed_fast_path_count": "FAST_PATH episodes without probe confirmation (not_declared or allow_unavailable)",
+    "probe_status_counts": "counts by probe status; populated only in fingerprint+probe mode",
+    "probe_not_declared_share": "probe not_declared count / total",
+    "probe_unavailable_share": "probe unavailable count / total",
+    "probe_timeout_share": "probe timeout count / total",
+    "probe_error_share": "probe error count / total"
+  },
+  "datasets": {
+    "annotated_probe": {
+      "rows": 100,
+      "modes": {
+        "baseline": {
+          "total": 100,
+          "labeled": 100,
+          "baseline_fast_path_count": 100,
+          "baseline_correct_count": 100,
+          "fast_path_count": 100,
+          "correct_fast_path_count": 100,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "lost_from_fast_path_count": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "recall_labeled": 1.0,
+          "fast_path_correct_share": 1.0,
+          "recall_baseline_correct": 1.0,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {},
+          "probe_status_counts": {},
+          "probe_scenario_counts": {},
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint_only": {
+          "total": 100,
+          "labeled": 100,
+          "baseline_fast_path_count": 100,
+          "baseline_correct_count": 100,
+          "fast_path_count": 100,
+          "correct_fast_path_count": 100,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "lost_from_fast_path_count": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "recall_labeled": 1.0,
+          "fast_path_correct_share": 1.0,
+          "recall_baseline_correct": 1.0,
+          "probe_confirmed_fast_path_count": 0,
+          "unconfirmed_fast_path_count": 0,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {
+            "match": 100
+          },
+          "probe_status_counts": {},
+          "probe_scenario_counts": {},
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "probe_timeout_share": 0.0,
+          "probe_error_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint+probe": {
+          "total": 100,
+          "labeled": 100,
+          "baseline_fast_path_count": 100,
+          "baseline_correct_count": 100,
+          "fast_path_count": 40,
+          "correct_fast_path_count": 40,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 60,
+          "lost_from_fast_path_count": 60,
+          "precision": 1.0,
+          "recall": 0.4,
+          "recall_labeled": 0.4,
+          "fast_path_correct_share": 0.4,
+          "recall_baseline_correct": 0.4,
+          "probe_confirmed_fast_path_count": 20,
+          "unconfirmed_fast_path_count": 20,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 60,
+          "fingerprint_status_counts": {
+            "match": 100
+          },
+          "probe_status_counts": {
+            "confirmed": 20,
+            "contradicted": 20,
+            "error": 20,
+            "timeout": 20,
+            "unavailable": 20
+          },
+          "probe_scenario_counts": {
+            "confirmed": 20,
+            "contradicted": 20,
+            "error": 20,
+            "timeout": 20,
+            "unavailable": 20
+          },
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.2,
+          "probe_timeout_share": 0.2,
+          "probe_error_share": 0.2,
+          "fingerprint_mismatch_fields": {}
+        }
+      }
+    }
+  }
+}

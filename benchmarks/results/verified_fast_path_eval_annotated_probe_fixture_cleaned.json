@@ -1,0 +1,84 @@
+{
+  "generated_at": "2027-01-01T15:20:02.701833+00:00",
+  "runbooks_dir": "data/runbooks_annotated",
+  "policies": {
+    "fingerprint_policy": "lenient",
+    "probe_policy": "abstain",
+    "probe_missing_policy": "allow"
+  },
+  "datasets": {
+    "annotated_probe": {
+      "rows": 40,
+      "modes": {
+        "baseline": {
+          "total": 40,
+          "labeled": 40,
+          "fast_path_count": 40,
+          "correct_fast_path_count": 40,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {},
+          "probe_status_counts": {},
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint_only": {
+          "total": 40,
+          "labeled": 40,
+          "fast_path_count": 40,
+          "correct_fast_path_count": 40,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {
+            "incomplete": 24,
+            "match": 16,
+            "not_evaluated": 40
+          },
+          "probe_status_counts": {
+            "not_evaluated": 40
+          },
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint+probe": {
+          "total": 40,
+          "labeled": 40,
+          "fast_path_count": 20,
+          "correct_fast_path_count": 20,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 20,
+          "precision": 1.0,
+          "recall": 0.5,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 20,
+          "fingerprint_status_counts": {
+            "incomplete": 24,
+            "match": 16,
+            "not_evaluated": 40
+          },
+          "probe_status_counts": {
+            "confirmed": 20,
+            "contradicted": 20,
+            "not_evaluated": 40
+          },
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        }
+      }
+    }
+  }
+}

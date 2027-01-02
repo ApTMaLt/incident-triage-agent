@@ -283,7 +283,11 @@ def test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut(monkeypatch, tmp_path)
                 {
                     "source_file": "nginx_504_gateway_timeout.md",
                     "title": "Nginx 504",
-                    "matched_content": "proxy timeout",
+                    "matched_content": (
+                        "proxy timeout\n\n```incident-fingerprint\n"
+                        '{"service": "nginx", "error_class": "timeout", "http_code": 504, '
+                        '"log_template": "nginx 504 gateway time-out"}\n```'
+                    ),
                     "rrf_score": 0.016,
                     "relevance_distance": 0.55,
                     "bm25_rank": None,
@@ -291,7 +295,11 @@ def test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut(monkeypatch, tmp_path)
                 {
                     "source_file": "nginx_502_bad_gateway.md",
                     "title": "Nginx 502",
-                    "matched_content": "upstream refused",
+                    "matched_content": (
+                        "upstream refused\n\n```incident-fingerprint\n"
+                        '{"service": "nginx", "error_class": "connection_refused", "http_code": 502, '
+                        '"log_template": "nginx 502 bad gateway"}\n```'
+                    ),
                     "rrf_score": 0.015,
                     "relevance_distance": 0.58,
                     "bm25_rank": 1,

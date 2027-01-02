@@ -1,0 +1,396 @@
+{
+  "generated_at": "2027-01-01T15:19:44.429105+00:00",
+  "runbooks_dir": "data/runbooks_annotated",
+  "policies": {
+    "fingerprint_policy": "lenient",
+    "probe_policy": "abstain",
+    "probe_missing_policy": "allow"
+  },
+  "datasets": {
+    "unseen_v3": {
+      "rows": 8,
+      "modes": {
+        "baseline": {
+          "total": 8,
+          "labeled": 3,
+          "fast_path_count": 0,
+          "correct_fast_path_count": 0,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {},
+          "probe_status_counts": {},
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint_only": {
+          "total": 8,
+          "labeled": 3,
+          "fast_path_count": 0,
+          "correct_fast_path_count": 0,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {
+            "not_evaluated": 8
+          },
+          "probe_status_counts": {
+            "not_evaluated": 8
+          },
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint+probe": {
+          "total": 8,
+          "labeled": 3,
+          "fast_path_count": 0,
+          "correct_fast_path_count": 0,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {
+            "not_evaluated": 8
+          },
+          "probe_status_counts": {
+            "not_evaluated": 8
+          },
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        }
+      }
+    },
+    "real_v5": {
+      "rows": 1200,
+      "modes": {
+        "baseline": {
+          "total": 1200,
+          "labeled": 115,
+          "fast_path_count": 128,
+          "correct_fast_path_count": 11,
+          "false_fast_path_count": 117,
+          "sibling_errors": 18,
+          "lost_correct_answers": 0,
+          "precision": 0.0859,
+          "recall": 0.0957,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {},
+          "probe_status_counts": {},
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint_only": {
+          "total": 1200,
+          "labeled": 115,
+          "fast_path_count": 47,
+          "correct_fast_path_count": 11,
+          "false_fast_path_count": 36,
+          "sibling_errors": 7,
+          "lost_correct_answers": 0,
+          "precision": 0.234,
+          "recall": 0.0957,
+          "blocked_by_fingerprint_count": 81,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {
+            "incomplete": 37,
+            "match": 10,
+            "mismatch": 81,
+            "not_evaluated": 1200
+          },
+          "probe_status_counts": {
+            "not_evaluated": 1200
+          },
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {
+            "error_class": 8,
+            "http_code": 5,
+            "service": 68
+          }
+        },
+        "fingerprint+probe": {
+          "total": 1200,
+          "labeled": 115,
+          "fast_path_count": 8,
+          "correct_fast_path_count": 2,
+          "false_fast_path_count": 6,
+          "sibling_errors": 2,
+          "lost_correct_answers": 9,
+          "precision": 0.25,
+          "recall": 0.0174,
+          "blocked_by_fingerprint_count": 81,
+          "blocked_by_probe_count": 65,
+          "fingerprint_status_counts": {
+            "incomplete": 37,
+            "match": 10,
+            "mismatch": 81,
+            "not_evaluated": 1200
+          },
+          "probe_status_counts": {
+            "not_declared": 63,
+            "not_evaluated": 1200,
+            "unavailable": 65
+          },
+          "probe_not_declared_share": 0.0525,
+          "probe_unavailable_share": 0.0542,
+          "fingerprint_mismatch_fields": {
+            "error_class": 8,
+            "http_code": 5,
+            "service": 68
+          }
+        }
+      }
+    },
+    "real_v6": {
+      "rows": 786,
+      "modes": {
+        "baseline": {
+          "total": 786,
+          "labeled": 786,
+          "fast_path_count": 270,
+          "correct_fast_path_count": 229,
+          "false_fast_path_count": 41,
+          "sibling_errors": 31,
+          "lost_correct_answers": 0,
+          "precision": 0.8481,
+          "recall": 0.2913,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {},
+          "probe_status_counts": {},
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint_only": {
+          "total": 786,
+          "labeled": 786,
+          "fast_path_count": 254,
+          "correct_fast_path_count": 229,
+          "false_fast_path_count": 25,
+          "sibling_errors": 25,
+          "lost_correct_answers": 0,
+          "precision": 0.9016,
+          "recall": 0.2913,
+          "blocked_by_fingerprint_count": 16,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {
+            "incomplete": 171,
+            "match": 83,
+            "mismatch": 16,
+            "not_evaluated": 786
+          },
+          "probe_status_counts": {
+            "not_evaluated": 786
+          },
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {
+            "error_class": 2,
+            "http_code": 4,
+            "service": 10
+          }
+        },
+        "fingerprint+probe": {
+          "total": 786,
+          "labeled": 786,
+          "fast_path_count": 130,
+          "correct_fast_path_count": 117,
+          "false_fast_path_count": 13,
+          "sibling_errors": 13,
+          "lost_correct_answers": 112,
+          "precision": 0.9,
+          "recall": 0.1489,
+          "blocked_by_fingerprint_count": 16,
+          "blocked_by_probe_count": 129,
+          "fingerprint_status_counts": {
+            "incomplete": 171,
+            "match": 83,
+            "mismatch": 16,
+            "not_evaluated": 786
+          },
+          "probe_status_counts": {
+            "not_declared": 141,
+            "not_evaluated": 786,
+            "unavailable": 129
+          },
+          "probe_not_declared_share": 0.1794,
+          "probe_unavailable_share": 0.1641,
+          "fingerprint_mismatch_fields": {
+            "error_class": 2,
+            "http_code": 4,
+            "service": 10
+          }
+        }
+      }
+    },
+    "real_v8_al": {
+      "rows": 300,
+      "modes": {
+        "baseline": {
+          "total": 300,
+          "labeled": 300,
+          "fast_path_count": 32,
+          "correct_fast_path_count": 32,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "precision": 1.0,
+          "recall": 0.1067,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {},
+          "probe_status_counts": {},
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint_only": {
+          "total": 300,
+          "labeled": 300,
+          "fast_path_count": 32,
+          "correct_fast_path_count": 32,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "precision": 1.0,
+          "recall": 0.1067,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {
+            "incomplete": 22,
+            "match": 10,
+            "not_evaluated": 300
+          },
+          "probe_status_counts": {
+            "not_evaluated": 300
+          },
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint+probe": {
+          "total": 300,
+          "labeled": 300,
+          "fast_path_count": 15,
+          "correct_fast_path_count": 15,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 17,
+          "precision": 1.0,
+          "recall": 0.05,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 17,
+          "fingerprint_status_counts": {
+            "incomplete": 22,
+            "match": 10,
+            "not_evaluated": 300
+          },
+          "probe_status_counts": {
+            "not_declared": 15,
+            "not_evaluated": 300,
+            "unavailable": 17
+          },
+          "probe_not_declared_share": 0.05,
+          "probe_unavailable_share": 0.0567,
+          "fingerprint_mismatch_fields": {}
+        }
+      }
+    },
+    "so_clean": {
+      "rows": 858,
+      "modes": {
+        "baseline": {
+          "total": 858,
+          "labeled": 52,
+          "fast_path_count": 52,
+          "correct_fast_path_count": 47,
+          "false_fast_path_count": 5,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "precision": 0.9038,
+          "recall": 0.9038,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {},
+          "probe_status_counts": {},
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint_only": {
+          "total": 858,
+          "labeled": 52,
+          "fast_path_count": 41,
+          "correct_fast_path_count": 40,
+          "false_fast_path_count": 1,
+          "sibling_errors": 0,
+          "lost_correct_answers": 7,
+          "precision": 0.9756,
+          "recall": 0.7692,
+          "blocked_by_fingerprint_count": 11,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {
+            "incomplete": 32,
+            "match": 9,
+            "mismatch": 11,
+            "not_evaluated": 858
+          },
+          "probe_status_counts": {
+            "not_evaluated": 858
+          },
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {
+            "service": 11
+          }
+        },
+        "fingerprint+probe": {
+          "total": 858,
+          "labeled": 52,
+          "fast_path_count": 15,
+          "correct_fast_path_count": 15,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 32,
+          "precision": 1.0,
+          "recall": 0.2885,
+          "blocked_by_fingerprint_count": 11,
+          "blocked_by_probe_count": 27,
+          "fingerprint_status_counts": {
+            "incomplete": 32,
+            "match": 9,
+            "mismatch": 11,
+            "not_evaluated": 858
+          },
+          "probe_status_counts": {
+            "not_declared": 25,
+            "not_evaluated": 858,
+            "unavailable": 27
+          },
+          "probe_not_declared_share": 0.0291,
+          "probe_unavailable_share": 0.0315,
+          "fingerprint_mismatch_fields": {
+            "service": 11
+          }
+        }
+      }
+    }
+  }
+}

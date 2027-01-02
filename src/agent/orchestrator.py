@@ -13,6 +13,10 @@ from src.agent.context_builder import (
     truncate_runbook_context,
 )
 from src.agent.fast_path import run_fast_path
+from src.agent.incident_fingerprint import (
+    IncidentFingerprint,
+    extract_incident_fingerprint,
+)
 from src.agent.prompts import (
     get_report_prompt,
     get_single_turn_system_prompt,
@@ -162,6 +166,9 @@ class AgentOrchestrator:
         probe_facts: ProbeResult | dict[str, Any] | None = None,
         cascade_upstream_detected: bool = False,
         l1_source_type: int = 0,
+        telemetry: dict[str, Any] | None = None,
+        incident_fingerprint: IncidentFingerprint | None = None,
+        gate_info: dict[str, Any] | None = None,
     ) -> tuple[IncidentReport | None, float, list[dict[str, Any]], str]:
         """Delegate System-1 SRE-Jev FAST_PATH routing to src.agent.fast_path."""
         return run_fast_path(
@@ -178,6 +185,9 @@ class AgentOrchestrator:
             probe_facts=probe_facts,
             cascade_upstream_detected=cascade_upstream_detected,
             l1_source_type=l1_source_type,
+            telemetry=telemetry,
+            incident_fingerprint=incident_fingerprint,
+            gate_info=gate_info,
         )
 
     def _attach_slow_path_context(
@@ -387,6 +397,13 @@ class AgentOrchestrator:
                 and str(telemetry_loc.root_service).lower() != str(text_service).lower()
             )
         )
+        incident_fp = extract_incident_fingerprint(
+            sanitized_log,
+            service=resolved_service,
+            telemetry=telemetry,
+            probe_facts=probe_facts,
+        )
+        gate_info: dict[str, Any] = {"incident_fingerprint": incident_fp.to_dict()}
         if force_slow_path:
             fast_report, jev_confidence, initial_matches, jev_route = None, 0.0, [], "SLOW_PATH"
         else:
@@ -399,6 +416,9 @@ class AgentOrchestrator:
                 probe_facts=probe_facts,
                 cascade_upstream_detected=cascade_upstream,
                 l1_source_type=l1_source_type,
+                telemetry=telemetry,
+                incident_fingerprint=incident_fp,
+                gate_info=gate_info,
             )
         if fast_report is not None:
             metrics_registry.record_inference_duration(
@@ -412,6 +432,8 @@ class AgentOrchestrator:
         )
         messages = prepare_initial_messages(sanitized_log, service, system_prompt)
         agent_steps: list[str] = []
+        if gate_info.get("blocked_reason"):
+            agent_steps.append(str(gate_info["blocked_reason"]))
         matched_runbook, matched_runbook_remediation, initial_service_match = self._attach_slow_path_context(
             messages,
             telemetry=telemetry,
@@ -496,6 +518,10 @@ class AgentOrchestrator:
                     "reasoning_tokens": usage_accumulator["reasoning_tokens"],
                     "estimated_llm_cost_usd": settings.estimate_llm_cost_usd(prompt_tokens, completion_tokens),
                     "llm_model_used": self.model_name,
+                    "incident_fingerprint": gate_info.get("incident_fingerprint"),
+                    "fingerprint_status": gate_info.get("fingerprint_status"),
+                    "probe_status": gate_info.get("probe_status"),
+                    "probe_reason": gate_info.get("probe_reason"),
                 }
             )
         except (RuntimeError, ValueError, KeyError, json.JSONDecodeError, OSError, TimeoutError) as exc:

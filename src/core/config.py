@@ -123,7 +123,7 @@ class Settings(BaseSettings):
     jev_exemplar_sim_threshold: float = 0.90
     jev_exemplar_margin: float = 0.05
     jev_exemplar_ttl_days: int = Field(default=0, ge=0)
-    jev_exemplar_normalize_entities: bool = True
+    jev_exemplar_normalize_entities: bool = False
     # Risk-tiered gray-zone routing (SAFE_READONLY diagnostics + escalation CTA).
     jev_assist_enabled: bool = False
     jev_assist_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
@@ -140,6 +140,30 @@ class Settings(BaseSettings):
     jev_teacher_expansion_ttl_days: int = Field(default=30, ge=0)
     # Fraction of live FAST_PATH decisions sampled into jev_shadow_log_path for blind-spot auditing.
     jev_audit_sample_rate: float = Field(default=0.05, ge=0.0, le=1.0)
+
+    # Structural incident fingerprint gate before FAST_PATH.
+    # strict: any incomplete fingerprint blocks FAST_PATH (fail-closed default);
+    # lenient: allow incomplete fingerprints only when both sides are incomplete;
+    # off: disable gate.
+    jev_fingerprint_policy: str = "strict"
+
+    # Verification-probe gate before FAST_PATH.
+    # abstain: unavailable/timeout/error probe blocks FAST_PATH (fail-closed default);
+    # allow_unavailable: only an unavailable probe may pass without confirmation;
+    # timeout/error/contradicted/invalid always block.
+    jev_probe_policy: str = "abstain"
+    # allow: runbooks without a verification-probe block remain eligible for FAST_PATH.
+    jev_probe_missing_policy: str = "allow"
+    jev_probe_enabled: bool = True
+    jev_probe_timeout_seconds: float = 3.0
+    # Comma-separated service=container mapping, e.g. "postgresql=pg-main,redis=cache-main".
+    jev_probe_docker_containers: str = ""
+    jev_probe_pg_dsn: str = Field(default="", repr=False)
+    jev_probe_pg_user: str = "app"
+    jev_probe_pg_database: str = "shop"
+    jev_probe_redis_url: str = Field(default="", repr=False)
+    jev_probe_k8s_namespace: str = "default"
+    jev_probe_prometheus_url: str = ""
 
     # API CORS Origins & Bot HTTP Client Target
     api_base_url: str = ""

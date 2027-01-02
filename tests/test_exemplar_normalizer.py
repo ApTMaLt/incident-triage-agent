@@ -55,7 +55,7 @@ def test_exemplar_normalizer_write_and_lookup_parity(tmp_path, monkeypatch):
     from src.api.routes import feedback as fb_route
 
     fresh = Settings(_env_file=None)
-    assert fresh.jev_exemplar_normalize_entities is True
+    assert fresh.jev_exemplar_normalize_entities is False
 
     monkeypatch.setattr(settings, "allow_unauthenticated", True)
     monkeypatch.setattr(settings, "api_key", "")

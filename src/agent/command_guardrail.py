@@ -5,7 +5,90 @@ import shlex
 
 from src.schemas.incident import RiskLevel, SafeCommandItem
 
-_SHELL_COMPOSITION_RE = re.compile(r"(?:[\r\n]|;|&&|\|\||\|`|`|\$\(|>>?|\|)")
+_SHELL_COMPOSITION_RE = re.compile(r"(?:[\r\n]|;|&&|\|\||\|`|`|\$\(|(?<![<>=!])>>?(?!=)|\|)")
+
+_DOCKER_EXEC_OPTIONS_WITH_VALUE = frozenset(
+    {"-e", "--env", "-u", "--user", "-w", "--workdir", "--env-file", "--detach-keys"}
+)
+_KUBECTL_EXEC_OPTIONS_WITH_VALUE = frozenset(
+    {
+        "-n",
+        "--namespace",
+        "-c",
+        "--container",
+        "--context",
+        "--kubeconfig",
+        "-f",
+        "--filename",
+        "--pod-running-timeout",
+        "--image",
+        "--overrides",
+        "--profile",
+        "--request-timeout",
+        "--server",
+        "--token",
+        "--user",
+        "--as",
+        "--as-group",
+        "--as-uid",
+        "--cache-dir",
+        "--certificate-authority",
+        "--client-certificate",
+        "--client-key",
+        "--cluster",
+        "--tls-server-name",
+        "--username",
+        "--password",
+    }
+)
+
+
+def _unwrap_exec_command(command: str) -> str | None:
+    """Return the inner command of a ``docker exec`` / ``kubectl exec`` wrapper.
+
+    The wrapper itself is transport; the inner command is classified recursively so
+    read-only probes inside a container can be recognized without allowing arbitrary
+    ``docker exec`` / ``kubectl exec`` payloads.
+    """
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    if len(tokens) < 3:
+        return None
+    if tokens[0] == "docker" and tokens[1] == "exec":
+        idx = 2
+        while idx < len(tokens):
+            token = tokens[idx]
+            if token in _DOCKER_EXEC_OPTIONS_WITH_VALUE:
+                idx += 2
+                continue
+            if token.startswith("-"):
+                idx += 1
+                continue
+            # First positional token is the container; the rest is the inner command.
+            inner = tokens[idx + 1 :]
+            return shlex.join(inner) if inner else None
+        return None
+    if tokens[0] == "kubectl" and tokens[1] == "exec":
+        if "--" in tokens[2:]:
+            separator = tokens.index("--", 2)
+            inner = tokens[separator + 1 :]
+            return shlex.join(inner) if inner else None
+        idx = 2
+        while idx < len(tokens):
+            token = tokens[idx]
+            if token in _KUBECTL_EXEC_OPTIONS_WITH_VALUE:
+                idx += 2
+                continue
+            if token.startswith("-"):
+                idx += 1
+                continue
+            # First positional token is the pod; the rest is the inner command.
+            inner = tokens[idx + 1 :]
+            return shlex.join(inner) if inner else None
+        return None
+    return None
 
 
 class CommandRiskGuardrail:
@@ -94,6 +177,30 @@ class CommandRiskGuardrail:
         }
     )
 
+    # Non-secret configuration/status files read by verification probes. Kept as an
+    # explicit allowlist so generic ``cat``/``head``/``tail``/``grep`` stays restricted
+    # to logs and known-safe paths (see origin/main security hardening).
+    _SAFE_PROBE_FILES: frozenset[str] = frozenset(
+        {
+            "/etc/clickhouse-server/users.xml",
+            "/etc/clickhouse-server/config.xml",
+            "/etc/elasticsearch/elasticsearch.yml",
+            "/etc/haproxy/haproxy.cfg",
+            "/etc/kafka/server.properties",
+            "/opt/keycloak/conf/keycloak.conf",
+            "/etc/mongod.conf",
+            "/etc/mysql/my.cnf",
+            "/etc/rabbitmq/rabbitmq.conf",
+            "/etc/ssh/sshd_config",
+            "/etc/vault.d/vault.hcl",
+            "/proc/1/cmdline",
+            "/proc/1/status",
+            "/proc/sys/vm/max_map_count",
+            "/proc/sys/fs/file-max",
+            "/sys/fs/cgroup/memory.max",
+        }
+    )
+
     _READONLY_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.compile(r"^\s*(?:sudo\s+)?(?:df|du|free|top|htop|ps|ss|netstat|uptime|ls)\b", re.IGNORECASE),
         re.compile(r"^\s*(?:sudo\s+)?journalctl\b", re.IGNORECASE),
@@ -108,7 +215,18 @@ class CommandRiskGuardrail:
         re.compile(r"^\s*show\s+[a-z0-9_.]+", re.IGNORECASE),
         re.compile(r"^\s*kubectl\s+(?:get|describe|logs|top)\b", re.IGNORECASE),
         re.compile(r"^\s*docker\s+(?:ps|logs|inspect|stats|info)\b", re.IGNORECASE),
-        re.compile(r"^\s*redis-cli\b.*\binfo\b", re.IGNORECASE),
+        re.compile(
+            r"^\s*(?:sudo\s+-u\s+\S+\s+)?psql\b.*\s-c\s+['\"]?\s*(?:select|show|explain|with)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"^\s*redis-cli\b.*\b(?:info|config\s+get|get|mget|scan|ttl|pttl|type|llen|lrange|"
+            r"hget|hgetall|hmget|hkeys|hvals|hlen|smembers|scard|sismember|zcard|zrange|zscore|"
+            r"dbsize|ping|exists|strlen|memory\s+usage|client\s+list|slowlog\s+get)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(r"^\s*nginx\s+(?:-[TtvV])(?:\s+-[TtvV])*\s*$", re.IGNORECASE),
+        re.compile(r"^\s*pg_isready\b", re.IGNORECASE),
         re.compile(r"^\s*curl\s+-[a-zA-Z]*I\b", re.IGNORECASE),
     )
 
@@ -159,7 +277,11 @@ class CommandRiskGuardrail:
         for path in args:
             if ".." in path or path.startswith("~"):
                 return False
-            if path.startswith("/var/log/") or path in self._SAFE_STATIC_FILES:
+            if (
+                path.startswith("/var/log/")
+                or path in self._SAFE_STATIC_FILES
+                or path in self._SAFE_PROBE_FILES
+            ):
                 continue
             return False
         return True
@@ -187,6 +309,21 @@ class CommandRiskGuardrail:
                 command=command,
                 risk_level=RiskLevel.NEEDS_APPROVAL,
                 safety_note="Compound shell syntax requires operator review",
+            )
+
+        inner = _unwrap_exec_command(command)
+        if inner is not None:
+            inner_item = self.classify_command(inner)
+            if inner_item.risk_level == RiskLevel.SAFE_READONLY:
+                return SafeCommandItem(
+                    command=command,
+                    risk_level=RiskLevel.SAFE_READONLY,
+                    safety_note="Read-only diagnostic command inside container",
+                )
+            return SafeCommandItem(
+                command=command,
+                risk_level=inner_item.risk_level,
+                safety_note=f"Wrapped command: {inner_item.safety_note}",
             )
 
         if self._is_safe_file_read(command) or any(pattern.search(command) for pattern in self._READONLY_PATTERNS):

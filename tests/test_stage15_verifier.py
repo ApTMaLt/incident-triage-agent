@@ -125,6 +125,9 @@ def _run_fp_with_s15(tmp_path, *, confidence: float, s15_enabled: bool, scorer_s
         jev_stage15_fast_threshold=0.85,
         jev_stage15_abstain_threshold=0.15,
         jev_stage15_timeout_seconds=0.5,
+        jev_fingerprint_policy="off",
+        jev_probe_policy="allow_unavailable",
+        jev_probe_missing_policy="allow",
     )
     verifier = Stage15Verifier(reranker=SimpleNamespace(_get_scores=_scorer))
     try:

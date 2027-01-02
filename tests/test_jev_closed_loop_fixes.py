@@ -33,6 +33,9 @@ def _run_fp(tmp_path, *, audit_rate: float, shadow_path=None):
         jev_shadow_mode=False,
         jev_shadow_log_path=str(target_path),
         jev_audit_sample_rate=audit_rate,
+        jev_fingerprint_policy="off",
+        jev_probe_policy="allow_unavailable",
+        jev_probe_missing_policy="allow",
     )
     match = {
         "matches": [

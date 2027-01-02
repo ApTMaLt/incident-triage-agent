@@ -223,7 +223,13 @@ def test_orchestrator_uses_exemplar_memory_even_without_loaded_lr_model(tmp_path
                 "source_file": "postgresql_pool_exhaustion.md",
                 "title": "PostgreSQL Pool Exhaustion",
                 "formatted_source": "postgresql_pool_exhaustion.md",
-                "runbook_content": "## Remediation\n```bash\nsystemctl status postgresql\n```",
+                "runbook_content": (
+                    "## Remediation\n```bash\nsystemctl status postgresql\n```\n\n"
+                    "```incident-fingerprint\n"
+                    '{"service": "postgresql", "error_class": "maxclients", '
+                    '"log_template": "postgresql connection pool exhaustion"}\n'
+                    "```"
+                ),
                 "remediation_content": "## Remediation\n```bash\nsystemctl status postgresql\n```",
                 "rrf_score": 0.03,
                 "bm25_rank": 1,

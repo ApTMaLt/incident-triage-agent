@@ -47,6 +47,9 @@ _SERVICE_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+_GENERIC_APP_SERVICES = frozenset({"app", "api", "backend", "web", "frontend", "service", "server", "unknown", "none"})
+
+
 def _canonical_service(name: str | None) -> str | None:
     if not name or not name.strip():
         return None
@@ -191,7 +194,7 @@ def extract_retrieval_signals(
     if canon_det and (canon_det in source_text or (rb_svc is not None and canon_det == rb_svc)):
         service_match = 1.0
         service_mismatch = 0.0
-    elif canon_det and rb_svc is not None and canon_det != rb_svc:
+    elif canon_det and canon_det not in _GENERIC_APP_SERVICES and rb_svc is not None and canon_det != rb_svc:
         service_match = 0.0
         service_mismatch = 1.0
     else:

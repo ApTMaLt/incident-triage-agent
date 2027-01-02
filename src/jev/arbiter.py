@@ -326,6 +326,7 @@ class SREJevArbiter:
         *,
         top_source: str | None = None,
         detected_service: str | None = None,
+        fingerprint: dict[str, Any] | None = None,
     ) -> RouteDecision | None:
         """Evaluate non-parametric kNN exemplar layer after service_mismatch check and before LR."""
         if not settings.jev_exemplar_enabled or self._exemplar_memory is None or len(self._exemplar_memory) == 0:
@@ -337,7 +338,11 @@ class SREJevArbiter:
         if arr.size != expected_dim or self._exemplar_memory.model_mismatch:
             return None
 
-        match = self._exemplar_memory.lookup(arr, detected_service=detected_service)
+        match = self._exemplar_memory.lookup(
+            arr,
+            detected_service=detected_service,
+            fingerprint=fingerprint,
+        )
         if match is None:
             return None
         sim_thr = settings.jev_exemplar_sim_threshold
@@ -375,6 +380,7 @@ class SREJevArbiter:
         doc_embedding: list[float] | np.ndarray | None = None,
         aux_signals: AuxRoutingSignals | None = None,
         exemplar_embedding: list[float] | np.ndarray | None = None,
+        fingerprint: dict[str, Any] | None = None,
     ) -> RouteDecision:
         # Hard safety nets: never auto-route on service mismatch, unmatched config drift, or upstream cascade.
         if aux_signals is not None and aux_signals.has_unmatched_config_drift >= 0.5:
@@ -413,6 +419,7 @@ class SREJevArbiter:
             signals,
             top_source=top_source,
             detected_service=detected_service,
+            fingerprint=fingerprint,
         )
         if exemplar_decision is not None:
             return exemplar_decision
@@ -509,6 +516,7 @@ class SREJevArbiter:
         doc_embedding: list[float] | np.ndarray | None = None,
         aux_signals: AuxRoutingSignals | None = None,
         exemplar_embedding: list[float] | np.ndarray | None = None,
+        fingerprint: dict[str, Any] | None = None,
     ) -> RouteDecision:
         """Evaluate routing decision under hard SLA timeout; fail safe to SLOW_PATH on error/timeout."""
         if not settings.jev_enabled:
@@ -522,6 +530,7 @@ class SREJevArbiter:
             or doc_embedding is not None
             or aux_signals is not None
             or exemplar_embedding is not None
+            or fingerprint is not None
         ):
             call_kwargs = {
                 "top_source": top_source,
@@ -529,6 +538,7 @@ class SREJevArbiter:
                 "doc_embedding": doc_embedding,
                 "aux_signals": aux_signals,
                 "exemplar_embedding": exemplar_embedding,
+                "fingerprint": fingerprint,
             }
         # Fast inline path for compact scalar (8/11d) and linear pair_mode (3084d dot product, <0.2ms)
         # avoids ThreadPoolExecutor overhead and prevents hung-thread pool exhaustion.
@@ -585,6 +595,11 @@ class SREJevArbiter:
         raw_log: str = "",
         env_context: dict[str, Any] | None = None,
         probe_facts: Any = None,
+        incident_fingerprint: dict[str, Any] | None = None,
+        fingerprint_status: str | None = None,
+        probe_status: str | None = None,
+        probe_reason: str | None = None,
+        extra_steps: list[str] | None = None,
     ) -> IncidentReport:
         """Build a validated IncidentReport directly from a matched runbook without GPU LLM inference."""
         content = str(top_match.get("runbook_content") or "")
@@ -604,11 +619,13 @@ class SREJevArbiter:
             "fix_commands": commands[:8],
             "runbook_relevant": True,
         }
+        agent_steps = [f"SRE-Jev (System 1): FAST_PATH confidence={confidence:.3f} -> {source}"]
+        agent_steps.extend(extra_steps or [])
         report = finalize_report(
             report_data,
             matched_runbook_source=source,
             service_health_str=service_health,
-            agent_steps=[f"SRE-Jev (System 1): FAST_PATH confidence={confidence:.3f} -> {source}"],
+            agent_steps=agent_steps,
             matched_runbook_content=remediation_text,
             env_context=env_context,
             probe_facts=probe_facts,
@@ -618,6 +635,10 @@ class SREJevArbiter:
                 "execution_route": ExecutionRoute.FAST_JEV,
                 "jev_confidence": round(confidence, 4),
                 "processing_time_sec": round(processing_time_sec, 4),
+                "incident_fingerprint": incident_fingerprint,
+                "fingerprint_status": fingerprint_status,
+                "probe_status": probe_status,
+                "probe_reason": probe_reason,
             }
         )
 

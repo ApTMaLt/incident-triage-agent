@@ -32,6 +32,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from src.agent.service_detector import detect_target_service  # noqa: E402
 from src.agent.signature_matcher import match_distinctive_signature  # noqa: E402
+from src.agent.telemetry_localizer import localize_from_telemetry  # noqa: E402
 from src.agent.tools.log_parser import extract_high_signal_query, strip_transport_wrappers  # noqa: E402
 from src.jev.arbiter import JevModelArtifact, SREJevArbiter  # noqa: E402
 from src.jev.exemplar_normalizer import normalize_for_exemplar  # noqa: E402
@@ -146,14 +147,22 @@ def resolve_service_hint(ep: dict[str, Any], service_source: str = "auto") -> st
         return ""
     if service_source == "oracle":
         return str(ep.get("root_service") or "")
-    # "auto": derive strictly from runtime localization output or log-based ServiceDetector (never ep["root_service"]).
+    # "auto": run real L1 localize_from_telemetry() over raw telemetry_delta (matching orchestrator.py),
+    # with log-based ServiceDetector as fallback. Never reads ep["root_service"].
+    detected = detect_target_service(str(ep.get("raw_log") or ""))
     tel_loc = ep.get("telemetry_localization")
     if isinstance(tel_loc, dict) and tel_loc.get("root_service"):
         return str(tel_loc["root_service"]).strip()
     delta = ep.get("telemetry_delta")
-    if isinstance(delta, dict) and delta.get("localized_service"):
-        return str(delta["localized_service"]).strip()
-    detected = detect_target_service(str(ep.get("raw_log") or ""))
+    if isinstance(delta, dict):
+        if delta.get("localized_service"):
+            return str(delta["localized_service"]).strip()
+        loc = localize_from_telemetry(delta, fallback_service=detected)
+        if loc.reason not in {"no_telemetry", "healthy_telemetry"} and loc.root_service:
+            loc_svc = str(loc.root_service).strip()
+            # Generic container name "app"/"api" must not overwrite a concrete log-detected service.
+            if loc_svc.lower() not in {"app", "api", "backend", "web", "unknown", "none"} or not detected:
+                return loc_svc
     return str(detected or "")
 
 

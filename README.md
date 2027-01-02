@@ -14,6 +14,7 @@
 
 - **Слой 1 — `ExemplarMemory` (SQLite WAL):** запоминает подтверждённый инцидент с 1-го раза и ловит его повторы/переводы за `~0.08 ms` (с замком `embedding_model`, проверкой `source_file` и блокировкой негативами).
 - **Слой 2 — параметрический `SRE-Jev` (строго холодный вход без `exemplar_*`):** компактная линейная модель в JSON (`107–114 KB`, без `pickle`) поверх полного семантического взаимодействия пары `[запрос, запрос × ранбук, |запрос − ранбук|, 12 сигналов ретривера]` с Platt- и конформной калибровкой.
+- **Гейт перед `FAST_PATH` — структурный отпечаток + verification probe:** перед выдачей ранбука без LLM проверяются `(service, dependency, error_class, http_code, config_key, log_template)` и read-only проба из блока `verification-probe` в ранбуке. `mismatch`, `contradicted` и `invalid` всегда блокируют `FAST_PATH`; неполный отпечаток и недоступная проба управляются `JEV_FINGERPRINT_POLICY` / `JEV_PROBE_POLICY` / `JEV_PROBE_MISSING_POLICY`. Дефолты (`strict` / `abstain` / `allow`) — fail-closed для неполного отпечатка и недоступной пробы. Авторство блоков: [docs/RUNBOOK_AUTHORING.md](docs/RUNBOOK_AUTHORING.md); офлайн- и E2E-оценка: [docs/VERIFIED_FAST_PATH_EVAL.md](docs/VERIFIED_FAST_PATH_EVAL.md).
 - **Какие правила оставляем навсегда:** `CommandRiskGuardrail`, `service_mismatch → SAFE_ABSTAIN`, `LogSanitizer`, чтение фактов телеметрии и `config_drift`.
 
 ### Что и когда обучать: `ExemplarMemory` → `SRE-Jev` → `LoRA`
@@ -133,6 +134,9 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `JEV_MODEL_PATH` | JSON-артефакт роутера (`router_model.json` или `router_model_v9_lora.json`) | `./data/jev_models/router_model.json` |
 | `JEV_SHADOW_MODE` | Тихий сбор решений в `shadow_decisions.jsonl` (всегда `SLOW_PATH`, `0%` риска) | `false` |
 | `JEV_EXEMPLAR_PATH` / `JEV_EXEMPLAR_SIM_THRESHOLD` | `ExemplarMemory` (SQLite WAL `.db`) и порог 1-shot | `exemplar_memory.db` / `0.80` |
+| `JEV_FINGERPRINT_POLICY` | Гейт структурного отпечатка перед `FAST_PATH`: `strict` (fail-closed), `lenient`, `off` | `strict` |
+| `JEV_PROBE_POLICY` / `JEV_PROBE_MISSING_POLICY` | Verification probe: `abstain` / `allow_unavailable`; ранбуки без пробы: `allow` / `abstain` | `abstain` / `allow` |
+| `JEV_PROBE_ENABLED` / `JEV_PROBE_TIMEOUT_SECONDS` | Live-адаптеры read-only проб и таймаут | `true` / `3.0` |
 | `API_KEY` / `ALLOW_UNAUTHENTICATED` | Защита API через `X-API-Key` (**ставьте `false` в проде!**) | *(пусто)* / `true` |
 | `PROMETHEUS_URL` / `LOKI_URL` / `JAEGER_URL` / `K8S_API_URL` | Опциональные read-only коннекторы (`not_configured` если пусто) | *(пусто)* |
 | `POSTGRES_DSN` / `PGVECTOR_TABLE` | Opt-in HA-бэкенд (см. [docker-compose.ha.yml](docker-compose.ha.yml); пусто → SQLite + ChromaDB) | *(пусто)* |
@@ -170,6 +174,8 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 - [PROJECT_SUMMARY.md](docs/PROJECT_SUMMARY.md) — 1-страничная сводка проекта
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) — схема модулей, потоки данных и модель деплоя
 - [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) — полный лабораторный журнал `SRE-Jev` (`v1 → v10`, дуэль `LoRA v1 vs v2`, разбор бутылочного горлышка, аудит `n=100`)
+- [VERIFIED_FAST_PATH_EVAL.md](docs/VERIFIED_FAST_PATH_EVAL.md) — гейт `FAST_PATH` (отпечаток + probe): офлайн- и E2E-оценка, чувствительность к доступности проб
+- [RUNBOOK_AUTHORING.md](docs/RUNBOOK_AUTHORING.md) — как размечать `incident-fingerprint` и `verification-probe` в ранбуках
 - [RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) — внешний бенчмарк `RE1–RE3` (метрики, трейсы, логи)
 - [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) — Docker chaos-фабрика и L4-восстановление
 - [COST_CASCADE_DEEPSEEK_V2_REPORT.md](docs/COST_CASCADE_DEEPSEEK_V2_REPORT.md) · [LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md) — экономика токенов и замкнутый цикл
@@ -182,7 +188,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 
 ```bash
 ruff check .
-pytest -q          # 318 passed (43 files)
+pytest -q          # 371 passed (47 files)
 ```
 
 Код (`src/`, `scripts/`, `tests/`) — [MIT License](LICENSE). Ранбуки в `data/runbooks/`, адаптированные из StackOverflow, — **CC BY-SA** со ссылками на источники.

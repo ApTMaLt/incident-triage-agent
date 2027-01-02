@@ -1,0 +1,94 @@
+{
+  "generated_at": "2027-01-01T16:01:08.674005+00:00",
+  "runbooks_dir": "data/runbooks_annotated",
+  "policies": {
+    "fingerprint_policy": "lenient",
+    "probe_policy": "allow_unverified",
+    "probe_missing_policy": "allow"
+  },
+  "datasets": {
+    "annotated_probe": {
+      "rows": 100,
+      "modes": {
+        "baseline": {
+          "total": 100,
+          "labeled": 100,
+          "fast_path_count": 100,
+          "correct_fast_path_count": 100,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {},
+          "probe_status_counts": {},
+          "probe_scenario_counts": {},
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint_only": {
+          "total": 100,
+          "labeled": 100,
+          "fast_path_count": 100,
+          "correct_fast_path_count": 100,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 0,
+          "fingerprint_status_counts": {
+            "incomplete": 25,
+            "match": 75,
+            "not_evaluated": 100
+          },
+          "probe_status_counts": {
+            "not_evaluated": 100
+          },
+          "probe_scenario_counts": {},
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        },
+        "fingerprint+probe": {
+          "total": 100,
+          "labeled": 100,
+          "fast_path_count": 80,
+          "correct_fast_path_count": 80,
+          "false_fast_path_count": 0,
+          "sibling_errors": 0,
+          "lost_correct_answers": 20,
+          "precision": 1.0,
+          "recall": 0.8,
+          "blocked_by_fingerprint_count": 0,
+          "blocked_by_probe_count": 20,
+          "fingerprint_status_counts": {
+            "incomplete": 25,
+            "match": 75,
+            "not_evaluated": 100
+          },
+          "probe_status_counts": {
+            "confirmed": 20,
+            "contradicted": 20,
+            "not_evaluated": 100,
+            "unverified": 60
+          },
+          "probe_scenario_counts": {
+            "confirmed": 20,
+            "contradicted": 20,
+            "error": 20,
+            "timeout": 20,
+            "unavailable": 20
+          },
+          "probe_not_declared_share": 0.0,
+          "probe_unavailable_share": 0.0,
+          "fingerprint_mismatch_fields": {}
+        }
+      }
+    }
+  }
+}
