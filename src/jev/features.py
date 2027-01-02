@@ -47,7 +47,8 @@ _SERVICE_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
-_GENERIC_APP_SERVICES = frozenset({"app", "api", "backend", "web", "frontend", "service", "server", "unknown", "none"})
+GENERIC_APP_SERVICES = frozenset({"app", "api", "backend", "web", "frontend", "service", "server", "unknown", "none"})
+_GENERIC_APP_SERVICES = GENERIC_APP_SERVICES
 
 
 def _canonical_service(name: str | None) -> str | None:

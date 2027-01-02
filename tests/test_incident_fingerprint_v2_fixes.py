@@ -91,6 +91,55 @@ def test_generic_app_service_does_not_mask_log_service_or_cause_mismatch() -> No
     )  # direct dataclass without normalization stays strict; extract_incident_fingerprint strips generic "app"
 
 
+def test_bind_port_80_and_pg_sequence_out_of_sync_match_cleanly() -> None:
+    bind_md = Path("data/runbooks_annotated/nginx_bind_port_80_in_use.md").read_text(encoding="utf-8")
+    bind_cand = derive_runbook_fingerprint(bind_md, source_file="nginx_bind_port_80_in_use.md")
+    bind_inc = extract_incident_fingerprint(
+        "HTTP 500 (15.0 ms): 2026/12/31 17:59:00 [emerg] 435#435: bind() to 0.0.0.0:80 failed (98: Address in use)",
+        service="nginx",
+    )
+    assert bind_inc.error_class == "address_in_use"
+    assert compare_fingerprints(bind_inc, bind_cand).status == "match"
+
+    bind_perm = extract_incident_fingerprint(
+        "[emerg] 435#435: bind() to 0.0.0.0:80 failed (13: Permission denied)",
+        service="nginx",
+    )
+    assert bind_perm.error_class == "permission_denied"
+
+    bind_addr = extract_incident_fingerprint(
+        "[emerg] 435#435: bind() to 0.0.0.0:80 failed (99: Cannot assign requested address)",
+        service="nginx",
+    )
+    assert bind_addr.error_class != "address_in_use"
+
+    seq_md = Path("data/runbooks_annotated/postgresql_sequence_out_of_sync.md").read_text(encoding="utf-8")
+    seq_cand = derive_runbook_fingerprint(seq_md, source_file="postgresql_sequence_out_of_sync.md")
+    seq_inc = extract_incident_fingerprint(
+        'ERROR: duplicate key value violates unique constraint "seq_te0_pkey"\nDETAIL: Key (id)=(1) already exists.',
+        service="postgresql",
+    )
+    assert seq_cand.error_class == "duplicate_key"
+    assert seq_inc.error_class == "duplicate_key"
+    assert compare_fingerprints(seq_inc, seq_cand).status == "match"
+
+    seq_sqlstate = extract_incident_fingerprint(
+        "ERROR: SQLSTATE 23505 duplicate key value violates unique constraint",
+        service="postgresql",
+    )
+    assert seq_sqlstate.error_class == "duplicate_key"
+    assert compare_fingerprints(seq_sqlstate, seq_cand).status == "match"
+
+
+def test_missing_probe_cli_binary_maps_to_unavailable() -> None:
+    from src.agent.verification_probe import _runner_failure_observation
+
+    obs = _runner_failure_observation("docker_exec", "error: [Errno 2] No such file or directory: 'docker'", "redacted")
+    assert obs.status == "unavailable"
+    obs_other = _runner_failure_observation("docker_exec", "error: permission denied on socket", "redacted")
+    assert obs_other.status == "error"
+
+
 def test_save_and_index_uses_whole_symptom_dense_when_enabled(tmp_path: Path, monkeypatch) -> None:
     captured: dict[str, object] = {}
 

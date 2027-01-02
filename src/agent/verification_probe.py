@@ -259,6 +259,10 @@ def _runner_failure_observation(prefix: str, output: str, redacted: str) -> Prob
     lowered = str(output or "").strip().lower()
     if lowered.startswith("timeout:"):
         return ProbeObservation("timeout", {}, f"{prefix} probe timed out: {redacted[:160]}", redacted)
+    if "no such file or directory" in lowered and any(
+        cli in lowered for cli in ("'docker'", "'kubectl'", "'psql'", "'redis-cli'")
+    ):
+        return ProbeObservation("unavailable", {}, f"{prefix} probe cli unavailable: {redacted[:160]}", redacted)
     if lowered.startswith("error:"):
         return ProbeObservation("error", {}, f"{prefix} probe error: {redacted[:160]}", redacted)
     return ProbeObservation("unavailable", {}, f"{prefix} probe unavailable: {redacted[:160]}", redacted)
