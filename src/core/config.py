@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Base directories
@@ -109,6 +109,8 @@ class Settings(BaseSettings):
     event_logs_path: str = str(PROJECT_ROOT / "data" / "event_logs" / "historical_traces.csv")
 
     # SRE-Jev Cascade Router & Continual Learning
+    # Optional preset profile: default | lora | shadow | strict (explicit env vars always take precedence).
+    jev_profile: str = "default"
     jev_enabled: bool = True
     jev_model_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "router_model.json")
     jev_feedback_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "feedback_dataset.jsonl")
@@ -139,7 +141,6 @@ class Settings(BaseSettings):
     jev_stage15_abstain_threshold: float = 0.15
     jev_stage15_timeout_seconds: float = Field(default=0.8, gt=0.0)
     # Opt-in bounded Teacher-LLM exemplar cluster expansion (shorter TTL, never overrides human_verified).
-    jev_teacher_expansion_enabled: bool = False
     jev_teacher_expansion_ttl_days: int = Field(default=30, ge=0)
     # Fraction of live FAST_PATH decisions sampled into jev_shadow_log_path for blind-spot auditing.
     jev_audit_sample_rate: float = Field(default=0.05, ge=0.0, le=1.0)
@@ -184,6 +185,36 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def _apply_jev_profile(self) -> "Settings":
+        """Apply cohesive JEV_PROFILE presets without overriding explicitly supplied fields."""
+        profile = (self.jev_profile or "default").strip().lower()
+        presets: dict[str, dict[str, object]] = {
+            "lora": {
+                "embedding_model": "Qwen/Qwen3-Embedding-0.6B-LoRA-v1",
+                "embedding_onnx_path": str(PROJECT_ROOT / "data" / "external" / "lora_v1" / "model_fp16.onnx"),
+                "embedding_whole_runbook": True,
+                "jev_model_path": str(PROJECT_ROOT / "data" / "jev_models" / "router_model_v9_lora.json"),
+                "jev_assist_enabled": True,
+                "jev_exemplar_sim_threshold": 0.90,
+            },
+            "shadow": {
+                "jev_enabled": True,
+                "jev_shadow_mode": True,
+                "jev_audit_sample_rate": 1.0,
+            },
+            "strict": {
+                "jev_fingerprint_policy": "strict",
+                "jev_probe_policy": "abstain",
+                "jev_exemplar_min_approvals": 2,
+                "jev_exemplar_sim_threshold": 0.92,
+            },
+        }
+        for field_name, value in presets.get(profile, {}).items():
+            if field_name not in self.model_fields_set:
+                setattr(self, field_name, value)
+        return self
 
     @property
     def effective_llm_base_url(self) -> str:

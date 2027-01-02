@@ -1,13 +1,11 @@
-"""Tests for origin precedence, shorter TTL for teacher_expanded, and bounded exemplar expansion."""
+"""Tests for origin precedence and shorter TTL for teacher_expanded records in ExemplarMemory."""
 
-import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
 from src.core.config import Settings, settings
-from src.jev.exemplar_expander import expand_exemplar_cluster
 from src.jev.exemplar_memory import ExemplarMemory
 
 
@@ -20,7 +18,6 @@ def _unit(seed: int) -> np.ndarray:
 def test_sqlite_legacy_migration_and_origin_precedence(tmp_path, monkeypatch):
     """Legacy SQLite DB gains origin='human_verified'; teacher negative cannot override human positive; shorter TTL applies."""
     fresh = Settings(_env_file=None)
-    assert fresh.jev_teacher_expansion_enabled is False
     assert fresh.jev_teacher_expansion_ttl_days == 30
 
     monkeypatch.setattr(settings, "jev_exemplar_ttl_days", 0)
@@ -113,54 +110,3 @@ def test_sqlite_legacy_migration_and_origin_precedence(tmp_path, monkeypatch):
         assert rows[0]["origin"] == "human_verified"
     finally:
         mem.close()
-
-
-def test_expand_exemplar_cluster_caps_sanitizes_and_handles_bad_json(tmp_path):
-    mem = ExemplarMemory(path=tmp_path / "exp.json", embedding_dim=8)
-
-    # Disabled by default.
-    off = expand_exemplar_cluster(
-        mem,
-        cleaned_log="ERROR lock_timeout",
-        service="postgresql",
-        runbook_source="pg_lock.md",
-        generate_fn=lambda *_a: "{}",
-        embed_fn=lambda xs: [_unit(i).tolist() for i in range(len(xs))],
-        enabled=False,
-    )
-    assert off.enabled is False and off.added_positives == 0 and off.added_negatives == 0
-
-    # Caps at <= 4 positives and <= 3 negatives + redacts secrets.
-    payload = json.dumps(
-        {
-            "positives": [f"token=supersecret999 lock timeout variant {i}" for i in range(10)],
-            "sibling_negatives": [f"statement timeout sibling {i}" for i in range(8)],
-        }
-    )
-    res = expand_exemplar_cluster(
-        mem,
-        cleaned_log="ERROR lock_timeout",
-        service="postgresql",
-        runbook_source="postgresql_lock_timeout.md [Раздел: Symptoms]",
-        generate_fn=lambda *_a: payload,
-        embed_fn=lambda xs: [_unit(10 + i).tolist() for i in range(len(xs))],
-        enabled=True,
-        normalize_entities=True,
-    )
-    assert res.added_positives == 4
-    assert res.added_negatives == 3
-    raw_saved = (tmp_path / "exp.json").read_text(encoding="utf-8")
-    assert "supersecret999" not in raw_saved
-    assert '"origin":"teacher_expanded"' in raw_saved
-
-    # Malformed JSON degrades gracefully.
-    bad = expand_exemplar_cluster(
-        mem,
-        cleaned_log="ERROR lock_timeout",
-        service="postgresql",
-        runbook_source="pg_lock.md",
-        generate_fn=lambda *_a: "{not json",
-        embed_fn=lambda xs: [],
-        enabled=True,
-    )
-    assert bad.added_positives == 0 and bad.skipped_reason == "empty_or_malformed"
