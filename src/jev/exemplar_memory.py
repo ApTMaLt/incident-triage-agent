@@ -143,6 +143,10 @@ class ExemplarMatch:
     best_neg_sim: float
     best_neg_source: str | None
     best_pos_signature: str | None = None
+    best_pos_timestamp: str = ""
+    best_neg_timestamp: str = ""
+    best_pos_origin: str = "human_verified"
+    best_neg_origin: str = "human_verified"
 
     @property
     def margin(self) -> float:
@@ -654,13 +658,21 @@ class ExemplarMemory:
         h_pos_sim = -1.0
         h_pos_source: str | None = None
         h_pos_sig: str | None = None
+        h_pos_ts = ""
+        h_pos_origin = "human_verified"
         h_neg_sim = -1.0
         h_neg_source: str | None = None
+        h_neg_ts = ""
+        h_neg_origin = "human_verified"
         t_pos_sim = -1.0
         t_pos_source: str | None = None
         t_pos_sig: str | None = None
+        t_pos_ts = ""
+        t_pos_origin = "teacher_expanded"
         t_neg_sim = -1.0
         t_neg_source: str | None = None
+        t_neg_ts = ""
+        t_neg_origin = "teacher_expanded"
 
         for idx, rec in enumerate(records):
             if self._is_record_expired(rec):
@@ -677,13 +689,17 @@ class ExemplarMemory:
             if rec.label == 1:
                 if is_human and sim > h_pos_sim:
                     h_pos_sim, h_pos_source, h_pos_sig = sim, rec.runbook_source, rec.sanitized_signature
+                    h_pos_ts, h_pos_origin = rec.timestamp, rec.origin
                 elif not is_human and sim > t_pos_sim:
                     t_pos_sim, t_pos_source, t_pos_sig = sim, rec.runbook_source, rec.sanitized_signature
+                    t_pos_ts, t_pos_origin = rec.timestamp, rec.origin
             elif rec.label == 0:
                 if is_human and sim > h_neg_sim:
                     h_neg_sim, h_neg_source = sim, rec.runbook_source
+                    h_neg_ts, h_neg_origin = rec.timestamp, rec.origin
                 elif not is_human and sim > t_neg_sim:
                     t_neg_sim, t_neg_source = sim, rec.runbook_source
+                    t_neg_ts, t_neg_origin = rec.timestamp, rec.origin
 
         # Precedence:
         # - A human_verified positive always beats a tied/weaker teacher_expanded negative.
@@ -693,19 +709,26 @@ class ExemplarMemory:
         sim_thr = float(getattr(settings, "jev_exemplar_sim_threshold", 0.90))
         if h_pos_sim >= sim_thr or h_neg_sim >= sim_thr:
             best_pos_sim, best_pos_source, best_pos_sig = h_pos_sim, h_pos_source, h_pos_sig
+            best_pos_ts, best_pos_origin = h_pos_ts, h_pos_origin
             if t_neg_sim > h_pos_sim and t_neg_sim > h_neg_sim:
                 best_neg_sim, best_neg_source = t_neg_sim, t_neg_source
+                best_neg_ts, best_neg_origin = t_neg_ts, t_neg_origin
             else:
                 best_neg_sim, best_neg_source = h_neg_sim, h_neg_source
+                best_neg_ts, best_neg_origin = h_neg_ts, h_neg_origin
         else:
             if h_pos_sim >= t_pos_sim:
                 best_pos_sim, best_pos_source, best_pos_sig = h_pos_sim, h_pos_source, h_pos_sig
+                best_pos_ts, best_pos_origin = h_pos_ts, h_pos_origin
             else:
                 best_pos_sim, best_pos_source, best_pos_sig = t_pos_sim, t_pos_source, t_pos_sig
+                best_pos_ts, best_pos_origin = t_pos_ts, t_pos_origin
             if h_neg_sim >= t_neg_sim:
                 best_neg_sim, best_neg_source = h_neg_sim, h_neg_source
+                best_neg_ts, best_neg_origin = h_neg_ts, h_neg_origin
             else:
                 best_neg_sim, best_neg_source = t_neg_sim, t_neg_source
+                best_neg_ts, best_neg_origin = t_neg_ts, t_neg_origin
 
         if best_pos_sim < 0.0 and best_neg_sim < 0.0:
             return None
@@ -715,6 +738,10 @@ class ExemplarMemory:
             best_neg_sim=max(0.0, best_neg_sim),
             best_neg_source=best_neg_source,
             best_pos_signature=best_pos_sig,
+            best_pos_timestamp=best_pos_ts,
+            best_neg_timestamp=best_neg_ts,
+            best_pos_origin=best_pos_origin,
+            best_neg_origin=best_neg_origin,
         )
 
     def match(

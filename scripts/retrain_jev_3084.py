@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupKFold, StratifiedKFold, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -39,6 +38,7 @@ from src.jev.trainer import (  # noqa: E402
     SREJevTrainer,
     clopper_pearson_upper_95,
     evaluate_router_detailed,
+    make_logistic_regression,
     select_conformal_thresholds,
 )
 
@@ -177,7 +177,7 @@ def fit_zcol_gate(
     X_g = np.column_stack([logits[mask], z_cols[mask]]).astype(np.float32)
     scaler = StandardScaler()
     X_s = scaler.fit_transform(X_g)
-    clf = LogisticRegression(alpha=1.0, class_weight="balanced", max_iter=1000)
+    clf = make_logistic_regression(alpha=1.0, class_weight="balanced", max_iter=1000)
     clf.fit(X_s, y_g)
     return {
         "w_v10": round(float(clf.coef_[0][0]), 6),
@@ -427,11 +427,11 @@ def train_and_gate_3084(
     alpha = 1.0 / max(1e-6, float(regularization_c))
     pipeline = make_pipeline(
         StandardScaler(),
-        LogisticRegression(alpha=alpha, class_weight="balanced", max_iter=1000),
+        make_logistic_regression(alpha=alpha, class_weight="balanced", max_iter=1000),
     )
     pipeline.fit(X_tr, y_tr, logisticregression__sample_weight=w_tr)
     scaler: StandardScaler = pipeline.named_steps["standardscaler"]
-    clf: LogisticRegression = pipeline.named_steps["logisticregression"]
+    clf = pipeline.named_steps["logisticregression"]
 
     _, counts = np.unique(y_tr, return_counts=True)
     min_count = int(counts.min()) if len(counts) >= 2 else 0
@@ -454,7 +454,7 @@ def train_and_gate_3084(
                         oof_logits = cross_val_predict(
                             make_pipeline(
                                 StandardScaler(),
-                                LogisticRegression(alpha=alpha, class_weight="balanced", max_iter=1000),
+                                make_logistic_regression(alpha=alpha, class_weight="balanced", max_iter=1000),
                             ),
                             X_tr,
                             y_tr,
@@ -471,7 +471,7 @@ def train_and_gate_3084(
             oof_logits = cross_val_predict(
                 make_pipeline(
                     StandardScaler(),
-                    LogisticRegression(alpha=alpha, class_weight="balanced", max_iter=1000),
+                    make_logistic_regression(alpha=alpha, class_weight="balanced", max_iter=1000),
                 ),
                 X_tr,
                 y_tr,

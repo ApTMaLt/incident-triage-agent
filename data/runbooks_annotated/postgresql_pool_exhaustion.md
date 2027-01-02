@@ -107,16 +107,16 @@ sudo systemctl restart pgbouncer
 {
   "adapter": "postgresql",
   "confirm": {
-    "op": ">",
-    "path": "active_connections",
-    "value": 100
+    "op": ">=",
+    "path": "connection_utilization_pct",
+    "value": 85
   },
   "contradict": {
-    "op": "<=",
-    "path": "active_connections",
-    "value": 100
+    "op": "<",
+    "path": "connection_utilization_pct",
+    "value": 85
   },
-  "query": "SELECT concat('active_connections=', count(*)) FROM pg_stat_activity WHERE state <> 'idle'",
+  "query": "SELECT concat('connection_utilization_pct=', round(count(*) * 100.0 / GREATEST(current_setting('max_connections')::int, 1), 1)) FROM pg_stat_activity WHERE state <> 'idle'",
   "target": "shop"
 }
 ```
