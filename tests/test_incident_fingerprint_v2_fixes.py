@@ -140,6 +140,29 @@ def test_missing_probe_cli_binary_maps_to_unavailable() -> None:
     assert obs_other.status == "error"
 
 
+def test_fingerprint_veto_policy_blocks_conflicts_and_allows_incomplete() -> None:
+    from src.agent.incident_fingerprint import FingerprintComparison, apply_fingerprint_policy
+
+    inc_complete_no_match = FingerprintComparison(
+        status="incomplete",
+        reason="missing error_class",
+        incident_complete=False,
+        candidate_complete=True,
+    )
+    assert apply_fingerprint_policy(inc_complete_no_match, "strict")[0] is False
+    assert apply_fingerprint_policy(inc_complete_no_match, "lenient")[0] is False
+    assert apply_fingerprint_policy(inc_complete_no_match, "veto") == (True, "incomplete", "missing error_class")
+
+    for hard_status in ("mismatch", "ambiguous", "invalid"):
+        comp = FingerprintComparison(status=hard_status, reason=f"blocked_{hard_status}")
+        allowed, status, _ = apply_fingerprint_policy(comp, "veto")
+        assert allowed is False
+        assert status == hard_status
+
+    match = FingerprintComparison(status="match", reason="ok")
+    assert apply_fingerprint_policy(match, "veto") == (True, "match", "ok")
+
+
 def test_save_and_index_uses_whole_symptom_dense_when_enabled(tmp_path: Path, monkeypatch) -> None:
     captured: dict[str, object] = {}
 

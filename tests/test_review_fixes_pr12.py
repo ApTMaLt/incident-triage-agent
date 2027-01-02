@@ -119,3 +119,72 @@ def test_symptom_text_lives_under_src_rag() -> None:
     assert not used_fb
     assert "Connection refused." in text
     assert "Remediation" not in text
+
+
+def test_newer_negative_on_runbook_b_overrides_older_negative_on_a_and_blocks(tmp_path, monkeypatch) -> None:
+    """t1: 👎 A -> t2: 👍 B -> t3: 👎 B (tied sim=1.0) MUST block runbook_b.md fail-closed."""
+    monkeypatch.setattr(settings, "jev_enabled", True)
+    monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
+    monkeypatch.setattr(settings, "jev_exemplar_sim_threshold", 0.90)
+    monkeypatch.setattr(settings, "jev_exemplar_margin", 0.05)
+
+    mem = ExemplarMemory(path=tmp_path / "mem.db")
+    vec = _unit_vec(19)
+    mem.add(vec, runbook_source="runbook_a.md", label=0, service="postgresql", signature="err")
+    time.sleep(0.02)
+    mem.add(vec, runbook_source="runbook_b.md", label=1, service="postgresql", signature="err")
+    time.sleep(0.02)
+    mem.add(vec, runbook_source="runbook_b.md", label=0, service="postgresql", signature="err")
+
+    arbiter = SREJevArbiter(model_path=tmp_path / "model.json", exemplar_memory=mem)
+    arbiter.swap_model(_low_lr_artifact())
+    dec = arbiter.route(
+        vec,
+        RetrievalSignals(service_match=1.0, service_mismatch=0.0),
+        top_source="runbook_b.md",
+        detected_service="postgresql",
+    )
+    assert dec.route == "SAFE_ABSTAIN"
+    assert dec.reason == "negative_exemplar_blocked"
+
+
+def test_pg_pool_probe_counts_idle_backends_and_env_db_overrides_target(monkeypatch) -> None:
+    from pathlib import Path
+
+    from src.agent import verification_probe as vp
+
+    md = Path("data/runbooks_annotated/postgresql_pool_exhaustion.md").read_text(encoding="utf-8")
+    assert "backend_type = 'client backend'" in md
+    assert "state <> 'idle'" not in md.split("```verification-probe", 1)[1]
+
+    captured_argv: list[str] = []
+
+    def _fake_run(argv, timeout=None):
+        captured_argv.extend(argv)
+        return True, "connection_utilization_pct=92.0\n"
+
+    monkeypatch.setattr(settings, "jev_probe_pg_dsn", "")
+    monkeypatch.setattr(settings, "jev_probe_pg_database", "payments")
+    monkeypatch.setattr(settings, "jev_probe_docker_containers", "postgresql=pg-prod")
+
+    obs = vp.PostgresqlAdapter(runner=_fake_run).run(
+        {
+            "adapter": "postgresql",
+            "target": "shop",
+            "query": "SELECT 1",
+            "confirm": {"path": "x", "op": "exists"},
+        }
+    )
+    assert obs.status == "ok"
+    assert "-d" in captured_argv
+    assert captured_argv[captured_argv.index("-d") + 1] == "payments"
+
+
+def test_index_runbooks_uses_settings_runbooks_dir_when_omitted(tmp_path, monkeypatch) -> None:
+    from scripts import index_runbooks
+
+    empty_dir = tmp_path / "custom_runbooks"
+    empty_dir.mkdir()
+    monkeypatch.setattr(settings, "runbooks_dir", empty_dir)
+    # Prints warning and returns cleanly without touching ChromaDB when directory has no .md files.
+    index_runbooks.index_all_runbooks(runbooks_dir=None, db_path=str(tmp_path / "chroma"))

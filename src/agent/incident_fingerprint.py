@@ -1076,7 +1076,9 @@ def apply_fingerprint_policy(
 
     ``strict`` blocks any incomplete fingerprint. ``lenient`` blocks an incomplete
     fingerprint when the other side is complete, but allows both sides to be
-    incomplete. ``off`` disables the gate entirely.
+    incomplete. ``veto`` blocks only explicit contradictions (``mismatch``,
+    ``ambiguous``, ``invalid``) and allows ``incomplete`` when paired with a
+    calibrated router/exemplar match. ``off`` disables the gate entirely.
     """
     normalized = (policy or "strict").strip().lower()
     if normalized == "off":
@@ -1085,8 +1087,12 @@ def apply_fingerprint_policy(
         return False, "mismatch", comparison.reason
     if comparison.status == "ambiguous":
         return False, "ambiguous", comparison.reason
+    if comparison.status == "invalid":
+        return False, "invalid", comparison.reason
     if comparison.status == "match":
         return True, "match", comparison.reason
+    if normalized == "veto":
+        return True, "incomplete", comparison.reason
     if normalized == "strict":
         return False, "incomplete", comparison.reason
     if not comparison.incident_complete and not comparison.candidate_complete:

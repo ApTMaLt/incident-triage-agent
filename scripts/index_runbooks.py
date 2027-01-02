@@ -7,14 +7,14 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.build_symptom_index_docs import extract_symptom_only_text
 from src.core.config import settings
 from src.rag.runbook_service import runbook_service
+from src.rag.symptom_text import extract_symptom_only_text
 from src.rag.vector_store import VectorStoreManager
 
 
 def index_all_runbooks(
-    runbooks_dir: str = "data/runbooks",
+    runbooks_dir: str | Path | None = None,
     db_path: str = "data/chroma_db",
     clean: bool = False,
     whole_runbook: bool | None = None,
@@ -22,7 +22,8 @@ def index_all_runbooks(
     symptom_dense: bool = False,
 ) -> None:
     """Read all runbooks, embed via FastEmbed (or opt-in local ONNX), and save into ChromaDB."""
-    runbooks_path = PROJECT_ROOT / runbooks_dir
+    raw_dir = Path(runbooks_dir) if runbooks_dir is not None else settings.runbooks_dir
+    runbooks_path = raw_dir if raw_dir.is_absolute() else PROJECT_ROOT / raw_dir
     db_full_path = str(PROJECT_ROOT / db_path)
     use_whole = settings.embedding_whole_runbook if whole_runbook is None else whole_runbook
     max_chars = settings.embedding_whole_max_chars if whole_max_chars is None else whole_max_chars
@@ -39,7 +40,7 @@ def index_all_runbooks(
     mode_label = f"whole-runbook (max {max_chars} chars)" if use_whole else "chunked"
     if symptom_dense:
         mode_label += " + symptom-only dense embeddings (full BM25 docs)"
-    print(f"[*] Found {len(md_files)} runbooks in {runbooks_dir} ({mode_label}). Initializing VectorStore...")
+    print(f"[*] Found {len(md_files)} runbooks in {runbooks_path} ({mode_label}). Initializing VectorStore...")
     store = VectorStoreManager(db_path=db_full_path)
 
     if clean:
@@ -124,12 +125,19 @@ if __name__ == "__main__":
     parser.add_argument("--whole", action="store_true", help="Index 1 whole document per runbook (LoRA v9 mode)")
     parser.add_argument("--max-chars", type=int, default=None, help="Max chars per runbook in --whole mode")
     parser.add_argument(
+        "--runbooks-dir",
+        type=str,
+        default=None,
+        help="Runbooks directory to index (defaults to RUNBOOKS_DIR / settings.runbooks_dir).",
+    )
+    parser.add_argument(
         "--symptom-dense",
         action="store_true",
         help="Compute dense embeddings from symptom-only text while keeping full Markdown in documents for BM25 (matches v10.2).",
     )
     args = parser.parse_args()
     index_all_runbooks(
+        runbooks_dir=args.runbooks_dir,
         clean=args.clean,
         whole_runbook=args.whole or None,
         whole_max_chars=args.max_chars,
