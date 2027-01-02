@@ -38,7 +38,12 @@ Redis cannot write its RDB snapshot file because the target disk is full, direct
   "confirm": {
     "op": "contains",
     "path": "stdout",
-    "value": "rdb_last_bgsave_status"
+    "value": "rdb_last_bgsave_status:err"
+  },
+  "contradict": {
+    "op": "contains",
+    "path": "stdout",
+    "value": "rdb_last_bgsave_status:ok"
   },
   "target": "redis"
 }

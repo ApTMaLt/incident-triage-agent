@@ -75,19 +75,18 @@ redis-cli CONFIG SET activedefrag yes
 {
   "adapter": "redis",
   "command": [
-    "CONFIG",
-    "GET",
-    "maxmemory-policy"
+    "INFO",
+    "memory"
   ],
   "confirm": {
-    "op": "contains",
-    "path": "stdout",
-    "value": "noeviction"
+    "op": ">=",
+    "path": "used_memory_pct",
+    "value": 90
   },
   "contradict": {
-    "op": "contains",
-    "path": "stdout",
-    "value": "allkeys"
+    "op": "<",
+    "path": "used_memory_pct",
+    "value": 90
   },
   "target": "redis"
 }
