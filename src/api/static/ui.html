@@ -69,6 +69,15 @@
 
       <div class="card">
         <h2>Live Incident Triage</h2>
+        <select id="sample-select" onchange="loadSampleIncident()" style="width:100%; background:#0f172a; color:#e2e8f0; border:1px solid #334155; border-radius:6px; padding:8px 10px; margin-bottom:10px; font-family:inherit;">
+          <option value="">Load sample incident...</option>
+          <option value="nginx_413">Nginx 413 Payload Too Large</option>
+          <option value="pg_pool">PostgreSQL Pool Exhaustion</option>
+          <option value="redis_oom">Redis OOM Maxmemory</option>
+          <option value="redis_misconf">Redis MISCONF RDB Snapshot</option>
+          <option value="ood_lock">OOD: PostgreSQL Lock Timeout</option>
+          <option value="dry_alert">Dry Alertmanager Alert (Loki enrichment)</option>
+        </select>
         <input id="service-input" placeholder="Optional service hint (e.g. postgresql, nginx, docker)" />
         <input id="api-key-input" type="password" placeholder="Optional X-API-Key header (sent only on Analyze)" autocomplete="off" />
         <textarea id="log-input" rows="4" placeholder="Paste raw error log or stacktrace..."></textarea>
@@ -105,8 +114,8 @@
         <h2>Exemplar Memory (<span id="exemplar-count">0</span>)</h2>
         <div class="scroll">
           <table>
-            <thead><tr><th>Service</th><th>Label</th><th>Runbook</th><th>Action</th></tr></thead>
-            <tbody id="exemplars-body"><tr><td colspan="4" class="muted">Loading...</td></tr></tbody>
+            <thead><tr><th>Service</th><th>Label</th><th>Trust</th><th>Runbook</th><th>Action</th></tr></thead>
+            <tbody id="exemplars-body"><tr><td colspan="5" class="muted">Loading...</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -267,12 +276,50 @@
       }
     }
 
+    const SAMPLE_INCIDENTS = {
+      nginx_413: {
+        service: "nginx",
+        log: '2026/12/31 12:00:01 [error] 42#42: *99 client intended to send too large body: 3145728 bytes, request: "POST /billing HTTP/1.1"'
+      },
+      pg_pool: {
+        service: "postgresql",
+        log: "FATAL: remaining connection slots are reserved for non-replication superuser connections\norg.postgresql.util.PSQLException: FATAL: sorry, too many clients already"
+      },
+      redis_oom: {
+        service: "redis",
+        log: "redis.exceptions.ResponseError: OOM command not allowed when used memory > 'maxmemory'."
+      },
+      redis_misconf: {
+        service: "redis",
+        log: "redis.exceptions.ResponseError: MISCONF Redis is configured to save RDB snapshots, but it is currently not able to persist on disk."
+      },
+      ood_lock: {
+        service: "postgresql",
+        log: "ERROR: canceling statement due to lock timeout\nSQLSTATE 55P03: LockNotAvailable on relation orders"
+      },
+      dry_alert: {
+        service: "billing-svc",
+        log: "Alertmanager firing: HighErrorRate on billing-svc (5xx > 5% for 2m)"
+      }
+    };
+
+    function loadSampleIncident() {
+      const sel = document.getElementById("sample-select");
+      if (!sel || !sel.value) return;
+      const sample = SAMPLE_INCIDENTS[sel.value];
+      if (!sample) return;
+      document.getElementById("service-input").value = sample.service;
+      document.getElementById("log-input").value = sample.log;
+    }
+
     let lastAnalyzeContext = null;
 
     async function sendFeedback(helpful, synthesizeRunbook = false) {
       const fbOut = document.getElementById("feedback-output");
       if (!lastAnalyzeContext || !fbOut) return;
       const apiKey = document.getElementById("api-key-input").value.trim();
+      const operatorId = (document.getElementById("operator-id-input")?.value || "").trim() || null;
+      const verifiedForFastPath = Boolean(document.getElementById("verified-fp-checkbox")?.checked);
       const headers = { "Content-Type": "application/json" };
       if (apiKey) headers["X-API-Key"] = apiKey;
       fbOut.innerHTML = `<span class="muted">Sending feedback...</span>`;
@@ -288,7 +335,9 @@
             fix_commands: lastAnalyzeContext.fixCommands,
             runbook_source: lastAnalyzeContext.runbookSource || null,
             helpful,
-            synthesize_runbook: Boolean(helpful && synthesizeRunbook)
+            synthesize_runbook: Boolean(helpful && synthesizeRunbook),
+            operator_id: operatorId,
+            verified_for_fast_path: Boolean(helpful && verifiedForFastPath)
           })
         });
         const data = await resp.json();
@@ -383,6 +432,10 @@
           <div style="margin-top:8px;">${cmdsHtml}</div>
           <div style="margin-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             ${deepBtnHtml}
+            <input id="operator-id-input" placeholder="Operator ID (e.g. alice)" style="width:160px; margin-bottom:0; padding:5px 8px; font-size:0.8rem;" />
+            <label style="font-size:0.8rem; display:flex; align-items:center; gap:4px; color:#cbd5e1;">
+              <input id="verified-fp-checkbox" type="checkbox" style="width:auto; margin:0;" /> SRE-lead verify
+            </label>
             <button type="button" onclick="sendFeedback(true)">&#x1F44D; Helpful</button>
             <button type="button" onclick="sendFeedback(true, true)" style="background:#0f766e;color:#f8fafc;">&#x1F44D; + Draft Runbook</button>
             <button type="button" onclick="sendFeedback(false)" style="background:#334155;color:#e2e8f0;">&#x1F44E; Not Helpful</button>
@@ -406,25 +459,35 @@
         const resp = await fetch("/api/v1/jev/exemplars?limit=50", { headers: apiHeaders() });
         const data = await resp.json();
         if (!resp.ok) {
-          tbody.innerHTML = `<tr><td colspan="4" class="muted">HTTP ${resp.status}: ${esc(data.message || data.detail)}</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="5" class="muted">HTTP ${resp.status}: ${esc(data.message || data.detail)}</td></tr>`;
           return;
         }
         if (countEl) countEl.textContent = data.total ?? 0;
         const rows = data.exemplars || [];
         if (!rows.length) {
-          tbody.innerHTML = `<tr><td colspan="4" class="muted">No exemplars stored yet.</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="5" class="muted">No exemplars stored yet.</td></tr>`;
           return;
         }
+        const trustBadge = (item) => {
+          if (item.label !== 1) return `<span class="badge b-err">neg</span>`;
+          if ((item.demotions || 0) > 0) return `<span class="badge b-err">demoted (${esc(item.demotions)})</span>`;
+          if (item.verified_for_fast_path) return `<span class="badge b-ok">verified</span>`;
+          const n = Number(item.approvals || 1);
+          return n >= 2
+            ? `<span class="badge b-ok">${esc(n)}/2 FAST</span>`
+            : `<span class="badge b-warn">${esc(n)}/2 assist</span>`;
+        };
         tbody.innerHTML = rows.map(item => `
           <tr>
             <td><code>${esc(item.service || "-")}</code></td>
             <td><span class="badge ${item.label === 1 ? "b-ok" : "b-err"}">${item.label === 1 ? "+1" : "0"}</span></td>
+            <td>${trustBadge(item)}</td>
             <td><code>${esc(item.runbook_source || "-")}</code></td>
             <td><button type="button" data-id="${esc(item.id)}" onclick="deleteExemplar(this.dataset.id)" style="background:#334155;color:#e2e8f0;padding:4px 8px;font-size:0.75rem;">Delete</button></td>
           </tr>
         `).join("");
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="4" class="muted">Failed: ${esc(err)}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" class="muted">Failed: ${esc(err)}</td></tr>`;
       }
     }
 

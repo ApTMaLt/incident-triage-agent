@@ -30,3 +30,23 @@ groups:
         annotations:
           summary: "CommandRiskGuardrail blocked destructive commands"
           description: "At least one triage report contained a DESTRUCTIVE_BLOCKED command requiring HITL review."
+
+      - alert: HighFingerprintMismatchRate
+        expr: increase(fingerprint_gate_total{status="mismatch"}[15m]) > 5
+        for: 2m
+        labels:
+          severity: warning
+          service: incident-triage-api
+        annotations:
+          summary: "Frequent structural fingerprint mismatches before FAST_PATH"
+          description: "More than 5 FAST_PATH candidates were vetoed due to fingerprint mismatch in the last 15 minutes; check L1 service detection or retriever drift."
+
+      - alert: HighVerificationProbeErrors
+        expr: increase(verification_probe_gate_total{status=~"error|timeout|contradicted"}[15m]) > 3
+        for: 2m
+        labels:
+          severity: warning
+          service: incident-triage-api
+        annotations:
+          summary: "Verification probes failing or contradicting FAST_PATH"
+          description: "More than 3 live verification probes timed out, errored, or contradicted candidates in the last 15 minutes."
