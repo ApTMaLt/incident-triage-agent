@@ -1,5 +1,7 @@
 # Как устроен AIOps Incident Triage Agent: смысловая карта работы
 
+> **Примечание о версии (`v4.3.0`):** это обзорная историческая карта ранних версий (`MiniLM` / `8 признаков`). Актуальный стек в `v4.3.0`: `Qwen/Qwen3-Embedding-0.6B-Q` (`1024-dim`, opt-in `LoRA v1` + `--symptom-dense`), **`SRE-Jev` (`3,084` признака, `v7.1_prod` / opt-in `v10.2` с `zcol_gate` и `FAST_ASSIST`)**, **`ExemplarMemory` (SQLite WAL)**, **`IncidentFingerprint` + `VerificationProbeGate`** и **`428 passed, 4 skipped (56 files)`**. Актуальные детали: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) и [docs/SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).
+
 Этот документ объясняет на верхнем уровне, как система принимает сырой лог аварии, безопасно и автономно расследует инцидент и выдаёт структурированный отчёт с проверенными командами восстановления — от входного запроса до финального JSON и оценки качества. Без построчного пересказа отдельных классов.
 
 ---
@@ -31,8 +33,8 @@ flowchart TD
     MW --> SAN["1. Маскирование секретов (LogSanitizer)"]
     SAN --> DEDUP_ALERT["Alertmanager Dedup + История\n(SQLiteStateStore, WAL)"]
     DEDUP_ALERT --> RAG["2. Гибридный RAG (Dense + BM25 + RRF k=60)\n+ авто-присоединение Remediation"]
-    RAG --> JEV{"3. SRE-Jev (CPU, 8 признаков)\nprob >= 0.90 и согласие RRF/BM25?"}
-    JEV -- "Да (FAST_PATH, <1s, 0 MB VRAM)" --> REP
+    RAG --> JEV{"3. ExemplarMemory + SRE-Jev (CPU, 3084d)\n+ IncidentFingerprint + VerificationProbeGate"}
+    JEV -- "Да (FAST_PATH, ~1-4s, 0 MB VRAM)" --> REP
     JEV -- "Нет (SLOW_PATH)" --> SEM["4. Очередь GPU (Semaphore + timeout -> HTTP 429)"]
     SEM --> ORCH["5. Автономный ReAct-цикл (AgentOrchestrator)"]
     ORCH <--> LLM["OpenAICompatibleLLMClient (/v1/chat/completions)\nOllama / llama.cpp / vLLM / SGLang"]
@@ -104,7 +106,7 @@ flowchart TD
 ### Почему мультиязычная модель эмбеддингов
 Все **100** встроенных ранбуков написаны на **английском** (`0` кириллицы), но инженер может спросить по-русски (*«закончились коннекты в постгресе»*).
 - Англоязычная `BAAI/bge-small-en-v1.5` на таком запросе полностью ломалась (возвращала `ssl_certificate_expired.md` для PostgreSQL и `mysql_lock_wait_timeout.md` для Docker).
-- Поэтому выбрана компактная мультиязычная **`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`** (384 dim, 0.22 GB), работающая через **FastEmbed ONNX строго на CPU** — чтобы не делить 6 ГБ VRAM с LLM.
+- Поэтому в ранних версиях (v1–v3) использовалась **`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`** (384 dim), а начиная с `v4.x` стек переведён на **`Qwen/Qwen3-Embedding-0.6B-Q`** (`1024-dim`, FastEmbed ONNX на CPU, опционально `LoRA v1` FP16 ONNX) — без конкуренции с LLM за 6 ГБ VRAM.
 - Кэш модели хранится в постоянном каталоге `FASTEMBED_CACHE_DIR` (`./data/fastembed_cache`), а не во временной папке ОС.
 - Для E5-совместимых моделей автоматически добавляются префиксы `query: ` / `passage: `.
 

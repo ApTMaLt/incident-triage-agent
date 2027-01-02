@@ -1,6 +1,6 @@
 # Hybrid Cost-Cascade SRE Triage (`v4.3.0`)
 
-Локальный (on-premise) **telemetry-first** ИИ-агент для триажа инцидентов и безопасного подбора команд восстановления. Главная идея — **не гонять дорогую LLM на каждом алерте**: детерминированные проверки и калиброванный локальный роутер **`SRE-Jev`** закрывают известные классы сбоев за **`<0.1 s` и `$0.00`**, а удалённая **Teacher LLM** вызывается только на новых/спорных инцидентах под контролем человека (**HITL**).
+Локальный (on-premise) **telemetry-first** ИИ-агент для триажа инцидентов и безопасного подбора команд восстановления. Главная практическая ценность **`SRE-Jev`** — **не экономия копеек на облачной Flash-LLM**, а **выживание в alert storm на локальном GPU** (CPU-роутер не занимает `MAX_CONCURRENT_INFERENCES=1` и не отдаёт `429`), **air-gapped / on-prem приватность** и **детерминированная выдача одобренного людьми ранбука без галлюцинаций** (`~1–4 s` на CPU с `Qwen3` + read-only пробой, `0 MB VRAM`). Удалённая **Teacher LLM** вызывается только на новых/спорных инцидентах под контролем человека (**HITL**).
 
 ![Hybrid Cost-Cascade SRE Triage v4.3.0 Overview](docs/images/01_hero_v430.png)
 
@@ -12,8 +12,8 @@
 
 ![How SRE-Jev Works — System-1 Architecture](docs/images/02_sre_jev_architecture.png)
 
-- **Слой 1 — `ExemplarMemory` (SQLite WAL):** запоминает подтверждённый инцидент с 1-го раза и ловит его повторы/переводы за `~0.08 ms` (с замком `embedding_model`, проверкой `source_file`, TTL, `origin`, `fingerprint_json` и блокировкой негативами).
-- **Слой 2 — параметрический `SRE-Jev` (строго холодный вход без `exemplar_*`):** компактная линейная модель в JSON (`107.2 KB` для дефолта `v7.1_prod`, `254.3 KB` для opt-in `v10.2` с `runbook_bg_stats` и `zcol_gate`, без `pickle`) поверх полного семантического взаимодействия пары `[запрос, запрос × ранбук, |запрос − ранбук|, 12 сигналов ретривера]` с Platt- и конформной калибровкой. Серая зона может безопасно отдавать только `SAFE_READONLY` диагностику через opt-in `FAST_ASSIST` (`JEV_ASSIST_ENABLED`, `0 ms` CPU).
+- **Слой 1 — `ExemplarMemory` (SQLite WAL):** именно этот слой (косинусный kNN, *а не* параметрический `SRE-Jev`) обучается **после 1-го `👍`** и ловит повторы/переводы за `~0.08 ms` поиска (с замком `embedding_model`, проверкой `source_file`, TTL, `origin`, `fingerprint_json` и блокировкой негативами).
+- **Слой 2 — параметрический `SRE-Jev` (строго холодный вход без `exemplar_*`):** компактная линейная модель в JSON (`107.2 KB` для дефолта `v7.1_prod`, `254.3 KB` для opt-in `v10.2` с `runbook_bg_stats` и `zcol_gate`, без `pickle`) поверх полного семантического взаимодействия пары `[запрос, запрос × ранбук, |запрос − ранбук|, 12 сигналов ретривера]` с Platt- и конформной калибровкой. Переобучается офлайн при накоплении **`+50–100`** оценок. Серая зона может безопасно отдавать только `SAFE_READONLY` диагностику через opt-in `FAST_ASSIST` (`JEV_ASSIST_ENABLED`, `0 ms` поверх уже посчитанного вектора).
 - **Гейт перед `FAST_PATH` — структурный отпечаток + verification probe:** перед выдачей ранбука без LLM проверяются `(service, dependency, error_class, http_code, config_key, log_template)` и read-only проба из блока `verification-probe` в ранбуке. `mismatch`, `contradicted` и `invalid` всегда блокируют `FAST_PATH`; неполный отпечаток и недоступная проба управляются `JEV_FINGERPRINT_POLICY` / `JEV_PROBE_POLICY` / `JEV_PROBE_MISSING_POLICY`. Дефолты (`strict` / `abstain` / `allow`) — fail-closed для неполного отпечатка и недоступной пробы. Авторство блоков: [docs/RUNBOOK_AUTHORING.md](docs/RUNBOOK_AUTHORING.md); офлайн- и E2E-оценка: [docs/VERIFIED_FAST_PATH_EVAL.md](docs/VERIFIED_FAST_PATH_EVAL.md).
 - **Какие правила оставляем навсегда:** `CommandRiskGuardrail`, `service_mismatch → SAFE_ABSTAIN`, `LogSanitizer`, чтение фактов телеметрии и `config_drift`.
 
@@ -76,7 +76,7 @@
 | `instack_retrain` *(6 примеров/класс)* | `89/102` (`87.2%`) | `93.7%` | `42/42` (`100.0%`) | `6` |
 
 - Медиана уверенности `v10.1_cold`: **`cov p50 = 0.661` vs `ood p50 = 0.017`** (**39× зазор**). Уже с **1 `👍` на тип сбоя** (`>= 0.85`) система закрывает **`72.5%` сбоев стека со `100%` точностью, `0` ложных OOD и `0` чужих ранбуков**, а при дообучении на 6 примерах упирается в потолок ретривера (`89/92`).
-- *Честная оговорка:* этот тест показывает работу **на одном фиксированном стеке** и **не заменяет** проверку устойчивости к новым версиям/сбоям на `Real240 / real_v6_test / SO_608_clean` (а порог `>= 0.85` / `>= 0.90` и `tau_hi` в проде нельзя опускать только по локальному `cal=48` — иначе появляются ошибки между соседними ранбуками).
+- *Честная оговорка:* этот тест показывает работу **на одном фиксированном стеке** и **замерен в обход** `IncidentFingerprint (strict)` и `VerificationProbeGate` (в живом контуре со `strict` см. строку «Живой Docker-контур PR #10» выше). Он **не заменяет** проверку устойчивости к новым версиям/сбоям на `Real240 / real_v6_test / SO_608_clean` (а порог `>= 0.85` / `>= 0.90` и `tau_hi` в проде нельзя опускать только по локальному `cal=48` — иначе появляются ошибки между соседними ранбуками).
 - Воспроизведение: `python scripts/run_instack_benchmark.py --mode full` → `python scripts/eval_instack_benchmark.py --service-promo`.
 
 ---
@@ -171,7 +171,8 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 
 1. **Single-replica по умолчанию:** SQLite, ChromaDB, семафор GPU и воркер `alert_queue` живут внутри одного процесса `api` (`--workers 1`). При задании `POSTGRES_DSN` (требуется `psycopg[binary]`) **`PostgresStateStore` реально подключается** через `get_state_store()` (полный паритет API, `FOR UPDATE SKIP LOCKED`); **`PgVectorStore` (`src/rag/pgvector_store.py`) пока WIP** и не подключён к `get_shared_vector_store()` (ChromaDB остаётся локальной, см. пометку в [docker-compose.ha.yml](docker-compose.ha.yml)).
 2. **Скромный холодный recall:** при жёстком `FPR <= 1%` даже на покрытых ранбуками реальных тикетах 60–78% запросов на холодном старте идут в `SLOW_PATH` к LLM (в бою это закрывают `ExemplarMemory` и дообучение на своих логах).
-3. **Безопасность дефолтов:** `ALLOW_UNAUTHENTICATED=true` оставлен для быстрого локального старта — при любом внешнем деплое ставьте `false` и задавайте `API_KEY`.
+3. **Безопасность дефолтов и poisoning:** `ALLOW_UNAUTHENTICATED=true` оставлен для быстрого локального старта — при любом внешнем деплое ставьте `false` и задавайте `API_KEY`. Для `ExemplarMemory` по умолчанию `JEV_EXEMPLAR_TTL_DAYS=0` (бессрочно), поэтому один ошибочный `👍` может отравить `FAST_PATH` — в проде включайте TTL и регулярный аудит `shadow_decisions.jsonl`.
+4. **Что пока не включено в живом UI/API по умолчанию:** кнопки `👍` в Web UI и Telegram передают `synthesize_runbook=false` (автосинтез черновика вызывается явно через API/Teacher); `run_readonly_probes()` (`config_drift`) пока не вызывается напрямую из `POST /api/v1/analyze`; `JEV_TEACHER_EXPANSION_ENABLED` (`exemplar_expander.py`) пока остаётся экспериментальным модулем без вызова в `src/`.
 
 ---
 
