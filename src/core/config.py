@@ -127,9 +127,10 @@ class Settings(BaseSettings):
     # Risk-tiered gray-zone routing (SAFE_READONLY diagnostics + escalation CTA).
     jev_assist_enabled: bool = False
     jev_assist_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
-    # Opt-in Stage-1.5 single-pair CPU cross-encoder verifier for gray-zone candidates (multilingual default).
+    # Opt-in Stage-1.5 single-pair CPU cross-encoder verifier for gray-zone candidates
+    # (only multilingual model supported out of the box by fastembed 0.8.x).
     jev_stage15_enabled: bool = False
-    jev_stage15_model: str = "BAAI/bge-reranker-v2-m3"
+    jev_stage15_model: str = "jinaai/jina-reranker-v2-base-multilingual"
     jev_stage15_min_p: float = Field(default=0.30, ge=0.0, le=1.0)
     jev_stage15_fast_threshold: float = 0.85
     jev_stage15_abstain_threshold: float = 0.15

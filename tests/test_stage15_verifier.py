@@ -13,7 +13,7 @@ from src.jev.stage15_verifier import Stage15Verifier
 def test_stage15_defaults_disabled():
     fresh = Settings(_env_file=None)
     assert fresh.jev_stage15_enabled is False
-    assert fresh.jev_stage15_model == "BAAI/bge-reranker-v2-m3"
+    assert fresh.jev_stage15_model == "jinaai/jina-reranker-v2-base-multilingual"
     assert fresh.jev_stage15_min_p == 0.30
     assert fresh.jev_stage15_fast_threshold == 0.85
     assert fresh.jev_stage15_abstain_threshold == 0.15

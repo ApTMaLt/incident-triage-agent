@@ -49,7 +49,9 @@ class Stage15Verifier:
             return override
         with self._lock:
             if self._reranker is None:
-                chosen_model = self._model_name or str(getattr(settings, "jev_stage15_model", "BAAI/bge-reranker-v2-m3"))
+                chosen_model = self._model_name or str(
+                    getattr(settings, "jev_stage15_model", "jinaai/jina-reranker-v2-base-multilingual")
+                )
                 self._reranker = RunbookReranker(model_name=chosen_model)
             return self._reranker
 

@@ -34,6 +34,7 @@ from src.agent.service_detector import detect_target_service  # noqa: E402
 from src.agent.signature_matcher import match_distinctive_signature  # noqa: E402
 from src.agent.tools.log_parser import extract_high_signal_query, strip_transport_wrappers  # noqa: E402
 from src.jev.arbiter import JevModelArtifact, SREJevArbiter  # noqa: E402
+from src.jev.exemplar_normalizer import normalize_for_exemplar  # noqa: E402
 from src.jev.features import build_pair_feature_vector, extract_retrieval_signals  # noqa: E402
 from src.rag.bm25 import BM25Scorer  # noqa: E402
 from src.rag.vector_store import _OnnxTextEmbedder  # noqa: E402
@@ -183,7 +184,14 @@ def main() -> None:
     src_to_idx = {d["source_file"]: idx for idx, d in enumerate(docs)}
 
     cache_path = args.out.with_name("in_stack_v1_embs.npz")
+    norm_cache_path = args.out.with_name("in_stack_v1_embs_norm.npz")
     queries = [strip_transport_wrappers(extract_high_signal_query(str(e.get("raw_log") or ""))) for e in eps]
+    norm_queries = [normalize_for_exemplar(q) or q for q in queries]
+    embedder: _OnnxTextEmbedder | None = None
+    q_prefix = (
+        "Instruct: Given an incident error log or operator ticket, "
+        "retrieve the matching SRE runbook.\nQuery: "
+    )
     if cache_path.is_file():
         print(f"Loading cached embeddings: {cache_path}")
         cached = np.load(cache_path)
@@ -193,15 +201,25 @@ def main() -> None:
         print("Loading LoRA v1 FP16 ONNX embedder...")
         embedder = _OnnxTextEmbedder(Path(args.onnx), max_len=384)
         doc_embs = np.vstack(embedder.embed([d["embed_text"] for d in docs], batch_size=8))
-        q_prefix = (
-            "Instruct: Given an incident error log or operator ticket, "
-            "retrieve the matching SRE runbook.\nQuery: "
-        )
         prefixed_queries = [q if q.startswith("Instruct:") else f"{q_prefix}{q}" for q in queries]
         print(f"Embedding {len(queries)} incident queries...")
         q_embs = np.vstack(embedder.embed(prefixed_queries, batch_size=8))
         np.savez_compressed(cache_path, doc_embs=doc_embs, q_embs=q_embs)
         print(f"Cached embeddings -> {cache_path}")
+
+    q_embs_norm: np.ndarray | None = None
+    if norm_cache_path.is_file():
+        print(f"Loading cached normalized exemplar embeddings: {norm_cache_path}")
+        q_embs_norm = np.load(norm_cache_path)["q_embs_norm"]
+    elif Path(args.onnx).is_file():
+        if embedder is None:
+            print("Loading LoRA v1 FP16 ONNX embedder for normalized exemplar queries...")
+            embedder = _OnnxTextEmbedder(Path(args.onnx), max_len=384)
+        prefixed_norm = [q if q.startswith("Instruct:") else f"{q_prefix}{q}" for q in norm_queries]
+        print(f"Embedding {len(norm_queries)} entity-normalized queries...")
+        q_embs_norm = np.vstack(embedder.embed(prefixed_norm, batch_size=8))
+        np.savez_compressed(norm_cache_path, q_embs_norm=q_embs_norm)
+        print(f"Cached normalized exemplar embeddings -> {norm_cache_path}")
 
     # Load v10 + LoRA v1 router artifact
     art = JevModelArtifact.from_dict(json.loads(args.jev_model.read_text(encoding="utf-8")))
@@ -344,6 +362,33 @@ def main() -> None:
                     hit_ex = True
             warm_fires.append(bool(v10_fires[i] or hit_ex))
         results["modes"][f"jev_v10_plus_1shot_{thresh:.2f}"] = _metrics_from_decisions(test_eps, warm_fires, test_src)
+
+    # Mode 3b: v10 + 1-shot ExemplarMemory with normalize_for_exemplar()
+    if q_embs_norm is not None:
+        seen_sc_n: set[str] = set()
+        ex_embs_n: list[np.ndarray] = []
+        ex_srcs_n: list[str] = []
+        for i in tr_idx:
+            sc_id = eps[i]["scenario_id"]
+            gold = eps[i].get("gold_runbook")
+            if gold is not None and sc_id not in seen_sc_n and top1_src[i] == gold:
+                seen_sc_n.add(sc_id)
+                ex_embs_n.append(q_embs_norm[i])
+                ex_srcs_n.append(gold)
+        E_mat_n = np.vstack(ex_embs_n) if ex_embs_n else np.zeros((0, q_embs_norm.shape[1]), dtype=np.float32)
+        for thresh in (0.90, 0.85, 0.80):
+            warm_fires_n = []
+            for i in te_idx:
+                hit_ex = False
+                if len(E_mat_n) > 0:
+                    es = E_mat_n @ q_embs_norm[i]
+                    best = int(np.argmax(es))
+                    if float(es[best]) >= thresh and ex_srcs_n[best] == top1_src[i]:
+                        hit_ex = True
+                warm_fires_n.append(bool(v10_fires[i] or hit_ex))
+            results["modes"][f"jev_v10_plus_1shot_norm_{thresh:.2f}"] = _metrics_from_decisions(
+                test_eps, warm_fires_n, test_src
+            )
 
     # Mode 4 & 5: retrain linear router on in_stack_train (text-only vs + telemetry/config_drift)
     for label, X in (("instack_retrain_text", X_pair), ("instack_retrain_telemetry", X_full)):
