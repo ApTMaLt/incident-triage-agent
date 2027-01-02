@@ -12,14 +12,14 @@
 
 ![How SRE-Jev Works — System-1 Architecture](docs/images/02_sre_jev_architecture.png)
 
-- **Слой 1 — `ExemplarMemory` (SQLite WAL):** запоминает подтверждённый инцидент с 1-го раза и ловит его повторы/переводы за `~0.08 ms` (с замком `embedding_model`, проверкой `source_file` и блокировкой негативами).
-- **Слой 2 — параметрический `SRE-Jev` (строго холодный вход без `exemplar_*`):** компактная линейная модель в JSON (`107–114 KB`, без `pickle`) поверх полного семантического взаимодействия пары `[запрос, запрос × ранбук, |запрос − ранбук|, 12 сигналов ретривера]` с Platt- и конформной калибровкой.
+- **Слой 1 — `ExemplarMemory` (SQLite WAL):** запоминает подтверждённый инцидент с 1-го раза и ловит его повторы/переводы за `~0.08 ms` (с замком `embedding_model`, проверкой `source_file`, TTL, `origin`, `fingerprint_json` и блокировкой негативами).
+- **Слой 2 — параметрический `SRE-Jev` (строго холодный вход без `exemplar_*`):** компактная линейная модель в JSON (`107.2 KB` для дефолта `v7.1_prod`, `254.3 KB` для opt-in `v10.2` с `runbook_bg_stats` и `zcol_gate`, без `pickle`) поверх полного семантического взаимодействия пары `[запрос, запрос × ранбук, |запрос − ранбук|, 12 сигналов ретривера]` с Platt- и конформной калибровкой. Серая зона может безопасно отдавать только `SAFE_READONLY` диагностику через opt-in `FAST_ASSIST` (`JEV_ASSIST_ENABLED`, `0 ms` CPU).
 - **Гейт перед `FAST_PATH` — структурный отпечаток + verification probe:** перед выдачей ранбука без LLM проверяются `(service, dependency, error_class, http_code, config_key, log_template)` и read-only проба из блока `verification-probe` в ранбуке. `mismatch`, `contradicted` и `invalid` всегда блокируют `FAST_PATH`; неполный отпечаток и недоступная проба управляются `JEV_FINGERPRINT_POLICY` / `JEV_PROBE_POLICY` / `JEV_PROBE_MISSING_POLICY`. Дефолты (`strict` / `abstain` / `allow`) — fail-closed для неполного отпечатка и недоступной пробы. Авторство блоков: [docs/RUNBOOK_AUTHORING.md](docs/RUNBOOK_AUTHORING.md); офлайн- и E2E-оценка: [docs/VERIFIED_FAST_PATH_EVAL.md](docs/VERIFIED_FAST_PATH_EVAL.md).
 - **Какие правила оставляем навсегда:** `CommandRiskGuardrail`, `service_mismatch → SAFE_ABSTAIN`, `LogSanitizer`, чтение фактов телеметрии и `config_drift`.
 
 ### Что и когда обучать: `ExemplarMemory` → `SRE-Jev` → `LoRA`
 
-Роли разделены: **`SRE-Jev`** — лёгкий «судья» (`114 KB` поверх векторов), **`LoRA`** — «глаза» самого энкодера.
+Роли разделены: **`SRE-Jev`** — лёгкий «судья» (`107–254 KB` поверх векторов), **`LoRA`** — «глаза» самого энкодера.
 
 | Уровень | Когда обновлять | Цена | Что даёт |
 |---|---|---|---|
@@ -27,7 +27,7 @@
 | **`SRE-Jev`** (JSON-роутер) | Раз в неделю или каждые **`+50–100`** `👍`/`👎` | `~20 s` на CPU (без GPU) | Перекалибрует пороги `tau_hi/tau_lo` и уточняет границу под свой стек |
 | **`LoRA`** (энкодер `Qwen3-0.6B`) | Когда **`SRE-Jev` упёрся в потолок** (`+300–500` реальных инцидентов) | `~12 min` на GPU | Реально раздвигает классы в векторном пространстве |
 
-> **Почему сначала не копить вечно данные в `SRE-Jev`:** добавление `+300` трудных реальных кейсов (`al_v8`) в `SRE-Jev` на **замороженном** энкодере упёрлось в плато (`Real240 PR-AUC: 0.682 → 0.698`, `R6 PR-AUC: 0.800 → 0.798`), а дообучение **`18 MB LoRA v1`** подняло тот же `SRE-Jev` (`v10.1`, гибридный `sum_rrf`) до **`Real240 PR: 0.833 (+0.151)`**, **`R6: 15/70 → 22/70 (1 FP)`**, **`RU top-1: 19/21 → 21/21`** и обрушило сходство sibling-ранбуков того же сервиса с `0.384` до `0.054`.
+> **Почему сначала не копить вечно данные в `SRE-Jev`:** добавление `+300` трудных реальных кейсов (`al_v8`) в `SRE-Jev` на **замороженном** энкодере упёрлось в плато (`Real240 PR-AUC: 0.682 → 0.698`, `R6 PR-AUC: 0.800 → 0.798`), а дообучение **`18 MB LoRA v1`** подняло тот же `SRE-Jev` (`v10.1` → `v10.2` с `Symptom-Only dense + Full-text BM25 + z_col`) до **`Real240 PR: 0.833 (+0.151)`**, **`R6: 15/70 → 28/70 (1 FP)`**, **`RU top-1: 19/21 → 21/21`** и обрушило сходство sibling-ранбуков того же сервиса с `0.384` до `0.054`. (На Colab T4 проверена и **`LoRA v3`** с OOD-tail hinge — честно отклонена из-за регрессии `RU T1`; **`Jina LoRA v2 full36`** оставлена строго opt-in для `FAST_ASSIST` — см. Stage 23 в [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md).)
 
 ![What and When to Train: ExemplarMemory -> SRE-Jev -> LoRA](docs/images/04_training_loop.png)
 
@@ -43,6 +43,8 @@
 | **Реальные тикеты из будущего** (обучение ≤2018, тест 2019–2026) | Default в git (`v7.1`, FastEmbed): **`22%` / `21%` recall**, **`0–1` FP** (`100%` / `94%` Prec). Opt-in `v10.1 + LoRA v1`: **`28%` / `31%` recall**, **`0–1` FP** (`100%` / `95.7%` Prec) | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
 | **Жёсткие перефразы EN + RU** (`44` кейса, где правила = `0/44`) | Default `v7.1`: **`17/44` (`0` FP)**. Opt-in `v10.1 + LoRA v1`: **`23/44` (`52.3%`, `1` FP, `0` wrb)**; потолок ретривера с LoRA **`42/44` (`RU 21/21`)** | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
 | **Живой in-stack Docker-стек** (`in_stack_v1`, `336/336`, `TEST n=144` со сдвигом `/orders → /billing` и форматов) | Правила: `47/102` (`46.1%`). `v10.1_cold`: `39/102` (`100%` Prec, `42/42` OOD). **`v10.1 + 1-shot (>= 0.85)`:** **`74/102` (`72.5%`, `100%` Prec, `0` FP, `42/42` OOD)** | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
+| **Opt-in `v10.2 + LoRA v1` (`Symptom-Only dense + Full-text BM25 + z_col`, `0 ms` CPU)** | `Real240 + real_v6` (`88` позитивов, `310` негативов) + `SO_608_clean`: **`FAST_PATH = 31/88 (35.2%)`** (`r240 3/18 FP=0/222`, `rv6 28/70 FP=1/88`, `SO 1/608 = 0.16%`, `wrb=0`); **`FAST_ASSIST = 46/88 (52.3%)`** (`SO 1/608 = 0.16%`, `wrb=0`) | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
+| **Живой Docker-контур (PR #10, `48` сбал. `TEST`, `raw+json`, `18` эталонов, `VerificationProbeGate`)** | **`CLEAN_L1`:** `FAST_PATH` **`28/34 (82.4%)`**, `FAST_PATH+ASSIST` **`32/34 (94.1%)`**; **`AUTO`:** `15/34 (44.1%)` / `22/34 (64.7%)`. Везде **`WRB = 0`, `OOD_FP = 0/14`**, `p50 = 1.84 s` (шторм 5 алертов: `10.3 s` vs `~250 s` Ollama) | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
 | **Аудит разметчика** (`Gemini` vs `deepseek-v4.1-flash`, слепой кросс-модельный, `n=100`*) | 4-class **`κ = 0.750`** (`82%`), binary **`κ = 0.866`** (`94%`), совпадение ID ранбука **`31/31` (`100%`)** | [judge_cross_model_audit_n100.json](benchmarks/results/judge_cross_model_audit_n100.json) |
 | **Внешний `RCAEval RE1–RE3`** (локализация корневой причины) | Метрики: **`127/165` (`77.0%` T1)**. + Трейсы: **`99/120` (`82.5%` T1)**. + Логи (opt-in `poisson_wald`): **`80/114` (`70.2%` T1)** | [RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) |
 | **Docker Chaos & Live L4** (`unseen_v2/v3/v4`, `incident_factory`) | RED L1 **`6/6`**, **`7/8`**, **`6/6`**; `config_drift` **`4/4`**; безопасное восстановление Track A/B/C через `CommandRiskGuardrail` | [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) |
@@ -119,7 +121,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
    JEV_EXEMPLAR_SIM_THRESHOLD=0.90
    ```
    *(Артефакт защищён двойным замком `embedding_model` + `requires_onnx`: случайно запустить его на базовом `Qwen3` нельзя.)*
-3. Пересоберите индекс: `python scripts/index_runbooks.py --clean --whole`.
+3. Пересоберите индекс (обязательно `--symptom-dense` для паритета с `v10.2` и `runbook_bg_stats`): `python scripts/index_runbooks.py --clean --whole --symptom-dense`.
 
 ---
 
@@ -133,7 +135,11 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `EMBEDDING_ONNX_PATH` / `EMBEDDING_WHOLE_RUNBOOK` | Opt-in локальный `model_fp16.onnx` + 1 документ на ранбук | *(пусто)* / `false` |
 | `JEV_MODEL_PATH` | JSON-артефакт роутера (`router_model.json` или `router_model_v9_lora.json`) | `./data/jev_models/router_model.json` |
 | `JEV_SHADOW_MODE` | Тихий сбор решений в `shadow_decisions.jsonl` (всегда `SLOW_PATH`, `0%` риска) | `false` |
-| `JEV_EXEMPLAR_PATH` / `JEV_EXEMPLAR_SIM_THRESHOLD` | `ExemplarMemory` (SQLite WAL `.db`) и порог 1-shot | `exemplar_memory.db` / `0.80` |
+| `JEV_EXEMPLAR_PATH` / `JEV_EXEMPLAR_SIM_THRESHOLD` | `ExemplarMemory` (SQLite WAL `.db`) и порог 1-shot | `exemplar_memory.db` / `0.90` |
+| `JEV_EXEMPLAR_TTL_DAYS` / `JEV_EXEMPLAR_NORMALIZE_ENTITIES` | TTL эталонов (`0` = без истечения) и плейсхолдер-нормализация (`false`, т.к. `-7.9 pp` на `LoRA v1`) | `0` / `false` |
+| `JEV_ASSIST_ENABLED` / `JEV_ASSIST_THRESHOLD` | Opt-in `FAST_ASSIST` в серой зоне (`zcol_gate`, только `SAFE_READONLY` команды) | `false` / `0.55` |
+| `JEV_STAGE15_ENABLED` / `JEV_AUDIT_SAMPLE_RATE` | Opt-in Stage-1.5 cross-encoder (`jina-reranker-v2`) и доля аудит-лога `FAST_PATH` | `false` / `0.05` |
+| `RUNBOOKS_DIR` | Директория ранбуков (`data/runbooks` или `data/runbooks_annotated` с 100 `verification-probe`) | `./data/runbooks` |
 | `JEV_FINGERPRINT_POLICY` | Гейт структурного отпечатка перед `FAST_PATH`: `strict` (fail-closed), `lenient`, `off` | `strict` |
 | `JEV_PROBE_POLICY` / `JEV_PROBE_MISSING_POLICY` | Verification probe: `abstain` / `allow_unavailable`; ранбуки без пробы: `allow` / `abstain` | `abstain` / `allow` |
 | `JEV_PROBE_ENABLED` / `JEV_PROBE_TIMEOUT_SECONDS` | Live-адаптеры read-only проб и таймаут | `true` / `3.0` |
@@ -149,7 +155,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 ## Интерфейсы
 
 - **REST API + Swagger:** `http://localhost:8000/docs` (`/analyze`, `/incidents`, `/approvals`, `/runbooks/drafts`, `/feedback`, `/webhooks/alertmanager`, `/live`, `/ready`, `/metrics`).
-- **Web Ops UI (без npm):** `http://localhost:8000/ui` — живой триаж, HITL-подтверждения, кнопки `👍`/`👎`, топология и поиск по ранбукам.
+- **Web Ops UI (без npm):** `http://localhost:8000/ui` — живой триаж, HITL-подтверждения, кнопки `👍`/`👎`, кнопка глубокого перетриажа (`force_slow_path`), панели **Exemplar Memory (`DELETE`)** и **Draft Runbooks (`Promote`)**, топология и поиск по ранбукам.
 - **Telegram-бот (`aiogram 3`):** allowlist чатов, 3-уровневые бейджи риска, инлайн-кнопки одобрения.
 - **MCP-сервер (`stdio`):** `python -m src.mcp_server` (инструменты поиска ранбуков, логов, Prometheus/Loki/Jaeger/K8s).
 
@@ -176,6 +182,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 - [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) — полный лабораторный журнал `SRE-Jev` (`v1 → v10`, дуэль `LoRA v1 vs v2`, разбор бутылочного горлышка, аудит `n=100`)
 - [VERIFIED_FAST_PATH_EVAL.md](docs/VERIFIED_FAST_PATH_EVAL.md) — гейт `FAST_PATH` (отпечаток + probe): офлайн- и E2E-оценка, чувствительность к доступности проб
 - [RUNBOOK_AUTHORING.md](docs/RUNBOOK_AUTHORING.md) — как размечать `incident-fingerprint` и `verification-probe` в ранбуках
+- [COLAB_T4_DUEL_GUIDE.md](docs/COLAB_T4_DUEL_GUIDE.md) · [LORA_V3_TRAINING_PLAN.md](docs/LORA_V3_TRAINING_PLAN.md) — скрипты и план дуэли на Colab T4 (итог в Stage 23)
 - [RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) — внешний бенчмарк `RE1–RE3` (метрики, трейсы, логи)
 - [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) — Docker chaos-фабрика и L4-восстановление
 - [COST_CASCADE_DEEPSEEK_V2_REPORT.md](docs/COST_CASCADE_DEEPSEEK_V2_REPORT.md) · [LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md) — экономика токенов и замкнутый цикл
@@ -188,7 +195,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 
 ```bash
 ruff check .
-pytest -q          # 371 passed (47 files)
+pytest -q          # 428 passed, 4 skipped (56 files)
 ```
 
 Код (`src/`, `scripts/`, `tests/`) — [MIT License](LICENSE). Ранбуки в `data/runbooks/`, адаптированные из StackOverflow, — **CC BY-SA** со ссылками на источники.
