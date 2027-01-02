@@ -12,6 +12,10 @@ RUN useradd --create-home --shell /bin/bash appuser
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client redis-tools \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY config/ config/
 COPY prompts/ prompts/
 COPY data/runbooks/ data/runbooks/
