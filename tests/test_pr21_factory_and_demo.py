@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from scripts.demo_closed_loop import build_dry_alertmanager_payload, build_loki_push_payload
+from scripts.demo_closed_loop import _http_json, build_dry_alertmanager_payload, build_loki_push_payload
 
 
 def test_incident_factory_loki_and_alertmanager_configs_are_valid() -> None:
@@ -46,3 +46,22 @@ def test_demo_closed_loop_dry_run_and_payload_builders() -> None:
     )
     parsed = json.loads(proc.stdout)
     assert parsed["covered_step"]["runbook"] == "nginx_413_request_entity_too_large.md"
+
+
+def test_http_json_handles_empty_204_response(monkeypatch) -> None:
+    class _EmptyResp:
+        status = 204
+
+        def read(self) -> bytes:
+            return b""
+
+        def __enter__(self) -> _EmptyResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _EmptyResp())
+    status, body = _http_json("POST", "http://127.0.0.1:13100/loki/api/v1/push", {"streams": []})
+    assert status == 204
+    assert body == {}
