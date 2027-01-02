@@ -64,7 +64,7 @@ def enrich_alert_log_with_loki(
         return raw_log
     if not isinstance(res, dict) or res.get("status") != "ok":
         return raw_log
-    entries = res.get("entries") or []
+    entries = res.get("logs") or res.get("entries") or []
     lines = [str(item.get("line") or "").strip() for item in entries if isinstance(item, dict)]
     lines = [line for line in lines if line][:_MAX_ENRICHED_LINES]
     if not lines:

@@ -302,6 +302,7 @@ async def handle_positive_feedback(callback: types.CallbackQuery):
             fix_commands=commands,
             runbook_source=runbook_source or None,
             synthesize_runbook=False,
+            operator_id=str(from_user.id) if (from_user := getattr(callback, "from_user", None)) else None,
         )
         await callback.answer("Спасибо! Кейс сохранён для дообучения.")
     except (IncidentTriageError, OSError, RuntimeError) as exc:
@@ -333,7 +334,7 @@ async def handle_positive_feedback_with_draft(callback: types.CallbackQuery):
             fix_commands=commands,
             runbook_source=runbook_source or None,
             synthesize_runbook=True,
-            operator_id=str(callback.from_user.id) if callback.from_user else None,
+            operator_id=str(from_user.id) if (from_user := getattr(callback, "from_user", None)) else None,
         )
         await callback.answer("Черновик ранбука создан! Подтвердите Promote в /ui.")
     except (IncidentTriageError, OSError, RuntimeError) as exc:

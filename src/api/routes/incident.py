@@ -81,11 +81,16 @@ def analyze_incident_log(
                 from src.agent.tools.log_parser import extract_high_signal_query, strip_transport_wrappers
                 from src.api.dependencies import get_shared_vector_store
                 from src.core.config import settings
+                from src.core.sanitizer import sanitize_log
                 from src.jev.arbiter import jev_arbiter
+                from src.jev.exemplar_normalizer import normalize_for_exemplar
 
                 ex_store = jev_arbiter.exemplar_memory
                 if settings.jev_exemplar_enabled and ex_store is not None and len(ex_store) > 0:
-                    q_text = strip_transport_wrappers(extract_high_signal_query(payload.raw_log)) or payload.raw_log
+                    safe_log = sanitize_log(payload.raw_log)
+                    q_text = strip_transport_wrappers(extract_high_signal_query(safe_log)) or safe_log
+                    if settings.jev_exemplar_normalize_entities:
+                        q_text = normalize_for_exemplar(q_text) or q_text
                     vec = get_shared_vector_store().generate_embeddings([q_text], is_query=True)[0]
                     ex_store.demote_matching(vec, service=payload.service, sim_threshold=settings.jev_exemplar_sim_threshold)
             except Exception as demote_exc:

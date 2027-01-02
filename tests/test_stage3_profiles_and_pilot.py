@@ -35,6 +35,32 @@ def test_jev_profile_presets_and_explicit_override() -> None:
     assert strict_s.jev_exemplar_sim_threshold == 0.92
 
 
+def test_jev_profile_works_with_env_example_and_bot_wires_operator_id() -> None:
+    import inspect
+
+    from src.bot.api_client import IncidentApiClient
+    from src.bot.keyboards import KeyboardFactory
+
+    lora_env = Settings(_env_file=Path(".env.example"), jev_profile="lora")
+    assert lora_env.embedding_model == "Qwen/Qwen3-Embedding-0.6B-LoRA-v1"
+    assert lora_env.embedding_whole_runbook is True
+    assert lora_env.jev_assist_enabled is True
+    assert lora_env.jev_model_path.endswith("router_model_v9_lora.json")
+
+    shadow_env = Settings(_env_file=Path(".env.example"), jev_profile="shadow")
+    assert shadow_env.jev_shadow_mode is True
+    assert shadow_env.jev_audit_sample_rate == 1.0
+
+    sig = inspect.signature(IncidentApiClient.submit_feedback)
+    assert "operator_id" in sig.parameters
+
+    kb = KeyboardFactory.build_copy_keyboard(message_id=7, fix_commands=[], include_feedback=True)
+    assert kb is not None
+    cbs = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+    assert "fb_ok_7" in cbs
+    assert "fb_draft_7" in cbs
+
+
 def test_shadow_pilot_report_summary_and_teacher_audit(tmp_path: Path) -> None:
     now = datetime.now(timezone.utc).isoformat()
     log_path = tmp_path / "shadow.jsonl"
