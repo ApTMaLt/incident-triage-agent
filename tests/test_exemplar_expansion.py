@@ -79,6 +79,28 @@ def test_sqlite_legacy_migration_and_origin_precedence(tmp_path, monkeypatch):
         assert match.best_pos_sim > 0.99
         assert match.best_neg_sim == 0.0
 
+        # Strictly closer teacher_expanded negative moat (0.96) DOES block a weaker human_verified positive (0.91).
+        orth = _unit(2)
+        orth = orth - float(np.dot(orth, vec)) * vec
+        orth = orth / float(np.linalg.norm(orth))
+        q_sibling = 0.91 * vec + float(np.sqrt(1.0 - 0.91**2)) * orth
+        moat_vec = 0.96 * q_sibling + float(np.sqrt(1.0 - 0.96**2)) * orth
+        moat_rec = mem.add(
+            moat_vec,
+            runbook_source="pg_lock.md",
+            label=0,
+            service="postgresql",
+            signature="statement_timeout moat",
+            source="teacher_expansion",
+            origin="teacher_expanded",
+        )
+        assert moat_rec is not None
+        moat_match = mem.lookup(q_sibling, detected_service="postgresql")
+        assert moat_match is not None
+        assert 0.90 < moat_match.best_pos_sim < 0.92
+        assert moat_match.best_neg_sim > moat_match.best_pos_sim
+        mem.delete(moat_rec.id)
+
         # Age teacher record beyond 30 days -> expired while 45-day human record stays active!
         c2 = sqlite3.connect(str(db_path))
         c2.execute("UPDATE exemplars SET timestamp = ? WHERE id = ?", (old_ts, t_rec.id))

@@ -118,10 +118,6 @@ def run_fast_path(
         return None, 0.0, [], "SLOW_PATH"
     try:
         retrieval_query = strip_transport_wrappers(extract_high_signal_query(sanitized_log))
-        if bool(getattr(settings_obj, "jev_exemplar_normalize_entities", False)):
-            embed_query = normalize_for_exemplar(retrieval_query) or retrieval_query
-        else:
-            embed_query = retrieval_query
         is_v4_model = active_model is not None and active_model.feature_dim >= V4_NO_EXEMPLAR_FEATURE_COUNT
         search_res = search_fn(
             query=retrieval_query,
@@ -132,17 +128,24 @@ def run_fast_path(
         if not matches:
             return None, 0.0, [], "SLOW_PATH"
         # Strictly decouple 1-shot ExemplarMemory kNN from the parametric model:
-        # always feed cold (0, 0, 0) exemplar features to prevent train/serve skew.
+        # - Always embed raw `retrieval_query` for doc_embedding and the 3084d SRE-Jev router
+        #   (prevents train/serve skew since parametric weights were trained without <PATH>/<ID>/<IP>).
+        # - Compute entity-normalized `exemplar_embedding` strictly for ExemplarMemory lookup.
         need_pair_emb = active_model is not None and bool(active_model.pair_mode)
         need_embedding = has_exemplars or need_pair_emb or (
             active_model is not None and active_model.feature_dim not in _SCALAR_DIMS
         )
         store = None
+        exemplar_embedding: np.ndarray | None = None
         if need_embedding:
             from src.agent.tools import get_vector_store
 
             store = get_vector_store()
-            embedding = store.generate_embeddings([embed_query], is_query=True)[0]
+            embedding = store.generate_embeddings([retrieval_query], is_query=True)[0]
+            if has_exemplars and bool(getattr(settings_obj, "jev_exemplar_normalize_entities", False)):
+                norm_query = normalize_for_exemplar(retrieval_query) or retrieval_query
+                if norm_query != retrieval_query:
+                    exemplar_embedding = store.generate_embeddings([norm_query], is_query=True)[0]
         else:
             embedding = np.zeros(0, dtype=np.float32)
         top_source = str(matches[0].get("source_file") or "")
@@ -198,6 +201,8 @@ def run_fast_path(
             route_kwargs["aux_signals"] = aux_signals
         if doc_embedding is not None:
             route_kwargs["doc_embedding"] = doc_embedding
+        if exemplar_embedding is not None:
+            route_kwargs["exemplar_embedding"] = exemplar_embedding
         decision = arbiter.route(embedding, signals, **route_kwargs)
         stage15_score: float | None = None
         stage15_latency_ms: float | None = None
@@ -219,10 +224,10 @@ def run_fast_path(
             and s15_min_p <= float(decision.confidence) < active_tau_hi
         ):
             verifier = s15_verifier if s15_verifier is not None else default_stage15_verifier
+            # Never pass the English-only MS-MARCO reranker implicitly when no explicit verifier reranker is supplied.
             s15_res = verifier.verify_pair(
                 retrieval_query,
                 matches[0],
-                reranker=reranker,
                 fast_threshold=float(getattr(settings_obj, "jev_stage15_fast_threshold", 0.85)),
                 abstain_threshold=float(getattr(settings_obj, "jev_stage15_abstain_threshold", 0.15)),
                 timeout_seconds=float(getattr(settings_obj, "jev_stage15_timeout_seconds", 0.8)),

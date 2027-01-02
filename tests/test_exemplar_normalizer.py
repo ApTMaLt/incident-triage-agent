@@ -119,7 +119,12 @@ def test_exemplar_normalizer_write_and_lookup_parity(tmp_path, monkeypatch):
             )
 
         assert seen_write and seen_lookup
-        assert seen_write[0] == seen_lookup[0]
+        # Bug 1 fix: raw retrieval_query is embedded FIRST for the parametric 3084d router (zero skew),
+        # while the entity-normalized query is embedded separately for ExemplarMemory (matching feedback write).
+        assert len(seen_lookup) == 2
+        assert "<PATH>" not in seen_lookup[0]
+        assert "/checkout" in seen_lookup[0]
+        assert seen_write[0] == seen_lookup[1]
         assert "502" in seen_write[0]
         assert "<PATH>" in seen_write[0]
         assert "<ID>" in seen_write[0]

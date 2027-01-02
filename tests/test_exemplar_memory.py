@@ -350,6 +350,9 @@ def test_normalize_runbook_source_and_safe_config_defaults():
     assert normalize_runbook_source("/app/data/runbooks/nginx_504.md [Section: Fix]") == "nginx_504.md"
     assert normalize_runbook_source("redis_oom.md") == "redis_oom.md"
     assert normalize_runbook_source("") == ""
+    assert normalize_runbook_source("Не найден в базе знаний (эвристический анализ)") == ""
+    assert normalize_runbook_source("some invalid name.md") == ""
+    assert normalize_runbook_source("not_a_markdown.txt") == ""
 
     fresh = Settings(_env_file=None)
     assert fresh.jev_exemplar_sim_threshold == 0.90

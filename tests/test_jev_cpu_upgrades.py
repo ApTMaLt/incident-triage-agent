@@ -137,11 +137,16 @@ def test_fast_assist_routing_readonly_filter_and_force_slow_path(tmp_path, monke
     monkeypatch.setattr(settings, "jev_assist_enabled", True)
     dec = arbiter.route(np.zeros(0, dtype=np.float32), RetrievalSignals(bm25_hit=1.0))
     assert dec.route == "FAST_ASSIST"
+    # Without retrieval agreement (bm25_hit=0, rrf_margin=0), FAST_ASSIST must NOT fire.
+    dec_no_agree = arbiter.route(np.zeros(0, dtype=np.float32), RetrievalSignals(bm25_hit=0.0, rrf_margin=0.0))
+    assert dec_no_agree.route == "SLOW_PATH"
 
     match = {
         "source_file": "nginx_504.md",
         "title": "Nginx 504",
         "formatted_source": "nginx_504.md",
+        "bm25_rank": 1,
+        "rrf_score": 0.03,
         "runbook_content": (
             "## Remediation\n```bash\n"
             "journalctl -u nginx -n 50\n"

@@ -374,6 +374,7 @@ class SREJevArbiter:
         detected_service: str | None = None,
         doc_embedding: list[float] | np.ndarray | None = None,
         aux_signals: AuxRoutingSignals | None = None,
+        exemplar_embedding: list[float] | np.ndarray | None = None,
     ) -> RouteDecision:
         # Hard safety nets: never auto-route on service mismatch, unmatched config drift, or upstream cascade.
         if aux_signals is not None and aux_signals.has_unmatched_config_drift >= 0.5:
@@ -406,8 +407,9 @@ class SREJevArbiter:
             )
 
         # Layer 2: Instant 1-shot non-parametric Exemplar Memory (zero retraining, zero dilution).
+        ex_vec = exemplar_embedding if exemplar_embedding is not None else embedding
         exemplar_decision = self._check_exemplar_memory(
-            embedding,
+            ex_vec,
             signals,
             top_source=top_source,
             detected_service=detected_service,
@@ -470,7 +472,11 @@ class SREJevArbiter:
         active_tau_assist = (
             model.tau_assist if model.tau_assist is not None else float(getattr(settings, "jev_assist_threshold", 0.55))
         )
-        if bool(getattr(settings, "jev_assist_enabled", False)) and active_tau_assist <= confidence < active_tau_hi:
+        if (
+            bool(getattr(settings, "jev_assist_enabled", False))
+            and agreement_passed
+            and active_tau_assist <= confidence < active_tau_hi
+        ):
             return RouteDecision(
                 route="FAST_ASSIST",
                 confidence=round(confidence, 4),
@@ -502,6 +508,7 @@ class SREJevArbiter:
         detected_service: str | None = None,
         doc_embedding: list[float] | np.ndarray | None = None,
         aux_signals: AuxRoutingSignals | None = None,
+        exemplar_embedding: list[float] | np.ndarray | None = None,
     ) -> RouteDecision:
         """Evaluate routing decision under hard SLA timeout; fail safe to SLOW_PATH on error/timeout."""
         if not settings.jev_enabled:
@@ -514,12 +521,14 @@ class SREJevArbiter:
             or detected_service is not None
             or doc_embedding is not None
             or aux_signals is not None
+            or exemplar_embedding is not None
         ):
             call_kwargs = {
                 "top_source": top_source,
                 "detected_service": detected_service,
                 "doc_embedding": doc_embedding,
                 "aux_signals": aux_signals,
+                "exemplar_embedding": exemplar_embedding,
             }
         # Fast inline path for compact scalar (8/11d) and linear pair_mode (3084d dot product, <0.2ms)
         # avoids ThreadPoolExecutor overhead and prevents hung-thread pool exhaustion.

@@ -23,16 +23,20 @@ from src.jev.features import EMBEDDING_DIM, _canonical_service
 logger = logging.getLogger(__name__)
 
 _SOURCE_ANNOTATION_RE = re.compile(r"\s*\[[^\]]*\].*$")
+_VALID_RUNBOOK_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.md$", re.IGNORECASE)
 
 
 def normalize_runbook_source(raw: str | None) -> str:
-    """Strip bracketed section/annotation suffixes and return the clean runbook basename."""
+    """Strip bracketed section/annotation suffixes and return a valid .md basename (or '' if invalid)."""
     if not raw:
         return ""
     cleaned = _SOURCE_ANNOTATION_RE.sub("", str(raw).strip()).strip()
     if not cleaned:
         return ""
-    return Path(cleaned.replace("\\", "/")).name
+    basename = Path(cleaned.replace("\\", "/")).name
+    if not _VALID_RUNBOOK_NAME_RE.fullmatch(basename):
+        return ""
+    return basename
 
 
 def _is_exemplar_expired(timestamp: str, ttl_days: int) -> bool:
@@ -640,11 +644,18 @@ class ExemplarMemory:
                 elif not is_human and sim > t_neg_sim:
                     t_neg_sim, t_neg_source = sim, rec.runbook_source
 
-        # human_verified exemplars strictly take precedence over teacher_expanded synthetic records.
+        # Precedence:
+        # - A human_verified positive always beats a tied/weaker teacher_expanded negative.
+        # - A strictly closer teacher_expanded negative moat (t_neg_sim > h_pos_sim) CAN still
+        #   block a weaker human_verified positive (e.g. sibling statement_timeout=0.96 vs lock_timeout=0.91).
+        # - A human_verified negative always beats a teacher_expanded positive.
         sim_thr = float(getattr(settings, "jev_exemplar_sim_threshold", 0.90))
         if h_pos_sim >= sim_thr or h_neg_sim >= sim_thr:
             best_pos_sim, best_pos_source, best_pos_sig = h_pos_sim, h_pos_source, h_pos_sig
-            best_neg_sim, best_neg_source = h_neg_sim, h_neg_source
+            if t_neg_sim > h_pos_sim and t_neg_sim > h_neg_sim:
+                best_neg_sim, best_neg_source = t_neg_sim, t_neg_source
+            else:
+                best_neg_sim, best_neg_source = h_neg_sim, h_neg_source
         else:
             if h_pos_sim >= t_pos_sim:
                 best_pos_sim, best_pos_source, best_pos_sig = h_pos_sim, h_pos_source, h_pos_sig

@@ -298,6 +298,7 @@
         }
         fbOut.innerHTML = `<span class="badge b-ok">Feedback recorded (${helpful ? "helpful" : "needs LLM"})</span>`;
         loadJevStatus();
+        loadExemplars();
       } catch (err) {
         fbOut.innerHTML = `<span class="badge b-err">${esc(err)}</span>`;
       }
