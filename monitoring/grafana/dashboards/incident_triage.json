@@ -50,6 +50,33 @@
       "targets": [
         { "expr": "sum(alertmanager_alerts_total) by (outcome)", "refId": "A" }
       ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Triage Routes (FAST_PATH / FAST_ASSIST / SLOW)",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 14 },
+      "targets": [
+        { "expr": "sum(rate(inference_duration_by_route_seconds_count[5m])) by (route)", "refId": "A" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Fingerprint Gate Status",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 14 },
+      "targets": [
+        { "expr": "sum(increase(fingerprint_gate_total[15m])) by (status)", "refId": "A" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Verification Probe Status",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 14 },
+      "targets": [
+        { "expr": "sum(increase(verification_probe_gate_total[15m])) by (status)", "refId": "A" }
+      ]
     }
   ]
 }

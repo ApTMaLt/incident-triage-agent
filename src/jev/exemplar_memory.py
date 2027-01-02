@@ -23,7 +23,7 @@ from src.agent.incident_fingerprint import (
 )
 from src.core.config import settings
 from src.core.sanitizer import sanitize_log
-from src.jev.features import EMBEDDING_DIM, _canonical_service
+from src.jev.features import EMBEDDING_DIM, GENERIC_APP_SERVICES, _canonical_service
 
 logger = logging.getLogger(__name__)
 
@@ -683,6 +683,8 @@ class ExemplarMemory:
         if vec is None:
             return 0
         canon_svc = _canonical_service(service)
+        if canon_svc is not None and canon_svc in GENERIC_APP_SERVICES:
+            canon_svc = None
         updated_count = 0
         with self._lock:
             if self._matrix is None or not self._records:

@@ -22,6 +22,24 @@ services:
     #           capabilities: [gpu]
     restart: unless-stopped
 
+  runbook-indexer:
+    build: .
+    container_name: incident-triage-indexer
+    command:
+      [
+        "python",
+        "-c",
+        "from src.rag.vector_store import VectorStoreManager; from scripts.index_runbooks import index_all_runbooks; s=VectorStoreManager(); print('Index ready:', s.count_unique_runbooks()) if s.count_unique_runbooks() > 0 else index_all_runbooks(clean=False)"
+      ]
+    env_file:
+      - .env
+    environment:
+      CHROMA_DB_PATH: /app/data/chroma_db
+      FASTEMBED_CACHE_DIR: /app/data/fastembed_cache
+    volumes:
+      - api_data:/app/data
+    restart: "no"
+
   api:
     build: .
     container_name: incident-triage-api
@@ -46,6 +64,8 @@ services:
     depends_on:
       ollama:
         condition: service_healthy
+      runbook-indexer:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   bot:

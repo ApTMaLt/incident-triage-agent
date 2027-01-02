@@ -152,6 +152,11 @@ def test_cluster_quorum_promotes_shifted_repeats_across_operators(tmp_path: Path
     assert dec2.route == "FAST_PATH"
     assert dec2.reason == "exemplar_memory_match"
 
+    # Generic container name "app" must still demote a matching "nginx" exemplar on force_slow_path.
+    assert mem.demote_matching(v2, service="app", sim_threshold=0.90) >= 1
+    dec_dem = arbiter.route(v2, RetrievalSignals(service_match=1.0), top_source="nginx_504.md", detected_service="nginx")
+    assert dec_dem.route == "FAST_ASSIST"
+
 
 def test_draft_feedback_defers_exemplar_until_promote(tmp_path: Path, monkeypatch) -> None:
     drafts_dir = tmp_path / "drafts"
