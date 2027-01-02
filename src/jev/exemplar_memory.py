@@ -87,6 +87,10 @@ class ExemplarRecord:
     source: str = "human_feedback"
     origin: str = "human_verified"
     fingerprint: dict[str, Any] | None = None
+    approvals: int = 1
+    demotions: int = 0
+    approved_by: tuple[str, ...] = ()
+    verified_for_fast_path: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -100,6 +104,10 @@ class ExemplarRecord:
             "source": self.source,
             "origin": self.origin,
             "fingerprint": self.fingerprint,
+            "approvals": int(self.approvals),
+            "demotions": int(self.demotions),
+            "approved_by": list(self.approved_by),
+            "verified_for_fast_path": bool(self.verified_for_fast_path),
         }
 
     @classmethod
@@ -120,6 +128,8 @@ class ExemplarRecord:
         origin = raw_origin if raw_origin in {"human_verified", "teacher_expanded"} else "human_verified"
         raw_fp = payload.get("fingerprint")
         fingerprint = coerce_fingerprint_dict(raw_fp) if isinstance(raw_fp, dict) else None
+        raw_ops = payload.get("approved_by")
+        ops = tuple(str(o).strip() for o in raw_ops if str(o).strip()) if isinstance(raw_ops, list | tuple) else ()
         return cls(
             id=str(payload.get("id") or uuid.uuid4().hex[:12]),
             service=_canonical_service(payload.get("service")),
@@ -131,6 +141,10 @@ class ExemplarRecord:
             source=str(payload.get("source") or "human_feedback"),
             origin=origin,
             fingerprint=fingerprint,
+            approvals=max(1, int(payload.get("approvals", 1) or 1)),
+            demotions=max(0, int(payload.get("demotions", 0) or 0)),
+            approved_by=ops,
+            verified_for_fast_path=bool(payload.get("verified_for_fast_path", False)),
         )
 
 
@@ -149,6 +163,9 @@ class ExemplarMatch:
     best_neg_origin: str = "human_verified"
     same_source_neg_sim: float = 0.0
     same_source_neg_timestamp: str = ""
+    best_pos_approvals: int = 1
+    best_pos_demotions: int = 0
+    best_pos_verified: bool = False
 
     @property
     def margin(self) -> float:
@@ -249,7 +266,11 @@ class ExemplarMemory:
                     timestamp TEXT NOT NULL,
                     source TEXT NOT NULL,
                     origin TEXT NOT NULL DEFAULT 'human_verified',
-                    fingerprint_json TEXT
+                    fingerprint_json TEXT,
+                    approvals INTEGER NOT NULL DEFAULT 1,
+                    demotions INTEGER NOT NULL DEFAULT 0,
+                    approved_by_json TEXT NOT NULL DEFAULT '[]',
+                    verified_for_fast_path INTEGER NOT NULL DEFAULT 0
                 );
                 """
             )
@@ -258,6 +279,14 @@ class ExemplarMemory:
                 conn.execute("ALTER TABLE exemplars ADD COLUMN origin TEXT NOT NULL DEFAULT 'human_verified'")
             if "fingerprint_json" not in columns:
                 conn.execute("ALTER TABLE exemplars ADD COLUMN fingerprint_json TEXT")
+            if "approvals" not in columns:
+                conn.execute("ALTER TABLE exemplars ADD COLUMN approvals INTEGER NOT NULL DEFAULT 1")
+            if "demotions" not in columns:
+                conn.execute("ALTER TABLE exemplars ADD COLUMN demotions INTEGER NOT NULL DEFAULT 0")
+            if "approved_by_json" not in columns:
+                conn.execute("ALTER TABLE exemplars ADD COLUMN approved_by_json TEXT NOT NULL DEFAULT '[]'")
+            if "verified_for_fast_path" not in columns:
+                conn.execute("ALTER TABLE exemplars ADD COLUMN verified_for_fast_path INTEGER NOT NULL DEFAULT 0")
             self._conn = conn
         return self._conn
 
@@ -303,7 +332,8 @@ class ExemplarMemory:
             rows = conn.execute(
                 """
                 SELECT id, service, runbook_source, label, sanitized_signature,
-                       embedding_blob, dim, timestamp, source, origin, fingerprint_json
+                       embedding_blob, dim, timestamp, source, origin, fingerprint_json,
+                       approvals, demotions, approved_by_json, verified_for_fast_path
                 FROM exemplars
                 ORDER BY seq ASC
                 """
@@ -333,6 +363,15 @@ class ExemplarMemory:
                             fingerprint = coerce_fingerprint_dict(parsed_fp)
                     except (TypeError, ValueError, json.JSONDecodeError):
                         fingerprint = None
+                ops: tuple[str, ...] = ()
+                raw_ops = row["approved_by_json"]
+                if raw_ops:
+                    try:
+                        parsed_ops = json.loads(str(raw_ops))
+                        if isinstance(parsed_ops, list):
+                            ops = tuple(str(o).strip() for o in parsed_ops if str(o).strip())
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        ops = ()
                 loaded.append(
                     ExemplarRecord(
                         id=str(row["id"]),
@@ -345,6 +384,10 @@ class ExemplarMemory:
                         source=str(row["source"]),
                         origin=str(row["origin"] or "human_verified"),
                         fingerprint=fingerprint,
+                        approvals=max(1, int(row["approvals"] or 1)),
+                        demotions=max(0, int(row["demotions"] or 0)),
+                        approved_by=ops,
+                        verified_for_fast_path=bool(row["verified_for_fast_path"]),
                     )
                 )
             self._records = loaded[-self._max_exemplars :]
@@ -383,8 +426,9 @@ class ExemplarMemory:
                 """
                 INSERT OR IGNORE INTO exemplars
                     (id, service, runbook_source, label, sanitized_signature,
-                     embedding_blob, dim, timestamp, source, origin, fingerprint_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     embedding_blob, dim, timestamp, source, origin, fingerprint_json,
+                     approvals, demotions, approved_by_json, verified_for_fast_path)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     rec.id,
@@ -398,6 +442,10 @@ class ExemplarMemory:
                     rec.source,
                     rec.origin,
                     json.dumps(rec.fingerprint, ensure_ascii=False, sort_keys=True) if rec.fingerprint else None,
+                    int(rec.approvals),
+                    int(rec.demotions),
+                    json.dumps(list(rec.approved_by), ensure_ascii=False),
+                    1 if rec.verified_for_fast_path else 0,
                 ),
             )
             conn.execute(
@@ -471,6 +519,9 @@ class ExemplarMemory:
                         "source": rec.source,
                         "origin": rec.origin,
                         "expired": expired,
+                        "approvals": int(rec.approvals),
+                        "demotions": int(rec.demotions),
+                        "verified_for_fast_path": bool(rec.verified_for_fast_path),
                     }
                 )
         total = len(rows)
@@ -584,6 +635,100 @@ class ExemplarMemory:
         )
         os.replace(tmp_path, self._path)
 
+    def _update_sqlite_trust(self, rec: ExemplarRecord) -> None:
+        conn = self._get_sqlite_conn()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(
+                """
+                UPDATE exemplars
+                SET timestamp = ?, approvals = ?, demotions = ?, approved_by_json = ?, verified_for_fast_path = ?
+                WHERE id = ?
+                """,
+                (
+                    rec.timestamp,
+                    int(rec.approvals),
+                    int(rec.demotions),
+                    json.dumps(list(rec.approved_by), ensure_ascii=False),
+                    1 if rec.verified_for_fast_path else 0,
+                    rec.id,
+                ),
+            )
+            meta = self._read_sqlite_meta(conn)
+            next_version = int(meta.get("version", "0")) + 1
+            conn.execute(
+                "INSERT OR REPLACE INTO exemplar_meta (key, value) VALUES ('version', ?)",
+                (str(next_version),),
+            )
+            conn.execute("COMMIT")
+            try:
+                conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+            except sqlite3.Error:
+                pass
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+
+    def demote_matching(
+        self,
+        embedding: list[float] | np.ndarray,
+        *,
+        service: str | None = None,
+        sim_threshold: float = 0.90,
+    ) -> int:
+        """Implicit negative feedback: demote matching positive exemplars back to FAST_ASSIST."""
+        if self._use_sqlite:
+            self._init_sqlite_and_sync()
+        vec = _normalize_vector(embedding, expected_dim=self._embedding_dim)
+        if vec is None:
+            return 0
+        canon_svc = _canonical_service(service)
+        updated_count = 0
+        with self._lock:
+            if self._matrix is None or not self._records:
+                return 0
+            sims = self._matrix @ vec
+            new_records: list[ExemplarRecord] = []
+            to_persist: list[ExemplarRecord] = []
+            for idx, rec in enumerate(self._records):
+                if (
+                    rec.label == 1
+                    and rec.origin != "teacher_expanded"
+                    and not self._is_record_expired(rec)
+                    and (canon_svc is None or rec.service is None or rec.service == canon_svc)
+                    and float(sims[idx]) >= sim_threshold
+                ):
+                    demoted = ExemplarRecord(
+                        id=rec.id,
+                        service=rec.service,
+                        runbook_source=rec.runbook_source,
+                        label=rec.label,
+                        sanitized_signature=rec.sanitized_signature,
+                        embedding=rec.embedding,
+                        timestamp=rec.timestamp,
+                        source=rec.source,
+                        origin=rec.origin,
+                        fingerprint=rec.fingerprint,
+                        approvals=rec.approvals,
+                        demotions=rec.demotions + 1,
+                        approved_by=rec.approved_by,
+                        verified_for_fast_path=False,
+                    )
+                    new_records.append(demoted)
+                    to_persist.append(demoted)
+                    updated_count += 1
+                else:
+                    new_records.append(rec)
+            if updated_count > 0:
+                if self._use_sqlite:
+                    for item in to_persist:
+                        self._update_sqlite_trust(item)
+                    self._init_sqlite_and_sync(force=True)
+                else:
+                    self._records = new_records
+                    self._save_atomic()
+        return updated_count
+
     def add(
         self,
         embedding: list[float] | np.ndarray,
@@ -596,8 +741,10 @@ class ExemplarMemory:
         origin: str = "human_verified",
         persist: bool = True,
         fingerprint: dict[str, Any] | IncidentFingerprint | None = None,
+        operator_id: str | None = None,
+        verified_for_fast_path: bool = False,
     ) -> ExemplarRecord | None:
-        """Sanitize, normalize, and register a verified positive (1) or negative (0) exemplar."""
+        """Sanitize, normalize, and register (or promote on repeat approval) a verified exemplar."""
         vec = _normalize_vector(embedding, expected_dim=self._embedding_dim)
         if vec is None or label not in (0, 1):
             return None
@@ -607,19 +754,79 @@ class ExemplarMemory:
         if label == 1 and not clean_source:
             return None
         clean_origin = origin if origin in {"human_verified", "teacher_expanded"} else "human_verified"
-        rec = ExemplarRecord(
-            id=uuid.uuid4().hex[:12],
-            service=_canonical_service(service),
-            runbook_source=clean_source,
-            label=int(label),
-            sanitized_signature=sanitize_log(signature)[:300],
-            embedding=[float(v) for v in vec],
-            timestamp=datetime.now(timezone.utc).isoformat(),
-            source=sanitize_log(source)[:64] or "human_feedback",
-            origin=clean_origin,
-            fingerprint=coerce_fingerprint_dict(fingerprint),
-        )
+        clean_svc = _canonical_service(service)
+        clean_op = sanitize_log(operator_id or "")[:64].strip()
+        now_iso = datetime.now(timezone.utc).isoformat()
         with self._lock:
+            if self._use_sqlite and persist:
+                self._init_sqlite_and_sync()
+            # Two-tier anti-poisoning: a repeat human 👍 on a near-identical exemplar refreshes TTL
+            # and increments approval count (distinct operator_id when provided).
+            if label == 1 and clean_origin == "human_verified" and self._matrix is not None and self._records:
+                sims = self._matrix @ vec
+                best_idx = -1
+                best_sim = 0.98
+                for idx, existing in enumerate(self._records):
+                    if (
+                        existing.label == 1
+                        and existing.origin == "human_verified"
+                        and normalize_runbook_source(existing.runbook_source) == clean_source
+                        and existing.service == clean_svc
+                        and float(sims[idx]) >= best_sim
+                    ):
+                        best_sim = float(sims[idx])
+                        best_idx = idx
+                if best_idx >= 0:
+                    cur = self._records[best_idx]
+                    ops = list(cur.approved_by)
+                    if clean_op:
+                        new_distinct = clean_op not in ops
+                        if new_distinct:
+                            ops.append(clean_op)
+                        next_approvals = cur.approvals + (1 if new_distinct else 0)
+                    else:
+                        next_approvals = cur.approvals + 1
+                    updated = ExemplarRecord(
+                        id=cur.id,
+                        service=cur.service,
+                        runbook_source=cur.runbook_source,
+                        label=cur.label,
+                        sanitized_signature=cur.sanitized_signature,
+                        embedding=cur.embedding,
+                        timestamp=now_iso,
+                        source=cur.source,
+                        origin=cur.origin,
+                        fingerprint=cur.fingerprint or coerce_fingerprint_dict(fingerprint),
+                        approvals=next_approvals,
+                        demotions=0 if (verified_for_fast_path or next_approvals > cur.approvals) else cur.demotions,
+                        approved_by=tuple(ops),
+                        verified_for_fast_path=bool(cur.verified_for_fast_path or verified_for_fast_path),
+                    )
+                    if self._use_sqlite and persist:
+                        self._update_sqlite_trust(updated)
+                        self._init_sqlite_and_sync(force=True)
+                    else:
+                        self._records[best_idx] = updated
+                        if persist:
+                            self._save_atomic()
+                    return updated
+
+            rec = ExemplarRecord(
+                id=uuid.uuid4().hex[:12],
+                service=clean_svc,
+                runbook_source=clean_source,
+                label=int(label),
+                sanitized_signature=sanitize_log(signature)[:300],
+                embedding=[float(v) for v in vec],
+                timestamp=now_iso,
+                source=sanitize_log(source)[:64] or "human_feedback",
+                origin=clean_origin,
+                fingerprint=coerce_fingerprint_dict(fingerprint),
+                approvals=1,
+                demotions=0,
+                approved_by=(clean_op,) if clean_op else (),
+                verified_for_fast_path=bool(verified_for_fast_path),
+            )
             if self._use_sqlite and persist:
                 self._insert_sqlite_record(rec, vec)
                 if self._model_mismatch:
@@ -672,6 +879,9 @@ class ExemplarMemory:
         h_pos_sig: str | None = None
         h_pos_ts = ""
         h_pos_origin = "human_verified"
+        h_pos_approvals = 1
+        h_pos_demotions = 0
+        h_pos_verified = False
         h_neg_sim = -1.0
         h_neg_source: str | None = None
         h_neg_ts = ""
@@ -681,6 +891,9 @@ class ExemplarMemory:
         t_pos_sig: str | None = None
         t_pos_ts = ""
         t_pos_origin = "teacher_expanded"
+        t_pos_approvals = 1
+        t_pos_demotions = 0
+        t_pos_verified = False
         t_neg_sim = -1.0
         t_neg_source: str | None = None
         t_neg_ts = ""
@@ -704,9 +917,11 @@ class ExemplarMemory:
                 if is_human and _is_better(sim, rec.timestamp, h_pos_sim, h_pos_ts):
                     h_pos_sim, h_pos_source, h_pos_sig = sim, rec.runbook_source, rec.sanitized_signature
                     h_pos_ts, h_pos_origin = rec.timestamp, rec.origin
+                    h_pos_approvals, h_pos_demotions, h_pos_verified = rec.approvals, rec.demotions, rec.verified_for_fast_path
                 elif not is_human and _is_better(sim, rec.timestamp, t_pos_sim, t_pos_ts):
                     t_pos_sim, t_pos_source, t_pos_sig = sim, rec.runbook_source, rec.sanitized_signature
                     t_pos_ts, t_pos_origin = rec.timestamp, rec.origin
+                    t_pos_approvals, t_pos_demotions, t_pos_verified = rec.approvals, rec.demotions, rec.verified_for_fast_path
             elif rec.label == 0:
                 if top_name and normalize_runbook_source(rec.runbook_source) == top_name:
                     if is_human and _is_better(sim, rec.timestamp, same_neg_sim, same_neg_ts):
@@ -727,6 +942,7 @@ class ExemplarMemory:
         if h_pos_sim >= sim_thr or h_neg_sim >= sim_thr:
             best_pos_sim, best_pos_source, best_pos_sig = h_pos_sim, h_pos_source, h_pos_sig
             best_pos_ts, best_pos_origin = h_pos_ts, h_pos_origin
+            best_pos_approvals, best_pos_demotions, best_pos_verified = h_pos_approvals, h_pos_demotions, h_pos_verified
             if t_neg_sim > h_pos_sim and t_neg_sim > h_neg_sim:
                 best_neg_sim, best_neg_source = t_neg_sim, t_neg_source
                 best_neg_ts, best_neg_origin = t_neg_ts, t_neg_origin
@@ -737,9 +953,11 @@ class ExemplarMemory:
             if h_pos_sim >= t_pos_sim:
                 best_pos_sim, best_pos_source, best_pos_sig = h_pos_sim, h_pos_source, h_pos_sig
                 best_pos_ts, best_pos_origin = h_pos_ts, h_pos_origin
+                best_pos_approvals, best_pos_demotions, best_pos_verified = h_pos_approvals, h_pos_demotions, h_pos_verified
             else:
                 best_pos_sim, best_pos_source, best_pos_sig = t_pos_sim, t_pos_source, t_pos_sig
                 best_pos_ts, best_pos_origin = t_pos_ts, t_pos_origin
+                best_pos_approvals, best_pos_demotions, best_pos_verified = t_pos_approvals, t_pos_demotions, t_pos_verified
             if h_neg_sim >= t_neg_sim:
                 best_neg_sim, best_neg_source = h_neg_sim, h_neg_source
                 best_neg_ts, best_neg_origin = h_neg_ts, h_neg_origin
@@ -761,6 +979,9 @@ class ExemplarMemory:
             best_neg_origin=best_neg_origin,
             same_source_neg_sim=max(0.0, same_neg_sim),
             same_source_neg_timestamp=same_neg_ts,
+            best_pos_approvals=best_pos_approvals,
+            best_pos_demotions=best_pos_demotions,
+            best_pos_verified=best_pos_verified,
         )
 
     def match(

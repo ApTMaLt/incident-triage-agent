@@ -40,6 +40,7 @@ def test_exemplar_memory_one_shot_fast_path_and_atomic_reload(tmp_path, monkeypa
     monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
     monkeypatch.setattr(settings, "jev_exemplar_sim_threshold", 0.80)
     monkeypatch.setattr(settings, "jev_exemplar_margin", 0.05)
+    monkeypatch.setattr(settings, "jev_exemplar_min_approvals", 1)
 
     mem_path = tmp_path / "exemplar_memory.json"
     mem = ExemplarMemory(path=mem_path)
@@ -209,6 +210,8 @@ def test_orchestrator_uses_exemplar_memory_even_without_loaded_lr_model(tmp_path
     monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
     monkeypatch.setattr(settings, "jev_exemplar_sim_threshold", 0.80)
     monkeypatch.setattr(settings, "jev_exemplar_margin", 0.05)
+    monkeypatch.setattr(settings, "jev_exemplar_min_approvals", 1)
+    monkeypatch.setattr(settings, "jev_probe_policy", "allow_unavailable")
 
     vec = _unit_vec(21)
     mem = ExemplarMemory(path=tmp_path / "mem.json")
@@ -362,7 +365,8 @@ def test_normalize_runbook_source_and_safe_config_defaults():
 
     fresh = Settings(_env_file=None)
     assert fresh.jev_exemplar_sim_threshold == 0.90
-    assert fresh.jev_exemplar_ttl_days == 0
+    assert fresh.jev_exemplar_ttl_days == 90
+    assert fresh.jev_exemplar_min_approvals == 2
     assert fresh.jev_audit_sample_rate == 0.05
 
 
@@ -543,7 +547,29 @@ def test_e2e_analyze_feedback_with_formatted_source_enables_fast_jev(tmp_path, m
                 json={"raw_log": "FATAL: sorry, too many clients already", "service": "postgresql"},
             )
             assert second.status_code == 200
-            assert second.json()["execution_route"] == "FAST_JEV"
+            # Two-tier anti-poisoning: 1st 👍 opens safe read-only FAST_ASSIST.
+            assert second.json()["execution_route"] == "FAST_ASSIST"
+
+            # 2nd 👍 from a distinct operator promotes to full FAST_JEV.
+            monkeypatch.setattr(settings, "jev_probe_policy", "allow_unavailable")
+            fb2 = client.post(
+                "/api/v1/feedback",
+                json={
+                    "cleaned_log": "FATAL: sorry, too many clients already",
+                    "service_name": "postgresql",
+                    "runbook_source": first_data["runbook_source"],
+                    "helpful": True,
+                    "synthesize_runbook": False,
+                    "operator_id": "second-operator",
+                },
+            )
+            assert fb2.status_code == 201
+            third = client.post(
+                "/api/v1/analyze",
+                json={"raw_log": "FATAL: sorry, too many clients already", "service": "postgresql"},
+            )
+            assert third.status_code == 200
+            assert third.json()["execution_route"] == "FAST_JEV"
     finally:
         app.dependency_overrides.clear()
         mem.close()

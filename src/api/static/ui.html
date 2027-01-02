@@ -269,7 +269,7 @@
 
     let lastAnalyzeContext = null;
 
-    async function sendFeedback(helpful) {
+    async function sendFeedback(helpful, synthesizeRunbook = false) {
       const fbOut = document.getElementById("feedback-output");
       if (!lastAnalyzeContext || !fbOut) return;
       const apiKey = document.getElementById("api-key-input").value.trim();
@@ -288,7 +288,7 @@
             fix_commands: lastAnalyzeContext.fixCommands,
             runbook_source: lastAnalyzeContext.runbookSource || null,
             helpful,
-            synthesize_runbook: false
+            synthesize_runbook: Boolean(helpful && synthesizeRunbook)
           })
         });
         const data = await resp.json();
@@ -296,9 +296,13 @@
           fbOut.innerHTML = `<span class="badge b-err">HTTP ${resp.status}: ${esc(data.message || data.detail)}</span>`;
           return;
         }
-        fbOut.innerHTML = `<span class="badge b-ok">Feedback recorded (${helpful ? "helpful" : "needs LLM"})</span>`;
+        const msg = data.pending_promote
+          ? `Draft created (${esc(data.runbook_file)}) — review & Promote to activate exemplar`
+          : `Feedback recorded (${helpful ? "helpful" : "needs LLM"})`;
+        fbOut.innerHTML = `<span class="badge b-ok">${msg}</span>`;
         loadJevStatus();
         loadExemplars();
+        if (data.pending_promote) loadDrafts();
       } catch (err) {
         fbOut.innerHTML = `<span class="badge b-err">${esc(err)}</span>`;
       }
@@ -380,6 +384,7 @@
           <div style="margin-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             ${deepBtnHtml}
             <button type="button" onclick="sendFeedback(true)">&#x1F44D; Helpful</button>
+            <button type="button" onclick="sendFeedback(true, true)" style="background:#0f766e;color:#f8fafc;">&#x1F44D; + Draft Runbook</button>
             <button type="button" onclick="sendFeedback(false)" style="background:#334155;color:#e2e8f0;">&#x1F44E; Not Helpful</button>
             <span id="feedback-output"></span>
           </div>

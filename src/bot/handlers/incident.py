@@ -307,3 +307,35 @@ async def handle_positive_feedback(callback: types.CallbackQuery):
     except (IncidentTriageError, OSError, RuntimeError) as exc:
         logger.warning("Failed to submit positive feedback: %s", exc)
         await callback.answer("Не удалось сохранить фидбек.", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("fb_draft_"))
+async def handle_positive_feedback_with_draft(callback: types.CallbackQuery):
+    """Record positive feedback and create a draft runbook awaiting human /promote."""
+    if not isinstance(callback.message, types.Message):
+        await callback.answer("Не удалось определить сообщение.")
+        return
+    api_client = get_api_client()
+    if api_client is None:
+        await callback.answer("Фидбек недоступен в standalone-режиме (не задан API_BASE_URL).", show_alert=True)
+        return
+    context = incident_bot_service.get_feedback_context(callback.message.message_id)
+    if context is None:
+        await callback.answer("Кэш исходного лога истёк (бот перезапускался).", show_alert=True)
+        return
+    raw_log, service_name, runbook_source = context
+    commands = incident_bot_service.get_cached_commands(callback.message.message_id) or []
+    try:
+        await api_client.submit_feedback(
+            cleaned_log=raw_log,
+            service_name=service_name,
+            helpful=True,
+            fix_commands=commands,
+            runbook_source=runbook_source or None,
+            synthesize_runbook=True,
+            operator_id=str(callback.from_user.id) if callback.from_user else None,
+        )
+        await callback.answer("Черновик ранбука создан! Подтвердите Promote в /ui.")
+    except (IncidentTriageError, OSError, RuntimeError) as exc:
+        logger.warning("Failed to submit draft feedback: %s", exc)
+        await callback.answer("Не удалось создать черновик.", show_alert=True)

@@ -40,6 +40,7 @@ def test_older_negative_on_wrong_runbook_does_not_block_newer_human_approval(tmp
     monkeypatch.setattr(settings, "jev_exemplar_enabled", True)
     monkeypatch.setattr(settings, "jev_exemplar_sim_threshold", 0.90)
     monkeypatch.setattr(settings, "jev_exemplar_margin", 0.05)
+    monkeypatch.setattr(settings, "jev_exemplar_min_approvals", 1)
 
     mem = ExemplarMemory(path=tmp_path / "mem.db")
     vec = _unit_vec(7)

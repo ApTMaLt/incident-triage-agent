@@ -74,6 +74,22 @@ def analyze_incident_log(
         )
 
     try:
+        if payload.force_slow_path:
+            # Implicit negative signal: if operator bypassed FAST_PATH/FAST_ASSIST for deep LLM triage,
+            # auto-demote matching active positive exemplars back to FAST_ASSIST (best-effort).
+            try:
+                from src.agent.tools.log_parser import extract_high_signal_query, strip_transport_wrappers
+                from src.api.dependencies import get_shared_vector_store
+                from src.core.config import settings
+                from src.jev.arbiter import jev_arbiter
+
+                ex_store = jev_arbiter.exemplar_memory
+                if settings.jev_exemplar_enabled and ex_store is not None and len(ex_store) > 0:
+                    q_text = strip_transport_wrappers(extract_high_signal_query(payload.raw_log)) or payload.raw_log
+                    vec = get_shared_vector_store().generate_embeddings([q_text], is_query=True)[0]
+                    ex_store.demote_matching(vec, service=payload.service, sim_threshold=settings.jev_exemplar_sim_threshold)
+            except Exception as demote_exc:
+                logger.debug("Implicit exemplar demotion skipped: %s", demote_exc)
         report = orchestrator.analyze_incident(
             raw_log=payload.raw_log,
             service=payload.service,
