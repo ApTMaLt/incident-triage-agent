@@ -104,10 +104,10 @@ def _record_shadow_decision(
             "top_source": top_source,
             "would_route": str(decision.route),
             "confidence": float(decision.confidence),
-            "agreement_passed": bool(decision.agreement_passed),
-            "reason": str(decision.reason),
+            "agreement_passed": bool(getattr(decision, "agreement_passed", False)),
+            "reason": str(getattr(decision, "reason", "")),
             "model_version": model_version or "",
-            "exemplar_hit": str(decision.reason) in {"exemplar_memory_match", "negative_exemplar_blocked"},
+            "exemplar_hit": str(getattr(decision, "reason", "")) in {"exemplar_memory_match", "negative_exemplar_blocked"},
             "audit_sample": bool(audit_sample),
             "query_sha256": hashlib.sha256(safe_excerpt.encode("utf-8", errors="ignore")).hexdigest()[:16],
             "query_excerpt": safe_excerpt,
@@ -242,7 +242,16 @@ def run_fast_path(
             "top_source": top_source,
             "detected_service": service,
         }
-        if aux_signals.has_unmatched_config_drift >= 0.5 or aux_signals.cascade_upstream_detected >= 0.5:
+        need_zcol_assist = (
+            active_model is not None
+            and getattr(active_model, "zcol_gate", None) is not None
+            and bool(getattr(settings_obj, "jev_assist_enabled", False))
+        )
+        if (
+            aux_signals.has_unmatched_config_drift >= 0.5
+            or aux_signals.cascade_upstream_detected >= 0.5
+            or need_zcol_assist
+        ):
             route_kwargs["aux_signals"] = aux_signals
         if doc_embedding is not None:
             route_kwargs["doc_embedding"] = doc_embedding
