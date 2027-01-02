@@ -137,6 +137,7 @@ _SQLSTATE_CANONICAL: dict[str, str] = {
     "53300": "maxclients",
     "53100": "disk_full",
     "53200": "oom",
+    "23505": "duplicate_key",
 }
 
 _ERROR_CODE_CANONICAL: dict[str, str] = {
@@ -265,7 +266,7 @@ _ERROR_CLASS_KEYWORDS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (re.compile(r"\bdeadlock\b|deadlockdetected", re.IGNORECASE), "deadlock"),
     (re.compile(r"duplicate key value violates unique constraint|\b23505\b|\buniqueviolation\b|duplicate key on insert", re.IGNORECASE), "duplicate_key"),
-    (re.compile(r"\baddress (?:already )?in use\b|\beaddrinuse\b|\bbind\(\).{0,40}failed", re.IGNORECASE), "address_in_use"),
+    (re.compile(r"\baddress (?:already )?in use\b|\beaddrinuse\b|\bbind\(\).{0,40}failed\s*\(98:", re.IGNORECASE), "address_in_use"),
     (re.compile(r"connection reset|econnreset", re.IGNORECASE), "connection_reset"),
     (re.compile(r"no space left|enospc|disk full", re.IGNORECASE), "disk_full"),
     (
@@ -331,7 +332,6 @@ _ERROR_CLASS_KEYWORDS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"connect\(\) to unix:|unix socket.*failed|unix:/.*\.sock.*failed", re.IGNORECASE),
         "unix_socket_failed",
     ),
-    (re.compile(r"address already in use|eaddrinuse", re.IGNORECASE), "address_in_use"),
     (
         re.compile(
             r"certificate verify failed|sslerror|ssl: certificate_verify_failed|"
