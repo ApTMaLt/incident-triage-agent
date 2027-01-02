@@ -1,0 +1,11 @@
+route:
+  receiver: incident-triage-webhook
+  group_wait: 5s
+  group_interval: 15s
+  repeat_interval: 1h
+
+receivers:
+  - name: incident-triage-webhook
+    webhook_configs:
+      - url: http://host.docker.internal:8000/api/v1/webhooks/alertmanager
+        send_resolved: false
