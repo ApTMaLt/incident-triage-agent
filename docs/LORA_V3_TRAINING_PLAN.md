@@ -1,5 +1,7 @@
 # LoRA v3 Training Plan (Symptom-Only Index + OOD-Tail Hinge Loss)
 
+> **Outcome (Stage 23, [SRE_JEV_EXPERIMENT.md](SRE_JEV_EXPERIMENT.md)):** Executed on Colab `Tesla T4` (16 min) and **rejected** — `SO_608_clean neg_p95` and `rv6 neg_p95` decreased, but `rv6 pos_med` also shrank and hybrid `RU T1` regressed (`15/21 → 13/21`). Retained here as historical record.
+
 ## Goal
 
 Lower the 95th-percentile OOD negative cosine similarity (`neg_p95_cos`) below LoRA v1's **`0.6437`** on `SO_608_clean` without regressing Russian recall or introducing wrong-runbook errors.
