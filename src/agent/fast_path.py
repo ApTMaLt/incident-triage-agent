@@ -470,6 +470,9 @@ def run_fast_path(
                 raw_log=sanitized_log[:2000],
                 env_context=env_context,
                 probe_facts=probe_facts,
+                incident_fingerprint=incident_fp.to_dict() if incident_fp is not None else None,
+                fingerprint_status=fp_status,
+                extra_steps=extra_steps or None,
             )
             return report, decision.confidence, matches, "FAST_ASSIST"
         report = arbiter.build_fast_path_report(

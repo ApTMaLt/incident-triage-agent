@@ -210,7 +210,7 @@ def _redact_probe_text(text: str) -> str:
 
 
 def _parse_redis_output(output: str) -> dict[str, Any]:
-    """Parse Redis output, pairing alternating key/value lines when present."""
+    """Parse Redis output, pairing alternating key/value lines or INFO colon-delimited fields."""
     lines = [line.strip() for line in str(output or "").splitlines() if line.strip()]
     if (
         lines
@@ -218,7 +218,24 @@ def _parse_redis_output(output: str) -> dict[str, Any]:
         and all("=" not in line and "|" not in line and ":" not in line for line in lines)
     ):
         return {lines[idx]: lines[idx + 1] for idx in range(0, len(lines), 2)}
-    return _parse_key_value_output(output)
+    facts = _parse_key_value_output(output)
+    # Extract Redis INFO `key:value` fields while preserving stdout for substring conditions.
+    for line in lines:
+        if line.startswith("#") or ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        k_clean = key.strip()
+        if k_clean and k_clean not in facts:
+            facts[k_clean] = value.strip()
+    if "used_memory" in facts and "maxmemory" in facts:
+        try:
+            used = float(facts["used_memory"])
+            max_mem = float(facts["maxmemory"])
+            if max_mem > 0:
+                facts["used_memory_pct"] = round(used * 100.0 / max_mem, 1)
+        except (TypeError, ValueError):
+            pass
+    return facts
 
 
 def _redact_value(key: str, value: Any) -> Any:

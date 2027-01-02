@@ -162,6 +162,40 @@ def test_fingerprint_veto_policy_blocks_conflicts_and_allows_incomplete() -> Non
     match = FingerprintComparison(status="match", reason="ok")
     assert apply_fingerprint_policy(match, "veto") == (True, "match", "ok")
 
+    # Both sides incomplete under incomplete_to_assist MUST return False (never fall through to lenient).
+    both_inc = FingerprintComparison(
+        status="incomplete",
+        reason="both incomplete",
+        incident_complete=False,
+        candidate_complete=False,
+    )
+    assert apply_fingerprint_policy(both_inc, "incomplete_to_assist") == (False, "incomplete", "both incomplete")
+    assert apply_fingerprint_policy(both_inc, "lenient")[0] is True
+
+
+def test_redis_resource_probes_distinguish_fault_from_healthy_redis() -> None:
+    from src.agent.verification_probe import VerificationProbeGate, _parse_redis_output, parse_runbook_metadata
+
+    gate = VerificationProbeGate()
+
+    oom_md = Path("data/runbooks/redis_oom_maxmemory.md").read_text(encoding="utf-8")
+    oom_meta = parse_runbook_metadata(oom_md)
+    assert oom_meta.verification_probe is not None
+    oom_bad = _parse_redis_output("# Memory\nused_memory:950\nmaxmemory:1000\n")
+    oom_ok = _parse_redis_output("# Memory\nused_memory:100\nmaxmemory:1000\n")
+    assert oom_bad["used_memory_pct"] == 95.0
+    assert oom_ok["used_memory_pct"] == 10.0
+    assert gate.evaluate(oom_meta.verification_probe, facts=oom_bad, probe_declared=True).status == "confirmed"
+    assert gate.evaluate(oom_meta.verification_probe, facts=oom_ok, probe_declared=True).status == "contradicted"
+
+    misconf_md = Path("data/runbooks/redis_misconf_rdb_snapshot.md").read_text(encoding="utf-8")
+    misconf_meta = parse_runbook_metadata(misconf_md)
+    assert misconf_meta.verification_probe is not None
+    mc_bad = _parse_redis_output("# Persistence\nrdb_last_bgsave_status:err\n")
+    mc_ok = _parse_redis_output("# Persistence\nrdb_last_bgsave_status:ok\n")
+    assert gate.evaluate(misconf_meta.verification_probe, facts=mc_bad, probe_declared=True).status == "confirmed"
+    assert gate.evaluate(misconf_meta.verification_probe, facts=mc_ok, probe_declared=True).status == "contradicted"
+
 
 def test_fast_path_incomplete_to_assist_downgrades_without_running_probe(tmp_path: Path) -> None:
     from types import SimpleNamespace
@@ -187,6 +221,7 @@ def test_fast_path_incomplete_to_assist_downgrades_without_running_probe(tmp_pat
         @staticmethod
         def build_fast_assist_report(**kwargs):
             called["assist"] = True
+            called["assist_kwargs"] = kwargs
             return SimpleNamespace(execution_route="FAST_ASSIST", service_name=kwargs["service_name"])
 
         @staticmethod
@@ -233,6 +268,9 @@ def test_fast_path_incomplete_to_assist_downgrades_without_running_probe(tmp_pat
     assert route == "FAST_ASSIST"
     assert report is not None and report.execution_route == "FAST_ASSIST"
     assert called["assist"] is True and called["fast"] is False
+    assert called["assist_kwargs"]["fingerprint_status"] == "incomplete"
+    assert called["assist_kwargs"]["incident_fingerprint"] is not None
+    assert called["assist_kwargs"]["extra_steps"]
     assert gate_info["downgraded_from"] == "FAST_PATH"
     assert gate_info["fingerprint_status"] == "incomplete"
 

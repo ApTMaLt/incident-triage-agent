@@ -732,6 +732,9 @@ class SREJevArbiter:
         raw_log: str = "",
         env_context: dict[str, Any] | None = None,
         probe_facts: Any = None,
+        incident_fingerprint: dict[str, Any] | None = None,
+        fingerprint_status: str | None = None,
+        extra_steps: list[str] | None = None,
     ) -> IncidentReport:
         """Build a gray-zone FAST_ASSIST report exposing strictly SAFE_READONLY diagnostic commands."""
         base = SREJevArbiter.build_fast_path_report(
@@ -744,10 +747,18 @@ class SREJevArbiter:
             raw_log=raw_log,
             env_context=env_context,
             probe_facts=probe_facts,
+            incident_fingerprint=incident_fingerprint,
+            fingerprint_status=fingerprint_status,
+            extra_steps=extra_steps,
         )
         readonly_items = [item for item in base.evaluated_commands if item.risk_level == RiskLevel.SAFE_READONLY]
         readonly_cmds = [item.command for item in readonly_items]
         source = base.runbook_source or "runbook.md"
+        steps = [
+            f"SRE-Jev (System 1): FAST_ASSIST confidence={confidence:.3f} -> {source} "
+            f"(SAFE_READONLY only; {len(readonly_cmds)} commands kept; run deep LLM triage if unresolved)",
+            *(extra_steps or []),
+        ]
         return base.model_copy(
             update={
                 "execution_route": ExecutionRoute.FAST_ASSIST,
@@ -758,10 +769,7 @@ class SREJevArbiter:
                 "fix_commands": readonly_cmds,
                 "evaluated_commands": readonly_items,
                 "dangerous_commands": [],
-                "agent_steps": [
-                    f"SRE-Jev (System 1): FAST_ASSIST confidence={confidence:.3f} -> {source} "
-                    f"(SAFE_READONLY only; {len(readonly_cmds)} commands kept; run deep LLM triage if unresolved)"
-                ],
+                "agent_steps": steps,
             }
         )
 
