@@ -333,7 +333,12 @@ def localize_from_telemetry(
 
     # 7. Target application unreachable by Prometheus scraper (e.g., stopped/paused container).
     if app_up is not None and float(app_up) == 0.0:
-        local_target = affected_services[0] if len(affected_services) == 1 else "app"
+        if len(affected_services) == 1:
+            local_target = affected_services[0]
+        elif fallback_service and fallback_service.lower() not in {"app", "api", "backend", "web", "unknown", "none"}:
+            local_target = fallback_service
+        else:
+            local_target = "app"
         return TelemetryLocalization(
             root_service=local_target,
             reason="app_down",

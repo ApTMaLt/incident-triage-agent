@@ -5,7 +5,7 @@
     "postgresql": {
       "name": "PostgreSQL Database Server",
       "aliases": ["postgres", "postgresql", "psql"],
-      "fqcn_prefixes": ["org.postgresql.", "com.zaxxer.hikari"],
+      "fqcn_prefixes": ["org.postgresql.", "com.zaxxer.hikari", "psycopg", "asyncpg", "pg8000"],
       "default_host": "127.0.0.1",
       "ports": [5433, 5432],
       "env_port_var": "POSTGRES_PORT",
@@ -37,7 +37,7 @@
     "redis": {
       "name": "Redis In-Memory Key-Value Cache",
       "aliases": ["redis"],
-      "fqcn_prefixes": ["io.lettuce", "redis.clients.jedis", "org.springframework.data.redis"],
+      "fqcn_prefixes": ["io.lettuce", "redis.clients.jedis", "org.springframework.data.redis", "redis.exceptions", "aioredis"],
       "default_host": "127.0.0.1",
       "ports": [6379],
       "env_port_var": "REDIS_PORT",

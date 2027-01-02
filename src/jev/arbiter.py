@@ -98,6 +98,7 @@ class JevModelArtifact:
     requires_onnx: bool = False
     runbook_bg_stats: dict[str, list[float]] | None = None
     tau_assist: float | None = None
+    zcol_gate: dict[str, float] | None = None
 
     @property
     def requires_reranker(self) -> bool:
@@ -143,9 +144,26 @@ class JevModelArtifact:
             raise ValueError(f"Feature dim mismatch: expected {weights.size}, got {scaled.size}")
         return float(np.dot(weights, scaled) + self.intercept)
 
+    def predict_calibrated_logit(self, features: np.ndarray) -> float:
+        """Compute Platt-calibrated logit before sigmoid."""
+        return float(self.platt_a * self.raw_logit(features) + self.platt_b)
+
+    def predict_zcol_assist_proba(self, calibrated_logit: float, z_col: float) -> float | None:
+        """Compute optional 2-feature gray-zone gate probability from [v10_logit, z_col] (0ms CPU)."""
+        gate = self.zcol_gate
+        if not gate:
+            return None
+        std_v10 = max(1e-6, float(gate.get("std_v10", 1.0)))
+        std_z = max(1e-6, float(gate.get("std_zcol", 1.0)))
+        sv = (float(calibrated_logit) - float(gate.get("mean_v10", 0.0))) / std_v10
+        sz = (float(z_col) - float(gate.get("mean_zcol", 0.0))) / std_z
+        raw = float(gate.get("w_v10", 0.0)) * sv + float(gate.get("w_zcol", 0.0)) * sz + float(gate.get("b", 0.0))
+        clamped = max(-30.0, min(30.0, raw))
+        return 1.0 / (1.0 + math.exp(-clamped))
+
     def predict_proba(self, features: np.ndarray) -> float:
         """Compute calibrated positive probability in [0.0, 1.0] via raw logit + Platt sigmoid."""
-        calibrated_logit = self.platt_a * self.raw_logit(features) + self.platt_b
+        calibrated_logit = self.predict_calibrated_logit(features)
         clamped = max(-30.0, min(30.0, calibrated_logit))
         return 1.0 / (1.0 + math.exp(-clamped))
 
@@ -191,6 +209,8 @@ class JevModelArtifact:
             payload["runbook_bg_stats"] = self.runbook_bg_stats
         if self.tau_assist is not None:
             payload["tau_assist"] = self.tau_assist
+        if self.zcol_gate is not None:
+            payload["zcol_gate"] = self.zcol_gate
         return payload
 
     @classmethod
@@ -235,6 +255,11 @@ class JevModelArtifact:
                 else None
             ),
             tau_assist=float(payload["tau_assist"]) if payload.get("tau_assist") is not None else None,
+            zcol_gate=(
+                {str(k): float(v) for k, v in payload["zcol_gate"].items()}
+                if isinstance(payload.get("zcol_gate"), dict)
+                else None
+            ),
         )
 
 
@@ -463,7 +488,8 @@ class SREJevArbiter:
                 reason="missing_doc_embedding",
                 agreement_passed=False,
             )
-        confidence = model.predict_proba(features)
+        cal_logit = model.predict_calibrated_logit(features)
+        confidence = 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, cal_logit))))
 
         active_tau_hi = model.tau_hi if model.tau_hi is not None else settings.jev_confidence_threshold
         agreement_passed = (signals.bm25_hit >= 0.5) or (signals.rrf_margin >= settings.effective_min_rrf_margin)
@@ -479,17 +505,24 @@ class SREJevArbiter:
         active_tau_assist = (
             model.tau_assist if model.tau_assist is not None else float(getattr(settings, "jev_assist_threshold", 0.55))
         )
-        if (
-            bool(getattr(settings, "jev_assist_enabled", False))
-            and agreement_passed
-            and active_tau_assist <= confidence < active_tau_hi
-        ):
-            return RouteDecision(
-                route="FAST_ASSIST",
-                confidence=round(confidence, 4),
-                reason="gray_zone_fast_assist",
-                agreement_passed=agreement_passed,
-            )
+        if bool(getattr(settings, "jev_assist_enabled", False)) and agreement_passed and confidence < active_tau_hi:
+            if model.zcol_gate is not None and aux_signals is not None and confidence >= 0.30:
+                g2_prob = model.predict_zcol_assist_proba(cal_logit, aux_signals.z_col)
+                g2_thr = float(model.zcol_gate.get("tau_assist", 0.65))
+                if g2_prob is not None and g2_prob >= g2_thr:
+                    return RouteDecision(
+                        route="FAST_ASSIST",
+                        confidence=round(g2_prob, 4),
+                        reason="zcol_gate_fast_assist",
+                        agreement_passed=True,
+                    )
+            elif active_tau_assist <= confidence < active_tau_hi:
+                return RouteDecision(
+                    route="FAST_ASSIST",
+                    confidence=round(confidence, 4),
+                    reason="gray_zone_fast_assist",
+                    agreement_passed=agreement_passed,
+                )
         if model.tau_lo is not None and confidence <= model.tau_lo:
             return RouteDecision(
                 route="SAFE_ABSTAIN",
