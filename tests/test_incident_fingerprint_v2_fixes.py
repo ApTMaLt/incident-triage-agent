@@ -41,7 +41,9 @@ def test_redis_misconf_detected_for_runbook_and_live_log() -> None:
 def test_compatible_maxmemory_keys_and_strict_sibling_mismatches() -> None:
     inc_oom = IncidentFingerprint(service="redis", error_class="oom", config_key="maxmemory-policy")
     cand_oom = IncidentFingerprint(service="redis", error_class="oom", config_key="maxmemory")
-    assert compare_fingerprints(inc_oom, cand_oom).status == "match"
+    oom_cmp = compare_fingerprints(inc_oom, cand_oom)
+    assert oom_cmp.status == "match"
+    assert "config_key" in oom_cmp.matched_fields
 
     # Strict mismatches remain blocked!
     assert (

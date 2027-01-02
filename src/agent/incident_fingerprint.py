@@ -961,7 +961,9 @@ def compare_fingerprints(
             candidate_complete=candidate_complete,
         )
 
-    config_key_equal = bool(incident.config_key and candidate.config_key and incident.config_key == candidate.config_key)
+    config_key_equal = bool(
+        incident.config_key and candidate.config_key and _config_keys_compatible(incident.config_key, candidate.config_key)
+    )
     if (
         not config_key_equal
         and incident.error_class
