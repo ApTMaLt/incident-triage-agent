@@ -10,6 +10,13 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from src.agent.incident_fingerprint import coerce_fingerprint_dict
+from src.agent.verification_probe import (
+    ProbeSpecError,
+    parse_runbook_metadata,
+    render_metadata_blocks,
+    validate_probe_spec,
+)
 from src.core.config import settings
 from src.core.config_schemas import RunbookRulesConfig
 from src.core.enums import RunbookStatus
@@ -89,12 +96,28 @@ class RunbookService:
         title: str,
         error_type: str,
         content: str,
+        *,
+        fingerprint: Any = None,
+        verification_probe: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Atomically persist markdown runbook, replace its chunks in ChromaDB, and return summary."""
         safe_slug = self.sanitize_error_type(error_type)
         filename = f"{safe_slug}.md"
         doc_id = f"runbook_{safe_slug}"
         target_path = self.runbooks_dir / filename
+        fingerprint_payload = coerce_fingerprint_dict(fingerprint)
+        probe_payload: dict[str, Any] | None = None
+        if verification_probe is not None:
+            try:
+                probe_payload = validate_probe_spec(verification_probe)
+            except ProbeSpecError as exc:
+                raise ValueError(f"Invalid verification_probe: {exc}") from exc
+        metadata_blocks = render_metadata_blocks(
+            fingerprint=fingerprint_payload,
+            verification_probe=probe_payload,
+        )
+        if metadata_blocks:
+            content = content.rstrip() + metadata_blocks
         chunks = self.chunk_runbook(slug=safe_slug, source_file=filename, title=title, content=content)
 
         self.runbooks_dir.mkdir(parents=True, exist_ok=True)
@@ -137,12 +160,17 @@ class RunbookService:
         """Parse a markdown runbook file into structured metadata and content."""
         content = file_path.read_text(encoding="utf-8")
         error_type = file_path.stem
+        metadata = parse_runbook_metadata(content)
         return {
             "id": f"runbook_{error_type}",
             "filename": file_path.name,
             "title": cls.extract_title(content, error_type),
             "error_type": error_type,
             "content": content,
+            "fingerprint": metadata.fingerprint,
+            "verification_probe": metadata.verification_probe,
+            "probe_declared": metadata.probe_declared,
+            "metadata_errors": list(metadata.errors),
         }
 
 

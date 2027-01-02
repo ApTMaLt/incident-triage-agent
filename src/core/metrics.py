@@ -21,6 +21,8 @@ class MetricsRegistry:
         self._runbook_abstentions: int = 0
         self._dangerous_commands_flagged: int = 0
         self._alertmanager_alerts: dict[str, int] = defaultdict(int)
+        self._fingerprint_statuses: dict[str, int] = defaultdict(int)
+        self._probe_statuses: dict[str, int] = defaultdict(int)
 
     def record_http_request(self, method: str, path: str, status_code: int) -> None:
         """Increment HTTP request counter for method/path/status."""
@@ -63,6 +65,18 @@ class MetricsRegistry:
         with self._lock:
             self._alertmanager_alerts[outcome] += 1
 
+    def record_fingerprint_status(self, status: str) -> None:
+        """Increment structural fingerprint gate counter by status."""
+        label = str(status or "unknown").strip().lower() or "unknown"
+        with self._lock:
+            self._fingerprint_statuses[label] += 1
+
+    def record_probe_status(self, status: str) -> None:
+        """Increment verification probe gate counter by status."""
+        label = str(status or "unknown").strip().lower() or "unknown"
+        with self._lock:
+            self._probe_statuses[label] += 1
+
     def reset(self) -> None:
         """Reset all counters (useful for deterministic unit tests)."""
         with self._lock:
@@ -76,6 +90,8 @@ class MetricsRegistry:
             self._runbook_abstentions = 0
             self._dangerous_commands_flagged = 0
             self._alertmanager_alerts.clear()
+            self._fingerprint_statuses.clear()
+            self._probe_statuses.clear()
 
     @staticmethod
     def _escape_label(value: str) -> str:
@@ -95,6 +111,8 @@ class MetricsRegistry:
             abstentions = self._runbook_abstentions
             dangerous = self._dangerous_commands_flagged
             alerts_snapshot = sorted(self._alertmanager_alerts.items())
+            fingerprint_snapshot = sorted(self._fingerprint_statuses.items())
+            probe_snapshot = sorted(self._probe_statuses.items())
 
         lines: list[str] = [
             "# HELP http_requests_total Total number of HTTP requests handled by the API.",
@@ -157,6 +175,23 @@ class MetricsRegistry:
         )
         for outcome, count in alerts_snapshot:
             lines.append(f'alertmanager_alerts_total{{outcome="{self._escape_label(outcome)}"}} {count}')
+
+        lines.extend(
+            [
+                "# HELP fingerprint_gate_total Structural fingerprint gate outcomes by status.",
+                "# TYPE fingerprint_gate_total counter",
+            ]
+        )
+        for status, count in fingerprint_snapshot:
+            lines.append(f'fingerprint_gate_total{{status="{self._escape_label(status)}"}} {count}')
+        lines.extend(
+            [
+                "# HELP verification_probe_gate_total Verification probe gate outcomes by status.",
+                "# TYPE verification_probe_gate_total counter",
+            ]
+        )
+        for status, count in probe_snapshot:
+            lines.append(f'verification_probe_gate_total{{status="{self._escape_label(status)}"}} {count}')
 
         return "\n".join(lines) + "\n"
 

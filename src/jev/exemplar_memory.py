@@ -15,6 +15,11 @@ from typing import Any
 
 import numpy as np
 
+from src.agent.incident_fingerprint import (
+    IncidentFingerprint,
+    coerce_fingerprint_dict,
+    compare_fingerprints,
+)
 from src.core.config import settings
 from src.core.sanitizer import sanitize_log
 from src.jev.features import EMBEDDING_DIM, _canonical_service
@@ -46,6 +51,7 @@ class ExemplarRecord:
     embedding: list[float]
     timestamp: str
     source: str = "human_feedback"
+    fingerprint: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -57,6 +63,7 @@ class ExemplarRecord:
             "embedding": [round(float(v), 6) for v in self.embedding],
             "timestamp": self.timestamp,
             "source": self.source,
+            "fingerprint": self.fingerprint,
         }
 
     @classmethod
@@ -73,6 +80,8 @@ class ExemplarRecord:
         runbook_source = str(payload.get("runbook_source") or "").strip()
         if not runbook_source and label == 1:
             return None
+        raw_fp = payload.get("fingerprint")
+        fingerprint = coerce_fingerprint_dict(raw_fp) if isinstance(raw_fp, dict) else None
         return cls(
             id=str(payload.get("id") or uuid.uuid4().hex[:12]),
             service=_canonical_service(payload.get("service")),
@@ -82,6 +91,7 @@ class ExemplarRecord:
             embedding=[float(v) for v in vec],
             timestamp=str(payload.get("timestamp") or ""),
             source=str(payload.get("source") or "human_feedback"),
+            fingerprint=fingerprint,
         )
 
 
@@ -182,10 +192,14 @@ class ExemplarMemory:
                     embedding_blob BLOB NOT NULL,
                     dim INTEGER NOT NULL,
                     timestamp TEXT NOT NULL,
-                    source TEXT NOT NULL
+                    source TEXT NOT NULL,
+                    fingerprint_json TEXT
                 );
                 """
             )
+            columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(exemplars)").fetchall()}
+            if "fingerprint_json" not in columns:
+                conn.execute("ALTER TABLE exemplars ADD COLUMN fingerprint_json TEXT")
             self._conn = conn
         return self._conn
 
@@ -231,7 +245,7 @@ class ExemplarMemory:
             rows = conn.execute(
                 """
                 SELECT id, service, runbook_source, label, sanitized_signature,
-                       embedding_blob, dim, timestamp, source
+                       embedding_blob, dim, timestamp, source, fingerprint_json
                 FROM exemplars
                 ORDER BY seq ASC
                 """
@@ -252,6 +266,15 @@ class ExemplarMemory:
                 if expected_dim is None:
                     expected_dim = dim
                     self._embedding_dim = dim
+                fingerprint: dict[str, Any] | None = None
+                raw_fp = row["fingerprint_json"]
+                if raw_fp:
+                    try:
+                        parsed_fp = json.loads(str(raw_fp))
+                        if isinstance(parsed_fp, dict):
+                            fingerprint = coerce_fingerprint_dict(parsed_fp)
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        fingerprint = None
                 loaded.append(
                     ExemplarRecord(
                         id=str(row["id"]),
@@ -262,6 +285,7 @@ class ExemplarMemory:
                         embedding=[float(v) for v in vec],
                         timestamp=str(row["timestamp"]),
                         source=str(row["source"]),
+                        fingerprint=fingerprint,
                     )
                 )
             self._records = loaded[-self._max_exemplars :]
@@ -300,8 +324,8 @@ class ExemplarMemory:
                 """
                 INSERT OR IGNORE INTO exemplars
                     (id, service, runbook_source, label, sanitized_signature,
-                     embedding_blob, dim, timestamp, source)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     embedding_blob, dim, timestamp, source, fingerprint_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     rec.id,
@@ -313,6 +337,7 @@ class ExemplarMemory:
                     int(vec.size),
                     rec.timestamp,
                     rec.source,
+                    json.dumps(rec.fingerprint, ensure_ascii=False, sort_keys=True) if rec.fingerprint else None,
                 ),
             )
             conn.execute(
@@ -425,6 +450,7 @@ class ExemplarMemory:
         signature: str = "",
         source: str = "human_feedback",
         persist: bool = True,
+        fingerprint: dict[str, Any] | IncidentFingerprint | None = None,
     ) -> ExemplarRecord | None:
         """Sanitize, normalize, and register a verified positive (1) or negative (0) exemplar."""
         vec = _normalize_vector(embedding, expected_dim=self._embedding_dim)
@@ -444,6 +470,7 @@ class ExemplarMemory:
             embedding=[float(v) for v in vec],
             timestamp=datetime.now(timezone.utc).isoformat(),
             source=sanitize_log(source)[:64] or "human_feedback",
+            fingerprint=coerce_fingerprint_dict(fingerprint),
         )
         with self._lock:
             if self._use_sqlite and persist:
@@ -465,6 +492,7 @@ class ExemplarMemory:
         embedding: list[float] | np.ndarray,
         *,
         detected_service: str | None = None,
+        fingerprint: dict[str, Any] | IncidentFingerprint | None = None,
     ) -> ExemplarMatch | None:
         """Return nearest positive/negative exemplar cosine similarities compatible with detected_service."""
         if self._use_sqlite:
@@ -475,6 +503,7 @@ class ExemplarMemory:
         if vec is None:
             return None
         canon_svc = _canonical_service(detected_service)
+        query_fp = IncidentFingerprint.from_dict(coerce_fingerprint_dict(fingerprint))
         with self._lock:
             if self._matrix is None or not self._records:
                 return None
@@ -491,6 +520,10 @@ class ExemplarMemory:
             # Service compatibility: when detected_service is known, never match an exemplar from another service.
             if canon_svc is not None and rec.service is not None and rec.service != canon_svc:
                 continue
+            if query_fp is not None and rec.fingerprint is not None:
+                rec_fp = IncidentFingerprint.from_dict(rec.fingerprint)
+                if rec_fp is not None and compare_fingerprints(query_fp, rec_fp).status == "mismatch":
+                    continue
             sim = float(sims[idx])
             if rec.label == 1 and sim > best_pos_sim:
                 best_pos_sim = sim
@@ -509,6 +542,16 @@ class ExemplarMemory:
             best_neg_source=best_neg_source,
             best_pos_signature=best_pos_sig,
         )
+
+    def match(
+        self,
+        embedding: list[float] | np.ndarray,
+        *,
+        detected_service: str | None = None,
+        fingerprint: dict[str, Any] | IncidentFingerprint | None = None,
+    ) -> ExemplarMatch | None:
+        """Alias for :meth:`lookup` used by fingerprint-aware callers."""
+        return self.lookup(embedding, detected_service=detected_service, fingerprint=fingerprint)
 
 
 def migrate_json_to_sqlite(
@@ -562,8 +605,8 @@ def migrate_json_to_sqlite(
                     """
                     INSERT OR IGNORE INTO exemplars
                         (id, service, runbook_source, label, sanitized_signature,
-                         embedding_blob, dim, timestamp, source)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         embedding_blob, dim, timestamp, source, fingerprint_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         rec.id,
@@ -575,6 +618,7 @@ def migrate_json_to_sqlite(
                         int(vec.size),
                         rec.timestamp,
                         rec.source,
+                        json.dumps(rec.fingerprint, ensure_ascii=False, sort_keys=True) if rec.fingerprint else None,
                     ),
                 )
                 imported += int(cur.rowcount or 0)
