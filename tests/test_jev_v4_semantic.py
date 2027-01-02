@@ -267,6 +267,7 @@ def test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut(monkeypatch, tmp_path)
             embedding=base.tolist(),
             timestamp="",
             source="test",
+            verified_for_fast_path=True,
         )
     ]
     mem._rebuild_matrix()
