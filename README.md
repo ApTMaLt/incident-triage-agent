@@ -46,9 +46,9 @@
 | **Opt-in `v10.2 + LoRA v1` (`Symptom-Only dense + Full-text BM25 + z_col`, `0 ms` CPU)** | `Real240 + real_v6` (`88` позитивов, `310` негативов) + `SO_608_clean`: **`FAST_PATH = 31/88 (35.2%)`** (`r240 3/18 FP=0/222`, `rv6 28/70 FP=1/88`, `SO 1/608 = 0.16%`, `wrb=0`); **`FAST_ASSIST = 46/88 (52.3%)`** (`SO 1/608 = 0.16%`, `wrb=0`) | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
 | **Живой Docker-контур (PR #10, `48` сбал. `TEST`, `raw+json`, `18` эталонов, `VerificationProbeGate`)** | **`CLEAN_L1`:** `FAST_PATH` **`28/34 (82.4%)`**, `FAST_PATH+ASSIST` **`32/34 (94.1%)`**; **`AUTO`:** `15/34 (44.1%)` / `22/34 (64.7%)`. Везде **`WRB = 0`, `OOD_FP = 0/14`**, `p50 = 1.84 s` (шторм 5 алертов: `10.3 s` vs `~250 s` Ollama) | [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) |
 | **Аудит разметчика** (`Gemini` vs `deepseek-v4.1-flash`, слепой кросс-модельный, `n=100`*) | 4-class **`κ = 0.750`** (`82%`), binary **`κ = 0.866`** (`94%`), совпадение ID ранбука **`31/31` (`100%`)** | [judge_cross_model_audit_n100.json](benchmarks/results/judge_cross_model_audit_n100.json) |
-| **Внешний `RCAEval RE1–RE3`** (локализация корневой причины) | Метрики: **`127/165` (`77.0%` T1)**. + Трейсы: **`99/120` (`82.5%` T1)**. + Логи (opt-in `poisson_wald`): **`80/114` (`70.2%` T1)** | [RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) |
-| **Docker Chaos & Live L4** (`unseen_v2/v3/v4`, `incident_factory`) | RED L1 **`6/6`**, **`7/8`**, **`6/6`**; `config_drift` **`4/4`**; безопасное восстановление Track A/B/C через `CommandRiskGuardrail` | [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) |
-| **Cost-Cascade & Distillation** (`deepseek-v4.1-flash`, реальные токены) | `single_turn` даёт то же качество, что `react`, за **`0.5×` токенов**; после одобрения человеком повторные кейсы закрываются локально за `$0.00` | [COST_CASCADE_DEEPSEEK_V2_REPORT.md](docs/COST_CASCADE_DEEPSEEK_V2_REPORT.md) |
+| **Внешний `RCAEval RE1–RE3`** (локализация корневой причины) | Метрики: **`127/165` (`77.0%` T1)**. + Трейсы: **`99/120` (`82.5%` T1)**. + Логи (opt-in `poisson_wald`): **`80/114` (`70.2%` T1)** | [RCAEVAL_BENCHMARK.md](docs/research/RCAEVAL_BENCHMARK.md) |
+| **Docker Chaos & Live L4** (`unseen_v2/v3/v4`, `incident_factory`) | RED L1 **`6/6`**, **`7/8`**, **`6/6`**; `config_drift` **`4/4`**; безопасное восстановление Track A/B/C через `CommandRiskGuardrail` | [INCIDENT_FACTORY_REPORT.md](docs/research/INCIDENT_FACTORY_REPORT.md) |
+| **Cost-Cascade & Distillation** (`deepseek-v4.1-flash`, реальные токены) | `single_turn` даёт то же качество, что `react`, за **`0.5×` токенов**; после одобрения человеком повторные кейсы закрываются локально за `$0.00` | [COST_CASCADE_DEEPSEEK_V2_REPORT.md](docs/research/COST_CASCADE_DEEPSEEK_V2_REPORT.md) |
 
 *\*Независимый кросс-модельный аудит другого семейства LLM, не ручная разметка человеком.*
 
@@ -188,23 +188,25 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 
 1. **Single-replica по умолчанию:** SQLite, ChromaDB, семафор GPU и воркер `alert_queue` живут внутри одного процесса `api` (`--workers 1`). При задании `POSTGRES_DSN` (требуется `psycopg[binary]`) **`PostgresStateStore` реально подключается** через `get_state_store()` (полный паритет API, `FOR UPDATE SKIP LOCKED`); **`PgVectorStore` (`src/rag/pgvector_store.py`) пока WIP** и не подключён к `get_shared_vector_store()` (ChromaDB остаётся локальной, см. пометку в [docker-compose.ha.yml](docker-compose.ha.yml)).
 2. **Скромный холодный recall:** при жёстком `FPR <= 1%` даже на покрытых ранбуками реальных тикетах 60–78% запросов на холодном старте идут в `SLOW_PATH` к LLM (в бою это закрывают `ExemplarMemory` и дообучение на своих логах).
-3. **Безопасность дефолтов и poisoning:** `ALLOW_UNAUTHENTICATED=true` оставлен для быстрого локального старта — при любом внешнем деплое ставьте `false` и задавайте `API_KEY`. Для `ExemplarMemory` по умолчанию `JEV_EXEMPLAR_TTL_DAYS=0` (бессрочно), поэтому один ошибочный `👍` может отравить `FAST_PATH` — в проде включайте TTL и регулярный аудит `shadow_decisions.jsonl`.
-4. **Что пока не включено в живом UI/API по умолчанию:** кнопки `👍` в Web UI и Telegram передают `synthesize_runbook=false` (автосинтез черновика вызывается явно через API/Teacher); `run_readonly_probes()` (`config_drift`) пока не вызывается напрямую из `POST /api/v1/analyze`; `JEV_TEACHER_EXPANSION_ENABLED` (`exemplar_expander.py`) пока остаётся экспериментальным модулем без вызова в `src/`.
+3. **Безопасность дефолтов и poisoning:** `ALLOW_UNAUTHENTICATED=true` оставлен для быстрого локального старта — при любом внешнем деплое ставьте `false` и задавайте `API_KEY`. В `ExemplarMemory` включён 2-уровневый anti-poisoning (`JEV_EXEMPLAR_MIN_APPROVALS=2`: 1-й `👍` → `FAST_ASSIST`, 2-й `👍` от другого оператора → `FAST_PATH`, `JEV_EXEMPLAR_TTL_DAYS=90`, авто-понижение при `force_slow_path`).
+4. **Что пока не включено по умолчанию:** `run_readonly_probes()` (`config_drift`) пока не вызывается напрямую из `POST /api/v1/analyze` (используется в `eval_l4_sandbox.py` и `incident_factory`). Для синтеза черновика ранбука используйте кнопку `👍 + Draft Runbook` в `/ui` или `📝 + Черновик` в Telegram — эталон активируется только после `/promote`.
 
 ---
 
 ## Документация
 
+- [ADAPT_TO_YOUR_STACK.md](docs/ADAPT_TO_YOUR_STACK.md) — **как за 10 минут подключить свои ранбуки и запустить 7-дневный `JEV_PROFILE=shadow` пилот**
+- [scripts/README.md](scripts/README.md) — индекс операционных vs R&D-скриптов
 - [PROJECT_SUMMARY.md](docs/PROJECT_SUMMARY.md) — 1-страничная сводка проекта
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) — схема модулей, потоки данных и модель деплоя
 - [SRE_JEV_EXPERIMENT.md](docs/SRE_JEV_EXPERIMENT.md) — полный лабораторный журнал `SRE-Jev` (`v1 → v10`, дуэль `LoRA v1 vs v2`, разбор бутылочного горлышка, аудит `n=100`)
 - [VERIFIED_FAST_PATH_EVAL.md](docs/VERIFIED_FAST_PATH_EVAL.md) — гейт `FAST_PATH` (отпечаток + probe): офлайн- и E2E-оценка, чувствительность к доступности проб
 - [RUNBOOK_AUTHORING.md](docs/RUNBOOK_AUTHORING.md) — как размечать `incident-fingerprint` и `verification-probe` в ранбуках
-- [COLAB_T4_DUEL_GUIDE.md](docs/COLAB_T4_DUEL_GUIDE.md) · [LORA_V3_TRAINING_PLAN.md](docs/LORA_V3_TRAINING_PLAN.md) — скрипты и план дуэли на Colab T4 (итог в Stage 23)
-- [RCAEVAL_BENCHMARK.md](docs/RCAEVAL_BENCHMARK.md) — внешний бенчмарк `RE1–RE3` (метрики, трейсы, логи)
-- [INCIDENT_FACTORY_REPORT.md](docs/INCIDENT_FACTORY_REPORT.md) — Docker chaos-фабрика и L4-восстановление
-- [COST_CASCADE_DEEPSEEK_V2_REPORT.md](docs/COST_CASCADE_DEEPSEEK_V2_REPORT.md) · [LIVE_DISTILLATION_REPORT.md](docs/LIVE_DISTILLATION_REPORT.md) — экономика токенов и замкнутый цикл
-- [BACKLOG.md](docs/BACKLOG.md) — бэклог и история ранних этапов
+- [COLAB_T4_DUEL_GUIDE.md](docs/research/COLAB_T4_DUEL_GUIDE.md) · [LORA_V3_TRAINING_PLAN.md](docs/research/LORA_V3_TRAINING_PLAN.md) — скрипты и план дуэли на Colab T4 (итог в Stage 23)
+- [RCAEVAL_BENCHMARK.md](docs/research/RCAEVAL_BENCHMARK.md) — внешний бенчмарк `RE1–RE3` (метрики, трейсы, логи)
+- [INCIDENT_FACTORY_REPORT.md](docs/research/INCIDENT_FACTORY_REPORT.md) — Docker chaos-фабрика и L4-восстановление
+- [COST_CASCADE_DEEPSEEK_V2_REPORT.md](docs/research/COST_CASCADE_DEEPSEEK_V2_REPORT.md) · [LIVE_DISTILLATION_REPORT.md](docs/research/LIVE_DISTILLATION_REPORT.md) — экономика токенов и замкнутый цикл
+- [BACKLOG.md](docs/research/BACKLOG.md) — бэклог и история ранних этапов
 - [Ветка `research/archive`](https://github.com/ApTMaLt/incident-triage-agent/tree/research/archive) — полный R&D-архив (58 скриптов, Colab-ноутбук `LoRA`, 124 JSON-артефакта всех волн)
 
 ---

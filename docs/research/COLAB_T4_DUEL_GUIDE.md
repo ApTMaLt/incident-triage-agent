@@ -1,6 +1,6 @@
 # Colab T4 Duel Guide: Candidate B (Jina Stage-1.5 LoRA) vs Candidate A (LoRA v3)
 
-> **Status (Completed — see Stage 23 in [SRE_JEV_EXPERIMENT.md](SRE_JEV_EXPERIMENT.md)):** Candidate A (`LoRA v3`) was **rejected** (regressed hybrid `RU T1: 15/21 → 13/21`). Candidate B v2 (`Jina LoRA full36`, `817.9 MB`) is **opt-in `FAST_ASSIST` only**. Best zero-GPU optimum promoted to `router_model_v9_lora.json` is **`v10.2`** (`Symptom-Only dense + Full-text BM25 + z_col` on `LoRA v1`).
+> **Status (Completed — see Stage 23 in [SRE_JEV_EXPERIMENT.md](../SRE_JEV_EXPERIMENT.md)):** Candidate A (`LoRA v3`) was **rejected** (regressed hybrid `RU T1: 15/21 → 13/21`). Candidate B v2 (`Jina LoRA full36`, `817.9 MB`) is **opt-in `FAST_ASSIST` only**. Best zero-GPU optimum promoted to `router_model_v9_lora.json` is **`v10.2`** (`Symptom-Only dense + Full-text BM25 + z_col` on `LoRA v1`).
 
 ## 1. Bundle Contents (Zero Leakage, Verified Locally)
 
