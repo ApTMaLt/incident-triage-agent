@@ -45,7 +45,7 @@ class _OnnxTextEmbedder:
         self.session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
         self.input_names = {inp.name for inp in self.session.get_inputs()}
 
-    def embed(self, texts: list[str], batch_size: int = 8) -> list[np.ndarray]:
+    def embed(self, texts: list[str], batch_size: int = 2) -> list[np.ndarray]:
         """Encode texts into L2-normalized float32 embeddings."""
         results: list[np.ndarray] = []
         for start in range(0, len(texts), batch_size):
@@ -140,9 +140,16 @@ class VectorStoreManager:
             )
             self._version += 1
 
-    def generate_embeddings(self, texts: list[str], is_query: bool = False) -> list[list[float]]:
+    def generate_embeddings(
+        self,
+        texts: list[str],
+        is_query: bool = False,
+        batch_size: int | None = None,
+    ) -> list[list[float]]:
         """Generate vector embeddings for a list of text strings."""
         prepared = self._prepare_texts(texts, is_query=is_query)
+        if batch_size is not None and isinstance(self.embedder, _OnnxTextEmbedder):
+            return [embedding.tolist() for embedding in self.embedder.embed(prepared, batch_size=batch_size)]
         return [embedding.tolist() for embedding in self.embedder.embed(prepared)]
 
     def add_documents(
@@ -150,13 +157,16 @@ class VectorStoreManager:
         ids: list[str],
         documents: list[str],
         metadatas: list[dict[str, Any]] | None = None,
+        embeddings: list[list[float]] | None = None,
     ) -> None:
-        """Embed and insert documents into the ChromaDB vector collection."""
-        embeddings = self.generate_embeddings(documents, is_query=False)
+        """Embed (unless precomputed) and insert documents into the ChromaDB vector collection."""
+        resolved_embeddings = (
+            embeddings if embeddings is not None else self.generate_embeddings(documents, is_query=False)
+        )
         with self._lock:
             self.collection.upsert(
                 ids=ids,
-                embeddings=cast(Any, embeddings),
+                embeddings=cast(Any, resolved_embeddings),
                 documents=documents,
                 metadatas=metadatas,
             )
