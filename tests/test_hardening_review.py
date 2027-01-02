@@ -48,6 +48,7 @@ def test_analyzing_incident_on_fast_path_skips_embedding_and_records_metric(tmp_
     """8-feature FAST_JEV path does not call generate_embeddings and increments duration count."""
     monkeypatch.setattr(settings, "jev_enabled", True)
     monkeypatch.setattr(settings, "jev_confidence_threshold", 0.5)
+    monkeypatch.setattr(settings, "jev_probe_policy", "allow_unavailable")
 
     arbiter = SREJevArbiter(model_path=tmp_path / "missing.json")
     arbiter.swap_model(

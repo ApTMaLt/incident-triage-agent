@@ -6,6 +6,7 @@ import importlib.util
 import json
 import re
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -210,7 +211,7 @@ def test_exemplar_memory_sqlite_migrates_legacy_schema(tmp_path: Path) -> None:
             "lock timeout",
             vec.astype("<f4").tobytes(),
             int(vec.size),
-            "2026-01-01T00:00:00+00:00",
+            datetime.now(UTC).isoformat(),
             "human_feedback",
         ),
     )
