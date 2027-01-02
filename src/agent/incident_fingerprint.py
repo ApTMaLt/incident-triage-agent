@@ -1096,7 +1096,7 @@ def apply_fingerprint_policy(
         return True, "match", comparison.reason
     if normalized == "veto":
         return True, "incomplete", comparison.reason
-    if normalized == "strict":
+    if normalized in {"strict", "incomplete_to_assist"}:
         return False, "incomplete", comparison.reason
     if not comparison.incident_complete and not comparison.candidate_complete:
         return True, "incomplete", comparison.reason
