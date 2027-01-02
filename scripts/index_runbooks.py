@@ -7,6 +7,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from scripts.build_symptom_index_docs import extract_symptom_only_text
 from src.core.config import settings
 from src.rag.runbook_service import runbook_service
 from src.rag.vector_store import VectorStoreManager
@@ -18,6 +19,7 @@ def index_all_runbooks(
     clean: bool = False,
     whole_runbook: bool | None = None,
     whole_max_chars: int | None = None,
+    symptom_dense: bool = False,
 ) -> None:
     """Read all runbooks, embed via FastEmbed (or opt-in local ONNX), and save into ChromaDB."""
     runbooks_path = PROJECT_ROOT / runbooks_dir
@@ -35,6 +37,8 @@ def index_all_runbooks(
         return
 
     mode_label = f"whole-runbook (max {max_chars} chars)" if use_whole else "chunked"
+    if symptom_dense:
+        mode_label += " + symptom-only dense embeddings (full BM25 docs)"
     print(f"[*] Found {len(md_files)} runbooks in {runbooks_dir} ({mode_label}). Initializing VectorStore...")
     store = VectorStoreManager(db_path=db_full_path)
 
@@ -45,13 +49,18 @@ def index_all_runbooks(
 
     ids: list[str] = []
     documents: list[str] = []
+    dense_texts: list[str] = []
     metadata_records: list[dict[str, object]] = []
 
     for file_path in md_files:
         parsed = runbook_service.parse_markdown_file(file_path)
         if use_whole:
+            raw_content = str(parsed["content"])
             ids.append(f"runbook_{parsed['error_type']}_whole")
-            documents.append(str(parsed["content"])[:max_chars])
+            documents.append(raw_content[:max_chars])
+            if symptom_dense:
+                sym_text, _used_fb = extract_symptom_only_text(raw_content, max_chars=max_chars)
+                dense_texts.append(sym_text)
             metadata_records.append(
                 {
                     "source_file": parsed["filename"],
@@ -76,7 +85,12 @@ def index_all_runbooks(
         print(f"  + Prepared: {parsed['filename']} -> '{parsed['title']}' ({len(chunks)} chunks)")
 
     print("[*] Generating embeddings on CPU and indexing in ChromaDB...")
-    store.add_documents(ids=ids, documents=documents, metadatas=metadata_records)
+    embeddings = (
+        store.generate_embeddings(dense_texts, is_query=False, batch_size=2)
+        if (symptom_dense and use_whole)
+        else None
+    )
+    store.add_documents(ids=ids, documents=documents, metadatas=metadata_records, embeddings=embeddings)
 
     total_chunks = store.count()
     total_runbooks = store.count_unique_runbooks()
@@ -109,5 +123,15 @@ if __name__ == "__main__":
     parser.add_argument("--clean", "--reset", action="store_true", dest="clean", help="Reset collection first")
     parser.add_argument("--whole", action="store_true", help="Index 1 whole document per runbook (LoRA v9 mode)")
     parser.add_argument("--max-chars", type=int, default=None, help="Max chars per runbook in --whole mode")
+    parser.add_argument(
+        "--symptom-dense",
+        action="store_true",
+        help="Compute dense embeddings from symptom-only text while keeping full Markdown in documents for BM25 (matches v10.2).",
+    )
     args = parser.parse_args()
-    index_all_runbooks(clean=args.clean, whole_runbook=args.whole or None, whole_max_chars=args.max_chars)
+    index_all_runbooks(
+        clean=args.clean,
+        whole_runbook=args.whole or None,
+        whole_max_chars=args.max_chars,
+        symptom_dense=args.symptom_dense,
+    )
