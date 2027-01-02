@@ -26,6 +26,7 @@ router = APIRouter(tags=["Runbooks"])
     response_model=RunbookListResponse,
     summary="List indexed runbooks in knowledge base",
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(verify_api_key)],
 )
 def list_runbooks(
     store: Annotated[VectorStoreManager, Depends(get_shared_vector_store)],

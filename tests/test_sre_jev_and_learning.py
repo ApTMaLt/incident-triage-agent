@@ -289,7 +289,8 @@ def test_feedback_endpoint_synthesis_and_status(tmp_path, monkeypatch):
     assert synth_calls == ["kafka"]
     assert feedback_file.exists()
 
-    status_resp = client.get("/api/v1/jev/status")
+    assert client.get("/api/v1/jev/status").status_code == 401
+    status_resp = client.get("/api/v1/jev/status", headers={"X-API-Key": "jev-secret"})
     assert status_resp.status_code == 200
     assert status_resp.json()["feedback_count"] == 1
 

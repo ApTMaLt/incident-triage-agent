@@ -176,6 +176,7 @@ def test_mcp_server_initialize_list_call_and_unknown_tool():
         "discover_process_trace",
         "query_prometheus",
         "query_loki_logs",
+        "query_traces",
         "k8s_inspect_pod",
     }
 

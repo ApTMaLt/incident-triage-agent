@@ -1,0 +1,39 @@
+# Experimental opt-in HA overlay (PostgreSQL state store wired; pgvector adapter is still WIP).
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.ha.yml up --build -d
+# Notes:
+#   - Install optional dependency `psycopg[binary]>=3.2` in the API image when enabling POSTGRES_DSN.
+#   - `PostgresStateStore` IS wired via `get_state_store()` when `POSTGRES_DSN` is set (full API parity).
+#   - `PgVectorStore` is still a low-level WIP module: `get_shared_vector_store()` still uses local ChromaDB,
+#     so keep `--workers 1` in production until shared vector-store wiring lands.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: incident-triage-postgres
+    environment:
+      POSTGRES_DB: incident_triage
+      POSTGRES_USER: triage
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_prod}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U triage -d incident_triage"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_DSN: postgresql://triage:${POSTGRES_PASSWORD:-change_me_in_prod}@postgres:5432/incident_triage
+      PGVECTOR_TABLE: runbook_embeddings
+      ALLOW_UNAUTHENTICATED: "false"
+      API_KEY: ${API_KEY:?Set API_KEY for HA deployment}
+    command: ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+
+volumes:
+  pg_data:

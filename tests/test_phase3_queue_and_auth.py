@@ -77,9 +77,19 @@ def test_posting_alertmanager_webhook_returns_202_and_persists_done_job(api_clie
         app.dependency_overrides.pop(get_agent_orchestrator, None)
 
 
-@pytest.mark.parametrize("path", ["/api/v1/incidents", "/api/v1/alerts/queue"])
+@pytest.mark.parametrize(
+    "path",
+    ["/api/v1/incidents", "/api/v1/alerts/queue", "/api/v1/runbooks", "/api/v1/jev/status"],
+)
 def test_calling_protected_route_without_key_when_fail_closed_returns_503(api_client, monkeypatch, path: str) -> None:
     """When API_KEY is empty and ALLOW_UNAUTHENTICATED=false, protected routes return HTTP 503."""
     monkeypatch.setattr(settings, "api_key", "")
     monkeypatch.setattr(settings, "allow_unauthenticated", False)
     assert api_client.get(path).status_code == 503
+
+
+def test_default_exemplar_memory_path_uses_sqlite_wal() -> None:
+    """Default JEV_EXEMPLAR_PATH matches README/.env.example (SQLite WAL .db backend, not legacy .json)."""
+    from src.core.config import Settings
+
+    assert Settings().jev_exemplar_path.endswith("exemplar_memory.db")

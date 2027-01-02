@@ -1,0 +1,93 @@
+{
+  "audit_type": "independent_blind_cross_model_audit (Gemini vs deepseek-v4.1-flash; NOT human labeling)",
+  "real_v5": {
+    "suite": "real_v5",
+    "n": 50,
+    "agree_4class": 0.82,
+    "kappa_4class": 0.714,
+    "agree_binary": 0.96,
+    "kappa_binary": 0.648,
+    "ds_tp": 2,
+    "ds_fp": 2,
+    "ds_fn": 0,
+    "ds_precision": 0.5,
+    "ds_recall": 1.0,
+    "rb_match": 2,
+    "rb_both": 2,
+    "binary_diffs": [
+      {
+        "id": "se_devops_14692",
+        "gemini": "OOD",
+        "gemini_rb": "",
+        "deepseek": "EXACT_MATCH",
+        "deepseek_rb": "kubernetes_evicted_ephemeral_storage.md"
+      },
+      {
+        "id": "se_stackoverflow_62629294",
+        "gemini": "PARTIAL",
+        "gemini_rb": "",
+        "deepseek": "EXACT_MATCH",
+        "deepseek_rb": "vault_sealed_error.md"
+      }
+    ]
+  },
+  "real_v6": {
+    "suite": "real_v6",
+    "n": 50,
+    "agree_4class": 0.82,
+    "kappa_4class": 0.684,
+    "agree_binary": 0.92,
+    "kappa_binary": 0.831,
+    "ds_tp": 29,
+    "ds_fp": 0,
+    "ds_fn": 4,
+    "ds_precision": 1.0,
+    "ds_recall": 0.879,
+    "rb_match": 29,
+    "rb_both": 29,
+    "binary_diffs": [
+      {
+        "id": "se_stackoverflow_63367988",
+        "gemini": "EXACT_MATCH",
+        "gemini_rb": "",
+        "deepseek": "PARTIAL",
+        "deepseek_rb": ""
+      },
+      {
+        "id": "se_stackoverflow_66098769",
+        "gemini": "EXACT_MATCH",
+        "gemini_rb": "",
+        "deepseek": "OOD",
+        "deepseek_rb": ""
+      },
+      {
+        "id": "se_stackoverflow_67328942",
+        "gemini": "EXACT_MATCH",
+        "gemini_rb": "",
+        "deepseek": "PARTIAL",
+        "deepseek_rb": ""
+      },
+      {
+        "id": "se_stackoverflow_75758115",
+        "gemini": "EXACT_MATCH",
+        "gemini_rb": "",
+        "deepseek": "PARTIAL",
+        "deepseek_rb": ""
+      }
+    ]
+  },
+  "pooled": {
+    "n": 100,
+    "agree_4class": 0.82,
+    "kappa_4class": 0.75,
+    "agree_binary": 0.94,
+    "kappa_binary": 0.866,
+    "ds_tp": 31,
+    "ds_fp": 2,
+    "ds_fn": 4,
+    "ds_precision": 0.939,
+    "ds_recall": 0.886,
+    "rb_match": 31,
+    "rb_both": 31
+  }
+}

@@ -315,7 +315,7 @@ def test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut(monkeypatch, tmp_path)
         "get_vector_store",
         lambda: SimpleNamespace(
             generate_embeddings=lambda xs, is_query=False: [q_weak],
-            collection=SimpleNamespace(get=lambda **kw: {"embeddings": [orth.tolist()]}),
+            get_best_embedding_for_source=lambda src, q: orth,
         ),
     )
     _, _, _, weak_route = orch._try_fast_path("unrelated nginx config question", "nginx", 0.0)
@@ -326,7 +326,7 @@ def test_decoupled_v5_1_blocks_weak_pos_only_ood_shortcut(monkeypatch, tmp_path)
         "get_vector_store",
         lambda: SimpleNamespace(
             generate_embeddings=lambda xs, is_query=False: [q_strong],
-            collection=SimpleNamespace(get=lambda **kw: {"embeddings": [base.tolist()]}),
+            get_best_embedding_for_source=lambda src, q: base,
         ),
     )
     monkeypatch.setattr(orch_mod, "check_service_health", lambda svc: {"status": "unknown"})
@@ -388,7 +388,12 @@ def test_v9_lora_artifact_embedding_and_onnx_safety_lock(monkeypatch) -> None:
     assert art.requires_onnx is True
     assert art.requires_reranker is False
     assert art.pair_mode == "full_q_no_rr"
-    assert art.tau_hi == 0.74
+    assert art.version.startswith("v10_lora_v1_clean_cal")
+    assert art.tau_hi == 0.73
+    # Regression guard against dense-only RRF train/serve skew (mean must reflect hybrid sum_rrf > 0.018).
+    assert art.scaler_mean is not None and art.scaler_scale is not None
+    assert 0.018 <= art.scaler_mean[-12] <= 0.034, f"Unexpected rrf_top1 mean={art.scaler_mean[-12]}"
+    assert art.scaler_scale[-12] >= 0.0005, f"Collapsed rrf_top1 scale={art.scaler_scale[-12]} (unmerged BM25/dense RRF?)"
 
     q = np.ones(1024, dtype=np.float32)
     sig = RetrievalSignals(bm25_hit=1.0, service_match=1.0, top1_top2_dense_margin=0.2)
@@ -414,6 +419,21 @@ def test_v9_lora_artifact_embedding_and_onnx_safety_lock(monkeypatch) -> None:
     assert d3.reason != "embedding_model_mismatch"
 
 
+def test_shipped_pair_models_have_hybrid_rrf_scale() -> None:
+    """Every shipped pair-mode router artifact must be scaled on hybrid sum_rrf, not dense-only 1/(60+rank)."""
+    import json
+    from pathlib import Path
+
+    for rel in ("data/jev_models/router_model.json", "data/jev_models/router_model_v9_lora.json"):
+        path = Path(rel)
+        art = JevModelArtifact.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        assert art.scaler_mean is not None and art.scaler_scale is not None
+        rrf_mean = art.scaler_mean[-12]
+        rrf_scale = art.scaler_scale[-12]
+        assert 0.018 <= rrf_mean <= 0.034, f"{rel}: rrf_top1 mean={rrf_mean} looks dense-only"
+        assert rrf_scale >= 0.0005, f"{rel}: rrf_top1 scale={rrf_scale} collapsed"
+
+
 def test_last_token_pool_left_and_right_padding() -> None:
     """_last_token_pool matches Qwen3-Embedding pooling for both left- and right-padded batches."""
     from src.rag.vector_store import _last_token_pool
@@ -425,3 +445,63 @@ def test_last_token_pool_left_and_right_padding() -> None:
     right_mask = np.asarray([[1, 1, 0, 0], [1, 1, 1, 0]], dtype=np.int64)
     expected = np.stack([hidden[0, 1], hidden[1, 2]], axis=0)
     np.testing.assert_array_equal(_last_token_pool(hidden, right_mask), expected)
+
+
+def test_fast_path_shadow_mode_logs_and_forces_slow_path(tmp_path) -> None:
+    """When jev_shadow_mode=True, run_fast_path logs sanitized decision but never skips LLM."""
+    import json
+    from types import SimpleNamespace
+
+    from src.agent.fast_path import run_fast_path
+
+    shadow_file = tmp_path / "shadow.jsonl"
+    arb = SREJevArbiter(model_path=tmp_path / "m.json", exemplar_memory=None)
+    arb.swap_model(
+        JevModelArtifact(
+            version="shadow-test-v1",
+            coef=[0.0] * V4_SCALAR_FEATURE_COUNT,
+            intercept=5.0,
+            feature_dim=V4_SCALAR_FEATURE_COUNT,
+            tau_hi=0.50,
+            tau_lo=0.10,
+            min_dense_margin=0.03,
+        )
+    )
+    fake_settings = SimpleNamespace(
+        jev_enabled=True,
+        jev_exemplar_enabled=False,
+        jev_shadow_mode=True,
+        jev_shadow_log_path=str(shadow_file),
+    )
+    report, conf, matches, route = run_fast_path(
+        arb,
+        "FATAL: nginx upstream timeout Authorization: Bearer secret_tok_1234567890",
+        "nginx",
+        0.0,
+        search_fn=lambda **kw: {
+            "matches": [
+                {
+                    "source_file": "nginx_504_gateway_timeout.md",
+                    "title": "Nginx 504",
+                    "matched_content": "upstream timed out",
+                    "rrf_score": 0.03,
+                    "relevance_distance": 0.15,
+                    "bm25_rank": 1,
+                }
+            ]
+        },
+        health_fn=lambda svc: {"status": "unknown"},
+        reranker=SimpleNamespace(_get_scores=lambda q, docs: [0.0]),
+        settings_obj=fake_settings,
+    )
+    assert report is None
+    assert route == "SLOW_PATH"
+    assert conf >= 0.50
+    assert len(matches) == 1
+    lines = shadow_file.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    rec = json.loads(lines[0])
+    assert rec["would_route"] == "FAST_PATH"
+    assert rec["model_version"] == "shadow-test-v1"
+    assert rec["top_source"] == "nginx_504_gateway_timeout.md"
+    assert "secret_tok_1234567890" not in rec["query_excerpt"]

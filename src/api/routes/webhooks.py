@@ -20,7 +20,8 @@ from src.api.webhook_worker import (
 )
 from src.core.config import settings
 from src.core.metrics import metrics_registry
-from src.core.storage import SQLiteStateStore, state_store
+from src.core.postgres_store import PostgresStateStore
+from src.core.storage import SQLiteStateStore
 from src.schemas.webhook import (
     AlertmanagerAlert,
     AlertmanagerPayload,
@@ -41,26 +42,26 @@ router = APIRouter(tags=["Incident Analysis"])
 
 
 class AlertDeduplicator:
-    """Restart-safe TTL deduplicator backed by SQLiteStateStore."""
+    """Restart-safe TTL deduplicator backed by SQLiteStateStore or PostgresStateStore."""
 
-    def __init__(self, store: SQLiteStateStore | None = None) -> None:
+    def __init__(self, store: SQLiteStateStore | PostgresStateStore | None = None) -> None:
         self._store = store
 
-    def _effective_store(self) -> SQLiteStateStore:
-        return self._store if self._store is not None else state_store
+    def _effective_store(self) -> SQLiteStateStore | PostgresStateStore:
+        return self._store if self._store is not None else get_state_store()
 
     def seen_recently(
         self,
         fingerprint: str,
         ttl_seconds: float | None = None,
-        store: SQLiteStateStore | None = None,
+        store: SQLiteStateStore | PostgresStateStore | None = None,
     ) -> bool:
         """Return True if fingerprint was recorded within TTL; otherwise record it and return False."""
         ttl = settings.alert_dedup_ttl_seconds if ttl_seconds is None else ttl_seconds
         target_store = store if store is not None else self._effective_store()
         return target_store.check_and_record_fingerprint(fingerprint, ttl)
 
-    def clear(self, store: SQLiteStateStore | None = None) -> None:
+    def clear(self, store: SQLiteStateStore | PostgresStateStore | None = None) -> None:
         """Clear all tracked fingerprints (used in unit tests)."""
         target_store = store if store is not None else self._effective_store()
         target_store.clear_fingerprints()

@@ -428,6 +428,8 @@ def collect_live_multimodal_telemetry(
     prom_client: Any = None,
     loki_client: Any = None,
     *,
+    trace_client: Any = None,
+    trace_services: list[str] | tuple[str, ...] | None = None,
     metric_queries: dict[str, str] | None = None,
     logql: str = '{service=~".+"}',
     service_label: str = "service",
@@ -536,5 +538,28 @@ def collect_live_multimodal_telemetry(
             log_anomalies = summarize_log_entries(entries, split_ts)
             if log_anomalies:
                 telemetry["service_log_anomalies"] = log_anomalies
+
+    if trace_client is not None and getattr(trace_client, "query_traces", None):
+        from src.connectors.traces import summarize_jaeger_traces
+
+        target_svcs = [s for s in (trace_services or ()) if str(s).strip()]
+        if not target_svcs and telemetry.get("service_metric_series"):
+            target_svcs = list(telemetry["service_metric_series"].keys())[:5]
+        collected_traces: list[dict[str, Any]] = []
+        for svc_name in target_svcs:
+            tr_res = trace_client.query_traces(
+                str(svc_name),
+                start_sec=start_ts,
+                end_sec=end_ts,
+                limit=20,
+            )
+            if isinstance(tr_res, dict) and tr_res.get("status") == "ok":
+                collected_traces.extend(tr_res.get("traces") or ())
+        if collected_traces:
+            trace_anomalies, trace_graph = summarize_jaeger_traces(collected_traces, split_ts)
+            if trace_anomalies:
+                telemetry["service_trace_anomalies"] = trace_anomalies
+            if trace_graph:
+                telemetry["trace_graph"] = trace_graph
 
     return telemetry or None

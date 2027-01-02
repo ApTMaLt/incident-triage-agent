@@ -12,7 +12,7 @@ from src.agent.tools import (
     parse_log_stacktrace,
     search_knowledge_base,
 )
-from src.connectors import k8s_inspect_pod, query_loki_logs, query_prometheus
+from src.connectors import k8s_inspect_pod, query_loki_logs, query_prometheus, query_traces
 from src.core.config import settings
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -33,6 +33,7 @@ class IncidentMCPServer:
             "discover_process_trace": discover_process_trace,
             "query_prometheus": query_prometheus,
             "query_loki_logs": query_loki_logs,
+            "query_traces": query_traces,
             "k8s_inspect_pod": k8s_inspect_pod,
         }
 
@@ -74,6 +75,19 @@ class IncidentMCPServer:
                         "lookback_minutes": {"type": "integer", "default": 15},
                     },
                     "required": ["logql"],
+                },
+            },
+            {
+                "name": "query_traces",
+                "description": "Fetch read-only distributed traces from configured JAEGER_URL / Tempo API.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "service": {"type": "string", "description": "Service name to fetch traces for"},
+                        "lookback_minutes": {"type": "integer", "default": 15},
+                        "limit": {"type": "integer", "default": 20},
+                    },
+                    "required": ["service"],
                 },
             },
             {

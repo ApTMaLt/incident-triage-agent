@@ -16,7 +16,7 @@ class Settings(BaseSettings):
 
     # Application Metadata
     app_name: str = "AIOps Incident Triage Agent"
-    app_version: str = "1.3.0"
+    app_version: str = "4.3.0"
     debug: bool = False
     log_level: str = "INFO"
 
@@ -84,12 +84,17 @@ class Settings(BaseSettings):
     prometheus_token: str = Field(default="", repr=False)
     loki_url: str = ""
     loki_token: str = Field(default="", repr=False)
+    jaeger_url: str = ""
+    jaeger_token: str = Field(default="", repr=False)
     k8s_api_url: str = ""
     k8s_bearer_token: str = Field(default="", repr=False)
     k8s_ca_cert: str = ""
     connector_timeout_seconds: float = 5.0
     # Opt-in live Loki log-anomaly fusion (honors Wave 5 opt-in verdict).
     multimodal_live_logs_enabled: bool = False
+    # Opt-in HA backend (PostgreSQL + pgvector). Leave empty for default single-replica SQLite + ChromaDB.
+    postgres_dsn: str = Field(default="", repr=False)
+    pgvector_table: str = "runbook_embeddings"
 
     # Security, Webhooks, Persistence & Upload Limits (secrets masked in logs)
     api_key: str = Field(default="", repr=False)
@@ -105,13 +110,16 @@ class Settings(BaseSettings):
     jev_enabled: bool = True
     jev_model_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "router_model.json")
     jev_feedback_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "feedback_dataset.jsonl")
+    # Shadow mode: evaluate and log every SRE-Jev / ExemplarMemory decision, but always route to SLOW_PATH.
+    jev_shadow_mode: bool = False
+    jev_shadow_log_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "shadow_decisions.jsonl")
     jev_timeout_seconds: float = 2.0
     jev_confidence_threshold: float = 0.90
     # 0.0 => derive theoretical single-rank RRF gap 1/(rrf_k+1) - 1/(rrf_k+2) dynamically.
     jev_min_rrf_margin: float = 0.0
     # Non-parametric Exemplar Memory (cosine kNN over verified feedback embeddings).
     jev_exemplar_enabled: bool = True
-    jev_exemplar_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "exemplar_memory.json")
+    jev_exemplar_path: str = str(PROJECT_ROOT / "data" / "jev_models" / "exemplar_memory.db")
     jev_exemplar_sim_threshold: float = 0.80
     jev_exemplar_margin: float = 0.05
 

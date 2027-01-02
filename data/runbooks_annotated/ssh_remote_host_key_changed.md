@@ -32,12 +32,14 @@ The remote server's SSH host key fingerprint changed (due to server rebuild, leg
 {
   "adapter": "docker_exec",
   "argv": [
-    "cat",
-    "/root/.ssh/known_hosts"
+    "ls",
+    "-la",
+    "/root/.ssh"
   ],
   "confirm": {
-    "op": "exists",
-    "path": "stdout"
+    "op": "contains",
+    "path": "stdout",
+    "value": "known_hosts"
   },
   "target": "app"
 }

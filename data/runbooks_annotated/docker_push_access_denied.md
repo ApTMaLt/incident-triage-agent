@@ -39,12 +39,14 @@ Either the Docker CLI session is not authenticated to the target registry, or th
 {
   "adapter": "docker_exec",
   "argv": [
-    "cat",
-    "/root/.docker/config.json"
+    "ls",
+    "-la",
+    "/root/.docker"
   ],
   "confirm": {
-    "op": "exists",
-    "path": "stdout"
+    "op": "contains",
+    "path": "stdout",
+    "value": "config.json"
   },
   "target": "app"
 }
