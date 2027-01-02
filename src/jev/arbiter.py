@@ -8,6 +8,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,22 @@ from src.schemas.incident import ExecutionRoute, IncidentReport, RiskLevel
 logger = logging.getLogger(__name__)
 
 _STEP_RE = re.compile(r"^\s*(?:\d+[\.\)]|-)\s+(.+)$", re.MULTILINE)
+
+
+def _is_strictly_newer(ts_a: str, ts_b: str) -> bool:
+    """Return True when ISO-8601 timestamp ts_a is strictly later than ts_b."""
+    if not ts_a or not ts_b:
+        return False
+    try:
+        a = datetime.fromisoformat(ts_a.strip().replace("Z", "+00:00"))
+        b = datetime.fromisoformat(ts_b.strip().replace("Z", "+00:00"))
+        if a.tzinfo is None:
+            a = a.replace(tzinfo=timezone.utc)
+        if b.tzinfo is None:
+            b = b.replace(tzinfo=timezone.utc)
+        return a > b
+    except ValueError:
+        return False
 _SCALAR_DIMS = frozenset(
     {
         SCALAR_FEATURE_COUNT,
@@ -373,20 +390,38 @@ class SREJevArbiter:
         sim_thr = settings.jev_exemplar_sim_threshold
         margin_thr = settings.jev_exemplar_margin
         top_name = normalize_runbook_source(top_source)
+        pos_name = normalize_runbook_source(match.best_pos_source)
+        neg_name = normalize_runbook_source(match.best_neg_source)
 
-        # Competing/stronger negative exemplar blocks FAST_PATH unconditionally.
-        if match.best_neg_sim >= sim_thr and (match.best_pos_sim - match.best_neg_sim) < margin_thr:
+        # Allow a newer human confirmation of a DIFFERENT runbook (top_name) to supersede an older
+        # human 👎 recorded against the wrong runbook (e.g. 👎 runbook_A -> 👍 runbook_B).
+        # Same-runbook negatives, newer/equal sibling negatives, and closer teacher_expanded moats
+        # always remain fail-closed.
+        neg_superseded_by_human_correction = (
+            bool(neg_name)
+            and neg_name != top_name
+            and pos_name == top_name
+            and match.best_pos_origin != "teacher_expanded"
+            and match.best_neg_origin != "teacher_expanded"
+            and match.best_pos_sim >= sim_thr
+            and match.best_pos_sim >= match.best_neg_sim
+            and _is_strictly_newer(match.best_pos_timestamp, match.best_neg_timestamp)
+        )
+
+        # Competing/stronger negative exemplar blocks FAST_PATH unless superseded above.
+        if (
+            not neg_superseded_by_human_correction
+            and match.best_neg_sim >= sim_thr
+            and (match.best_pos_sim - match.best_neg_sim) < margin_thr
+        ):
             return RouteDecision(
                 route="SAFE_ABSTAIN",
                 confidence=round(match.best_neg_sim, 4),
                 reason="negative_exemplar_blocked",
                 agreement_passed=False,
             )
-        if (
-            match.best_pos_sim >= sim_thr
-            and (match.best_pos_sim - match.best_neg_sim) >= margin_thr
-            and normalize_runbook_source(match.best_pos_source) == top_name
-        ):
+        margin_ok = (match.best_pos_sim - match.best_neg_sim) >= margin_thr or neg_superseded_by_human_correction
+        if match.best_pos_sim >= sim_thr and margin_ok and pos_name == top_name:
             return RouteDecision(
                 route="FAST_PATH",
                 confidence=round(match.best_pos_sim, 4),

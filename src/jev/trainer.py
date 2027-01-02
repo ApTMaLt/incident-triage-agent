@@ -1,5 +1,6 @@
 """SRE-Jev trainer with StandardScaler pipeline, leak-free OOF Platt calibration, and Atomic Shadow Swap."""
 
+import inspect
 import json
 import os
 import threading
@@ -20,6 +21,20 @@ from src.jev.arbiter import JevModelArtifact, SREJevArbiter
 from src.jev.features import FEATURE_DIM
 
 _feedback_lock = threading.Lock()
+_LOGREG_USES_ALPHA = "alpha" in inspect.signature(LogisticRegression.__init__).parameters
+
+
+def make_logistic_regression(
+    *,
+    alpha: float = 1.0,
+    class_weight: str | None = "balanced",
+    max_iter: int = 1000,
+) -> LogisticRegression:
+    """Create LogisticRegression compatible with both scikit-learn <1.9 (C=) and >=1.9/1.10+ (alpha=)."""
+    if _LOGREG_USES_ALPHA:
+        return LogisticRegression(alpha=alpha, class_weight=class_weight, max_iter=max_iter)
+    c_val = 1.0 / max(1e-6, float(alpha))
+    return LogisticRegression(C=c_val, class_weight=class_weight, max_iter=max_iter)
 
 
 @dataclass(frozen=True)
@@ -199,7 +214,7 @@ class SREJevTrainer:
         alpha = 1.0 / regularization_c
         pipeline = make_pipeline(
             StandardScaler(),
-            LogisticRegression(alpha=alpha, class_weight="balanced", max_iter=1000),
+            make_logistic_regression(alpha=alpha, class_weight="balanced", max_iter=1000),
         )
         pipeline.fit(features, labels_arr, logisticregression__sample_weight=weights)
         scaler: StandardScaler = pipeline.named_steps["standardscaler"]
@@ -213,7 +228,7 @@ class SREJevTrainer:
             oof_logits = cross_val_predict(
                 make_pipeline(
                     StandardScaler(),
-                    LogisticRegression(alpha=alpha, class_weight="balanced", max_iter=1000),
+                    make_logistic_regression(alpha=alpha, class_weight="balanced", max_iter=1000),
                 ),
                 features,
                 labels_arr,

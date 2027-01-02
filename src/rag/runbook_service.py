@@ -123,7 +123,7 @@ class RunbookService:
 
         replace_kwargs: dict[str, Any] = {}
         if settings.embedding_whole_runbook:
-            from scripts.build_symptom_index_docs import extract_symptom_only_text
+            from src.rag.symptom_text import extract_symptom_only_text
 
             max_chars = settings.embedding_whole_max_chars
             sym_text, _used_fb = extract_symptom_only_text(content, max_chars=max_chars)
