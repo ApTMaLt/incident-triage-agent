@@ -140,7 +140,7 @@ docker exec -it incident-triage-api python scripts/index_runbooks.py --clean
 | `JEV_ASSIST_ENABLED` / `JEV_ASSIST_THRESHOLD` | Opt-in `FAST_ASSIST` в серой зоне (`zcol_gate`, только `SAFE_READONLY` команды) | `false` / `0.55` |
 | `JEV_STAGE15_ENABLED` / `JEV_AUDIT_SAMPLE_RATE` | Opt-in Stage-1.5 cross-encoder (`jina-reranker-v2`) и доля аудит-лога `FAST_PATH` | `false` / `0.05` |
 | `RUNBOOKS_DIR` | Директория ранбуков (`data/runbooks` или `data/runbooks_annotated` с 100 `verification-probe`) | `./data/runbooks` |
-| `JEV_FINGERPRINT_POLICY` | Гейт структурного отпечатка перед `FAST_PATH`: `strict` (fail-closed), `lenient`, `off` | `strict` |
+| `JEV_FINGERPRINT_POLICY` | Гейт структурного отпечатка: `incomplete_to_assist` (дефолт: `match → FAST_PATH`, `incomplete → FAST_ASSIST`, конфликты → `SAFE_ABSTAIN`), `strict`, `veto` (только при чистом L1), `lenient`, `off` | `incomplete_to_assist` |
 | `JEV_PROBE_POLICY` / `JEV_PROBE_MISSING_POLICY` | Verification probe: `abstain` / `allow_unavailable`; ранбуки без пробы: `allow` / `abstain` | `abstain` / `allow` |
 | `JEV_PROBE_ENABLED` / `JEV_PROBE_TIMEOUT_SECONDS` | Live-адаптеры read-only проб и таймаут | `true` / `3.0` |
 | `API_KEY` / `ALLOW_UNAUTHENTICATED` | Защита API через `X-API-Key` (**ставьте `false` в проде!**) | *(пусто)* / `true` |

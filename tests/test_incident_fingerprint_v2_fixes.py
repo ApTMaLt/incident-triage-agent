@@ -163,6 +163,80 @@ def test_fingerprint_veto_policy_blocks_conflicts_and_allows_incomplete() -> Non
     assert apply_fingerprint_policy(match, "veto") == (True, "match", "ok")
 
 
+def test_fast_path_incomplete_to_assist_downgrades_without_running_probe(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from src.agent.fast_path import run_fast_path
+    from src.jev.arbiter import RouteDecision
+
+    called = {"assist": False, "fast": False}
+
+    class _FakeArbiter:
+        active_model = SimpleNamespace(version="v10.2-test", feature_dim=11, pair_mode=None, requires_reranker=False)
+        exemplar_memory = None
+
+        @staticmethod
+        def route(*_args, **_kwargs):
+            return RouteDecision(
+                route="FAST_PATH",
+                confidence=0.84,
+                reason="calibrated_confidence_and_rrf_agreement",
+                agreement_passed=True,
+            )
+
+        @staticmethod
+        def build_fast_assist_report(**kwargs):
+            called["assist"] = True
+            return SimpleNamespace(execution_route="FAST_ASSIST", service_name=kwargs["service_name"])
+
+        @staticmethod
+        def build_fast_path_report(**kwargs):
+            called["fast"] = True
+            return SimpleNamespace(execution_route="FAST_JEV", service_name=kwargs["service_name"])
+
+    settings_obj = SimpleNamespace(
+        jev_enabled=True,
+        jev_exemplar_enabled=False,
+        jev_shadow_mode=False,
+        jev_shadow_log_path=str(tmp_path / "shadow.jsonl"),
+        jev_audit_sample_rate=0.0,
+        jev_fingerprint_policy="incomplete_to_assist",
+        jev_probe_policy="abstain",
+        jev_probe_missing_policy="allow",
+    )
+    matches = {
+        "matches": [
+            {
+                "source_file": "nginx_504_gateway_timeout.md",
+                "title": "Nginx 504",
+                "content": "# Nginx 504\n\n## Symptoms\nGateway timeout.\n",
+                "rrf_score": 0.032,
+                "bm25_rank": 1,
+                "relevance_distance": 0.1,
+            }
+        ]
+    }
+    gate_info: dict[str, object] = {}
+    # Free-text log with no service/error discriminator -> incomplete -> SAFE_READONLY FAST_ASSIST
+    report, _conf, _m, route = run_fast_path(
+        _FakeArbiter(),
+        "clients see intermittent slowness on checkout endpoint",
+        "app",
+        0.0,
+        search_fn=lambda **_kw: matches,
+        health_fn=lambda _svc: {"status": "HEALTHY", "host": "127.0.0.1", "port": 80},
+        reranker=None,
+        settings_obj=settings_obj,
+        telemetry_grounded=True,
+        gate_info=gate_info,
+    )
+    assert route == "FAST_ASSIST"
+    assert report is not None and report.execution_route == "FAST_ASSIST"
+    assert called["assist"] is True and called["fast"] is False
+    assert gate_info["downgraded_from"] == "FAST_PATH"
+    assert gate_info["fingerprint_status"] == "incomplete"
+
+
 def test_save_and_index_uses_whole_symptom_dense_when_enabled(tmp_path: Path, monkeypatch) -> None:
     captured: dict[str, object] = {}
 

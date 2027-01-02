@@ -427,7 +427,7 @@ def test_gate_reads_metadata_from_runbook_file_when_retrieved_content_lacks_it(m
 
 
 def test_probe_policy_defaults_are_documented_values() -> None:
-    assert settings.jev_fingerprint_policy == "strict"
+    assert settings.jev_fingerprint_policy == "incomplete_to_assist"
     assert settings.jev_probe_policy == "abstain"
     assert settings.jev_probe_missing_policy == "allow"
     assert settings.jev_probe_enabled is True

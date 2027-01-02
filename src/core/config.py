@@ -142,10 +142,13 @@ class Settings(BaseSettings):
     jev_audit_sample_rate: float = Field(default=0.05, ge=0.0, le=1.0)
 
     # Structural incident fingerprint gate before FAST_PATH.
-    # strict: any incomplete fingerprint blocks FAST_PATH (fail-closed default);
-    # lenient: allow incomplete fingerprints only when both sides are incomplete;
+    # incomplete_to_assist: default — match -> FAST_PATH, incomplete (no conflict) -> read-only FAST_ASSIST,
+    #   mismatch/ambiguous/invalid -> SAFE_ABSTAIN;
+    # strict: any incomplete fingerprint blocks FAST_PATH;
+    # veto: allow incomplete when paired with a calibrated router/exemplar hit (use only with clean L1);
+    # lenient: allow incomplete only when both sides are incomplete;
     # off: disable gate.
-    jev_fingerprint_policy: str = "strict"
+    jev_fingerprint_policy: str = "incomplete_to_assist"
 
     # Verification-probe gate before FAST_PATH.
     # abstain: unavailable/timeout/error probe blocks FAST_PATH (fail-closed default);
