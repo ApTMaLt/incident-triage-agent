@@ -55,7 +55,13 @@ TAGS_METADATA = [
 async def lifespan(_application: FastAPI):
     """Warm up singletons, recover orphaned alert_queue rows, start worker, and clean up on shutdown."""
     logger.info("Initializing SRE Agent Orchestrator and Vector Store...")
-    get_shared_vector_store()
+    vec_store = get_shared_vector_store()
+    if settings.embedding_onnx_path.strip():
+        try:
+            vec_store.generate_embeddings(["warmup"], is_query=True)
+            logger.info("ONNX embedding session warmed up.")
+        except (RuntimeError, ValueError, OSError) as exc:
+            logger.warning("Skipping ONNX embedding warmup: %s", exc)
     orchestrator = get_agent_orchestrator()
     store = get_state_store()
     recovered = store.reset_orphaned_alerts()

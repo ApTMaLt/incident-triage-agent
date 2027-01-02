@@ -118,7 +118,32 @@ class RunbookService:
         )
         if metadata_blocks:
             content = content.rstrip() + metadata_blocks
-        chunks = self.chunk_runbook(slug=safe_slug, source_file=filename, title=title, content=content)
+
+        from src.core.config import settings
+
+        replace_kwargs: dict[str, Any] = {}
+        if settings.embedding_whole_runbook:
+            from scripts.build_symptom_index_docs import extract_symptom_only_text
+
+            max_chars = settings.embedding_whole_max_chars
+            sym_text, _used_fb = extract_symptom_only_text(content, max_chars=max_chars)
+            doc_ids = [f"runbook_{safe_slug}_whole"]
+            doc_texts = [content[:max_chars]]
+            doc_metas = [
+                {
+                    "source_file": filename,
+                    "title": title,
+                    "error_type": safe_slug,
+                    "chunk_index": 0,
+                    "is_remediation": True,
+                }
+            ]
+            replace_kwargs["embeddings"] = store.generate_embeddings([sym_text], is_query=False, batch_size=1)
+        else:
+            chunks = self.chunk_runbook(slug=safe_slug, source_file=filename, title=title, content=content)
+            doc_ids = [chunk.id for chunk in chunks]
+            doc_texts = [chunk.content for chunk in chunks]
+            doc_metas = [chunk.metadata for chunk in chunks]
 
         self.runbooks_dir.mkdir(parents=True, exist_ok=True)
         temp_path: Path | None = None
@@ -136,9 +161,10 @@ class RunbookService:
 
             store.replace_source_documents(
                 source_file=filename,
-                ids=[chunk.id for chunk in chunks],
-                documents=[chunk.content for chunk in chunks],
-                metadatas=[chunk.metadata for chunk in chunks],
+                ids=doc_ids,
+                documents=doc_texts,
+                metadatas=doc_metas,
+                **replace_kwargs,
             )
             os.replace(temp_path, target_path)
             temp_path = None
@@ -151,7 +177,7 @@ class RunbookService:
             "id": doc_id,
             "title": title,
             "source_file": filename,
-            "chunks_indexed": len(chunks),
+            "chunks_indexed": len(doc_ids),
             "total_runbooks": store.count_unique_runbooks(),
         }
 

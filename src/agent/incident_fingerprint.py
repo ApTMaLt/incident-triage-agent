@@ -175,6 +175,7 @@ _ERROR_CLASS_ALIASES: dict[str, str] = {
     "outofmemory": "oom",
     "oomkilled": "oom",
     "oom": "oom",
+    "misconf": "misconf",
     "wrongtype": "wrongtype",
     "maxclients": "maxclients",
     "noauth": "auth",
@@ -211,6 +212,18 @@ _ERROR_CLASS_ALIASES: dict[str, str] = {
     "docker_unavailable": "docker_unavailable",
 }
 
+_COMPATIBLE_CONFIG_KEY_GROUPS: tuple[frozenset[str], ...] = (
+    frozenset({"maxmemory", "maxmemory-policy", "maxmemory_samples"}),
+)
+
+
+def _config_keys_compatible(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    l_low, r_low = left.lower(), right.lower()
+    return any(l_low in grp and r_low in grp for grp in _COMPATIBLE_CONFIG_KEY_GROUPS)
+
+
 _ERROR_CLASS_KEYWORDS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\block[_\s-]?timeout\b|could not obtain row lock|locknotavailable", re.IGNORECASE), "lock_timeout"),
     (
@@ -237,6 +250,9 @@ _ERROR_CLASS_KEYWORDS: tuple[tuple[re.Pattern[str], str], ...] = (
         "maxclients",
     ),
     (re.compile(r"\bmaxmemory\b|oom command not allowed|outofmemory|out of memory", re.IGNORECASE), "oom"),
+    # Placed strictly AFTER "oom" so redis_oom_maxmemory.md (which mentions MISCONF in Symptoms) stays "oom",
+    # while still firing before _EXCEPTION_RE so ResponseError: MISCONF maps cleanly to "misconf".
+    (re.compile(r"\bmisconf\b|stop-writes-on-bgsave-error|unable to persist.*rdb", re.IGNORECASE), "misconf"),
     (
         re.compile(
             r"connection[_\s-]?refus|econnrefused|err_connection_refused|connection\b.{0,60}\brefused\b",
@@ -336,7 +352,7 @@ _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 
 _ERROR_LINE_RE = re.compile(
     r"\b(?:FATAL|CRITICAL|ERROR|PANIC|EXCEPTION|OOM|TIMEOUT|TIMED OUT|REFUSED|RESET|"
-    r"DENIED|FAILED|FAILURE|DEADLOCK|TRACEBACK|CAUSED BY|WRONGTYPE|NOAUTH|"
+    r"DENIED|FAILED|FAILURE|DEADLOCK|TRACEBACK|CAUSED BY|WRONGTYPE|NOAUTH|MISCONF|"
     r"OUTOFMEMORYERROR|OUTOFMEMORY|SERVICE UNAVAILABLE|UNAVAILABLE|GATEWAY TIME-?OUT|"
     r"PERMISSION DENIED|ACCESS DENIED|NO SPACE LEFT|TOO MANY OPEN FILES|"
     r"CONNECTION REFUSED|CONNECTION RESET|ADDRESS ALREADY IN USE|"
@@ -927,7 +943,7 @@ def compare_fingerprints(
             candidate_complete=candidate_complete,
         )
 
-    if incident.config_key and candidate.config_key and incident.config_key != candidate.config_key:
+    if incident.config_key and candidate.config_key and not _config_keys_compatible(incident.config_key, candidate.config_key):
         return FingerprintComparison(
             status="mismatch",
             reason=f"config_key mismatch: incident={incident.config_key} candidate={candidate.config_key}",
@@ -945,7 +961,9 @@ def compare_fingerprints(
             candidate_complete=candidate_complete,
         )
 
-    config_key_equal = bool(incident.config_key and candidate.config_key and incident.config_key == candidate.config_key)
+    config_key_equal = bool(
+        incident.config_key and candidate.config_key and _config_keys_compatible(incident.config_key, candidate.config_key)
+    )
     if (
         not config_key_equal
         and incident.error_class
